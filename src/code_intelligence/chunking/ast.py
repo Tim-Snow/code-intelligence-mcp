@@ -34,6 +34,23 @@ SYMBOL_TYPES = {
         "method_declaration",
         "type_spec",
     },
+    "java": {
+        "class_declaration",
+        "interface_declaration",
+        "enum_declaration",
+        "record_declaration",
+        "method_declaration",
+        "constructor_declaration",
+        "field_declaration",
+    },
+    "kotlin": {
+        "class_declaration",
+        "object_declaration",
+        "companion_object",
+        "function_declaration",
+        "property_declaration",
+        "secondary_constructor",
+    },
 }
 
 CLOSURE_TYPES = {
@@ -55,6 +72,17 @@ CONTEXT_TYPES = {
         "mod_item",
     },
     "go": set(),
+    "java": {
+        "class_declaration",
+        "interface_declaration",
+        "enum_declaration",
+        "record_declaration",
+    },
+    "kotlin": {
+        "class_declaration",
+        "object_declaration",
+        "companion_object",
+    },
 }
 
 KIND_ALIASES = {
@@ -77,6 +105,15 @@ KIND_ALIASES = {
     "mod_item": "module",
     "static_item": "static",
     "const_item": "constant",
+    "interface_declaration": "interface",
+    "enum_declaration": "enum",
+    "record_declaration": "record",
+    "constructor_declaration": "constructor",
+    "field_declaration": "field",
+    "object_declaration": "object",
+    "companion_object": "object",
+    "property_declaration": "property",
+    "secondary_constructor": "constructor",
 }
 
 
@@ -129,12 +166,55 @@ def enclosing_variable_name(node):
 
     return None
 
+def first_descendant(node, node_type):
+    if node.type == node_type:
+        return node
+
+    for child in node.named_children:
+        found = first_descendant(child, node_type)
+        if found is not None:
+            return found
+
+    return None
 
 def node_name(node, language):
     name = field(node, "name")
 
     if name is not None:
         return text_of(name)
+    
+    if language == "kotlin" and node.type == "companion_object":
+        for child in node.named_children:
+            if child.type == "simple_identifier":
+                return text_of(child)
+        return "Companion"
+
+    if language == "kotlin":
+        if node.type in {
+            "class_declaration",
+            "object_declaration",
+            "function_declaration",
+        }:
+            for child in node.named_children:
+                if child.type in {"type_identifier", "simple_identifier"}:
+                    return text_of(child)
+
+        if node.type == "companion_object":
+            for child in node.named_children:
+                if child.type == "simple_identifier":
+                    return text_of(child)
+            return "Companion"
+
+        if node.type == "property_declaration":
+            variable = first_descendant(node, "variable_declaration")
+            if variable is not None:
+                identifier = first_descendant(variable, "simple_identifier")
+                return text_of(identifier)
+
+    if language == "java" and node.type == "field_declaration":
+        variable = first_descendant(node, "variable_declarator")
+        if variable is not None:
+            return text_of(field(variable, "name"))
 
     if language == "typescript" and node.type == "arrow_function":
         return enclosing_variable_name(node)
@@ -298,7 +378,22 @@ def extract_chunks(
 
         parent_context = enclosing_context(node, language)
         parent_symbol = enclosing_symbol(node, language)
+        
+        if language == "kotlin" and node.type == "class_declaration":
+            modifiers = first_descendant(node, "modifiers")
+            if modifiers is not None:
+                modifier_text = text_of(modifiers) or ""
+                if "enum" in modifier_text:
+                    kind = "enum"
+                elif "interface" in modifier_text:
+                    kind = "interface"
 
+        if language == "java" and node.type == "method_declaration":
+            parent = node.parent
+            if parent is not None and parent.type == "interface_body":
+                kind = "method"
+            else:
+                kind = "method"
         if language == "rust" and node.type == "function_item":
             if parent_context and parent_context.startswith("impl_item:"):
                 kind = "method"

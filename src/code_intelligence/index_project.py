@@ -1,5 +1,6 @@
 
 from pathlib import Path
+import argparse
 import time
 
 import yaml
@@ -19,19 +20,41 @@ INDEXING_CONFIG_PATH = Path("config/indexing.yaml")
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Index a code project")
+    parser.add_argument(
+        "project_name",
+        nargs="?",
+        default="advent-of-code",
+        help="Project name from config/projects.yaml",
+    )
+    args = parser.parse_args()
+
     projects_config = yaml.safe_load(
         CONFIG_PATH.read_text(encoding="utf-8")
     )
-
     indexing_config = yaml.safe_load(
         INDEXING_CONFIG_PATH.read_text(encoding="utf-8")
     )["embedding"]
 
-    project_name = "advent-of-code"
-    project = projects_config["projects"][project_name]
+    projects = projects_config["projects"]
+
+    if args.project_name not in projects:
+        raise SystemExit(
+            f"Unknown project: {args.project_name}. "
+            f"Available projects: {', '.join(projects)}"
+        )
+
+    project_name = args.project_name
+    project = projects[project_name]
+
+    if not project.get("enabled", True):
+        raise SystemExit(f"Project is disabled: {project_name}")
 
     root = Path(project["path"])
     storage_path = Path(project["index_path"])
+
+    if not root.is_dir():
+        raise RuntimeError(f"Project directory does not exist: {root}")
 
     model = indexing_config["model"]
     dimensions = indexing_config["dimensions"]
@@ -77,7 +100,6 @@ def main():
         batch_size=batch_size,
         timeout=indexing_config["timeout"],
     ) as embedder:
-
         embedded = embedder.embed_chunks(chunks)
 
     print(f"Embedded: {len(embedded)}")
