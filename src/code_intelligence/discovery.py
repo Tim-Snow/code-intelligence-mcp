@@ -1,6 +1,6 @@
+
 from dataclasses import dataclass
 from pathlib import Path
-import subprocess
 
 
 LANGUAGES = {
@@ -10,6 +10,22 @@ LANGUAGES = {
     ".cts": "typescript",
     ".rs": "rust",
     ".go": "go",
+    ".java": "java",
+    ".kt": "kotlin",
+    ".kts": "kotlin",
+}
+
+EXCLUDED_DIRS = {
+    ".git",
+    ".gradle",
+    ".idea",
+    ".venv",
+    "__pycache__",
+    "build",
+    "dist",
+    "node_modules",
+    "target",
+    "vendor",
 }
 
 MAX_FILE_SIZE = 2 * 1024 * 1024  # 2 MB
@@ -26,40 +42,23 @@ class SourceFile:
 def discover_files(project_root: Path) -> list[SourceFile]:
     project_root = project_root.resolve()
 
-    if not (project_root / ".git").exists():
-        raise RuntimeError(f"Not a Git repository: {project_root}")
-
-    result = subprocess.run(
-        [
-            "git",
-            "-C",
-            str(project_root),
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-        ],
-        capture_output=True,
-        check=True,
-    )
+    if not project_root.is_dir():
+        raise RuntimeError(f"Project directory does not exist: {project_root}")
 
     files = []
 
-    for entry in result.stdout.decode("utf-8", errors="replace").split("\0"):
-        if not entry:
+    for path in project_root.rglob("*"):
+        if not path.is_file() or path.is_symlink():
             continue
 
-        relative = Path(entry)
-        extension = relative.suffix.lower()
-        language = LANGUAGES.get(extension)
+        relative = path.relative_to(project_root)
+
+        if any(part in EXCLUDED_DIRS for part in relative.parts[:-1]):
+            continue
+
+        language = LANGUAGES.get(path.suffix.lower())
 
         if language is None:
-            continue
-
-        path = project_root / relative
-
-        if not path.is_file() or path.is_symlink():
             continue
 
         size = path.stat().st_size
