@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "code-intelligence"
+version = "0.1.0"
+description = "Local multi-language code intelligence MCP server"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp",
+    "qdrant-client",
+    "tree-sitter",
+    "tree-sitter-language-pack",
+    "httpx",
+    "pyyaml",
+    "watchdog",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "pytest-asyncio",
+]
+
+[project.scripts]
+code-intelligence = "code_intelligence.server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"

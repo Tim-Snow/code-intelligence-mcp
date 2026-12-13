@@ -1,0 +1,7 @@
+embedding:
+  provider: ollama
+  base_url: http://localhost:11434
+  model: qwen3-embedding:4b
+  dimensions: 2560
+  batch_size: 16
+  timeout: 120
