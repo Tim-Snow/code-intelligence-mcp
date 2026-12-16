@@ -28,6 +28,18 @@ def normalize_identifiers(text: str) -> str:
 
 
 class LexicalStore:
+    """SQLite FTS5 lexical index for one project.
+
+    Concurrency note: ``self._lock`` only serializes access within this
+    process. When several processes share one database file (for
+    example the MCP server and manual indexing), write coordination is
+    SQLite's own file locking: a second writer blocks until the first
+    transaction commits, or raises ``sqlite3.OperationalError`` after
+    the busy timeout set on the connection. File replacement
+    (delete + insert) runs in a single transaction, so readers never
+    observe a partially replaced file.
+    """
+
     def __init__(self, database_path: Path):
         database_path = Path(database_path)
         database_path.parent.mkdir(parents=True, exist_ok=True)
@@ -37,6 +49,10 @@ class LexicalStore:
         self.connection = sqlite3.connect(
             database_path,
             check_same_thread=False,
+            # Wait for writers from other processes (e.g. the MCP
+            # server vs. manual indexing) instead of failing
+            # immediately with "database is locked".
+            timeout=30,
         )
         self.connection.row_factory = sqlite3.Row
 
