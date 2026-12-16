@@ -1,22 +1,21 @@
+import hashlib
 import re
 import uuid
 
+import httpx
 from qdrant_client import QdrantClient, models
-from qdrant_client.http.exceptions import ApiException
+from qdrant_client.http.exceptions import ApiException, ResponseHandlingException
 
 from code_intelligence.embedding import EmbeddedChunk
 
 DEFAULT_COLLECTION_NAME = "code_chunks"
+COLLECTION_NAME_HASH_LENGTH = 12
+# Qdrant accepts collection names of at most 255 characters.
+MAX_COLLECTION_NAME_LENGTH = 255
 
 
-def collection_name_for(project: str) -> str:
-    """Derive a Qdrant collection name that is unique per project.
-
-    The standalone Qdrant server is shared by all projects, so each
-    project needs its own collection. The project name is sanitized to
-    the characters Qdrant accepts (letters, digits, underscores), e.g.
-    ``advent-of-code`` -> ``code_chunks__advent_of_code``.
-    """
+def _sanitize_project_name(project: str) -> str:
+    """Reduce a project name to characters allowed in collection names."""
     sanitized = re.sub(r"[^a-zA-Z0-9]+", "_", project).strip("_").lower()
 
     if not sanitized:
@@ -24,7 +23,69 @@ def collection_name_for(project: str) -> str:
             f"Cannot derive a Qdrant collection name from project: {project!r}"
         )
 
-    return f"{DEFAULT_COLLECTION_NAME}__{sanitized}"
+    return sanitized
+
+
+def collection_name_for(project: str) -> str:
+    """Derive a Qdrant collection name that is unique per project.
+
+    The standalone Qdrant server is shared by all projects, so each
+    project needs its own collection. The project name is sanitized to
+    the characters Qdrant accepts (letters, digits, underscores), and a
+    short deterministic hash of the original name is appended so names
+    that sanitize identically (e.g. ``my-project`` and ``my_project``)
+    still map to distinct collections.
+
+    ``advent-of-code`` -> ``code_chunks__advent_of_code_<12 hex>``.
+    The name is kept within Qdrant's 255-character collection name
+    limit by bounding the sanitized prefix; the hash is derived from
+    the original (untruncated) name, so distinct projects remain
+    distinct.
+    """
+    sanitized = _sanitize_project_name(project)
+
+    digest = hashlib.sha256(project.encode("utf-8")).hexdigest()
+    suffix = f"_{digest[:COLLECTION_NAME_HASH_LENGTH]}"
+
+    max_prefix = (
+        MAX_COLLECTION_NAME_LENGTH
+        - len(DEFAULT_COLLECTION_NAME)
+        - 2  # the "__" separator
+        - len(suffix)
+    )
+    sanitized = sanitized[:max_prefix]
+
+    return f"{DEFAULT_COLLECTION_NAME}__{sanitized}{suffix}"
+
+
+def legacy_collection_name_for(project: str) -> str:
+    """The pre-hash collection name used by the previous naming scheme.
+
+    Only used to locate collections created before the deterministic
+    suffix was introduced, so the migration tool can relocate them.
+    """
+    return f"{DEFAULT_COLLECTION_NAME}__{_sanitize_project_name(project)}"
+
+
+def is_qdrant_transport_error(exc: BaseException) -> bool:
+    """Whether a qdrant-client exception is a transport-level failure.
+
+    The HTTP client surfaces connection refused, timeouts and similar
+    network problems as ``ResponseHandlingException`` wrapping the
+    underlying ``httpx`` error. Server-side responses (4xx/5xx) and
+    programming errors do not match this shape.
+    """
+    candidates = [exc]
+    if isinstance(exc, ResponseHandlingException):
+        candidates.append(exc.source)
+
+    for candidate in candidates:
+        if isinstance(candidate, httpx.HTTPError):
+            return True
+        if isinstance(candidate, (TimeoutError, ConnectionError)):
+            return True
+
+    return False
 
 
 class CodeVectorStore:
@@ -48,9 +109,15 @@ class CodeVectorStore:
         try:
             self._ensure_collection()
         except ApiException as exc:
+            if not is_qdrant_transport_error(exc):
+                # A server-side or client-side failure (not a
+                # connection problem) - keep the original exception so
+                # it is not misread as an unavailable server.
+                raise
+
             raise RuntimeError(
-                f"Cannot reach the Qdrant server at {url} ({exc}). "
-                "Is it running? Start it with: docker compose up -d"
+                f"Cannot reach the Qdrant server at {url}: {exc}. "
+                "Is it running? Start it with: docker compose up -d qdrant"
             ) from exc
 
     def _ensure_collection(self):
@@ -137,6 +204,17 @@ class CodeVectorStore:
 
 
     def replace_file(self, project: str, file_path: str, embedded_chunks: list[EmbeddedChunk]):
+        """Replace all index points for one file.
+
+        Concurrency note: this is an upsert-then-delete sequence and is
+        not atomic. If two processes replace the same file
+        simultaneously, each one may delete the points the other just
+        wrote, leaving the file missing or stale in the index. The
+        operational rule is therefore to serialize file-level indexing:
+        do not run manual indexing of a project while the watcher is
+        indexing the same files. Cross-process coordination is provided
+        by Qdrant's own storage, not by any lock in this module.
+        """
         new_ids = set()
 
         for item in embedded_chunks:
