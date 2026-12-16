@@ -1,0 +1,313 @@
+from code_intelligence.chunking.ast import CodeChunk
+from code_intelligence.storage.lexical import LexicalStore
+from code_intelligence.embedding import EmbeddedChunk
+from code_intelligence.storage.qdrant import CodeVectorStore
+from code_intelligence.storage.manifest import (
+    file_hash,
+    load_manifest,
+    save_manifest,
+    compare_files,
+)
+
+def make_chunk(symbol_id, file_path, symbol_name):
+    return CodeChunk(
+        project="test-project",
+        file_path=file_path,
+        language="python",
+        symbol_name=symbol_name,
+        symbol_kind="function",
+        parent_context=None,
+        start_line=1,
+        end_line=3,
+        source=f"def {symbol_name}(): pass",
+        symbol_id=symbol_id,
+        qualified_name=symbol_name,
+    )
+
+
+def test_replace_file_replaces_old_chunks(tmp_path):
+    store = LexicalStore(tmp_path / "lexical.db")
+
+    try:
+        old_chunks = [
+            make_chunk("old-1", "src/example.py", "old_function"),
+            make_chunk("old-2", "src/example.py", "old_helper"),
+        ]
+        store.replace_file("test-project", "src/example.py", old_chunks)
+
+        new_chunks = [
+            make_chunk("new-1", "src/example.py", "new_function"),
+        ]
+        store.replace_file("test-project", "src/example.py", new_chunks)
+
+        rows = store.connection.execute(
+            """
+            SELECT symbol_id, symbol_name
+            FROM code_chunks_fts
+            WHERE project = ? AND file_path = ?
+            """,
+            ("test-project", "src/example.py"),
+        ).fetchall()
+
+        assert len(rows) == 1
+        assert rows[0]["symbol_id"] == "new-1"
+        assert rows[0]["symbol_name"] == "new_function"
+
+    finally:
+        store.close()
+
+
+def test_replace_file_preserves_other_files(tmp_path):
+    store = LexicalStore(tmp_path / "lexical.db")
+
+    try:
+        store.replace_file(
+            "test-project",
+            "src/one.py",
+            [make_chunk("one-1", "src/one.py", "one_function")],
+        )
+        store.replace_file(
+            "test-project",
+            "src/two.py",
+            [make_chunk("two-1", "src/two.py", "two_function")],
+        )
+
+        store.replace_file(
+            "test-project",
+            "src/one.py",
+            [make_chunk("one-2", "src/one.py", "updated_function")],
+        )
+
+        rows = store.connection.execute(
+            """
+            SELECT file_path, symbol_id
+            FROM code_chunks_fts
+            WHERE project = ?
+            ORDER BY file_path
+            """,
+            ("test-project",),
+        ).fetchall()
+
+        assert [(row["file_path"], row["symbol_id"]) for row in rows] == [
+            ("src/one.py", "one-2"),
+            ("src/two.py", "two-1"),
+        ]
+
+    finally:
+        store.close()
+
+
+def make_embedded_chunk(symbol_id, file_path, symbol_name, vector):
+    chunk = make_chunk(symbol_id, file_path, symbol_name)
+    return EmbeddedChunk(chunk=chunk, vector=vector)
+
+
+def test_vector_replace_file_removes_obsolete_vectors(tmp_path):
+    store = CodeVectorStore(tmp_path / "qdrant", dimensions=3)
+
+    try:
+        store.replace_file(
+            "test-project",
+            "src/example.py",
+            [
+                make_embedded_chunk("old-1", "src/example.py", "old_one", [1.0, 0.0, 0.0]),
+                make_embedded_chunk("old-2", "src/example.py", "old_two", [0.0, 1.0, 0.0]),
+            ],
+        )
+
+        store.replace_file(
+            "test-project",
+            "src/example.py",
+            [
+                make_embedded_chunk("new-1", "src/example.py", "new_one", [0.0, 0.0, 1.0]),
+            ],
+        )
+
+        results = store.search(
+            vector=[0.0, 0.0, 1.0],
+            limit=10,
+            project="test-project",
+        )
+
+        assert len(results) == 1
+        assert results[0]["symbol_id"] == "new-1"
+
+    finally:
+        store.close()
+
+
+def test_vector_replace_file_preserves_other_files(tmp_path):
+    store = CodeVectorStore(tmp_path / "qdrant", dimensions=3)
+
+    try:
+        store.replace_file(
+            "test-project",
+            "src/one.py",
+            [
+                make_embedded_chunk("one-1", "src/one.py", "one_function", [1.0, 0.0, 0.0]),
+            ],
+        )
+
+        store.replace_file(
+            "test-project",
+            "src/two.py",
+            [
+                make_embedded_chunk("two-1", "src/two.py", "two_function", [0.0, 1.0, 0.0]),
+            ],
+        )
+
+        store.replace_file(
+            "test-project",
+            "src/one.py",
+            [
+                make_embedded_chunk("one-2", "src/one.py", "updated_function", [0.0, 0.0, 1.0]),
+            ],
+        )
+
+        records, _ = store.client.scroll(
+            collection_name=store.collection_name,
+            scroll_filter=None,
+            limit=10,
+            with_payload=True,
+            with_vectors=False,
+        )
+
+        by_symbol = {
+            record.payload["symbol_id"]: record.payload
+            for record in records
+        }
+
+        assert set(by_symbol) == {"one-2", "two-1"}
+        assert by_symbol["two-1"]["file_path"] == "src/two.py"
+        assert by_symbol["one-2"]["file_path"] == "src/one.py"
+        assert store.count() == 2
+
+    finally:
+        store.close()
+
+
+from code_intelligence.indexing import index_file
+
+
+def test_index_file_replaces_both_stores(tmp_path):
+    source_file = tmp_path / "example.py"
+    source_file.write_text(
+        "def new_function():\n"
+        "    return 42\n"
+    )
+
+    class FakeEmbedder:
+        def embed_chunks(self, chunks):
+            return [
+                EmbeddedChunk(chunk=chunk, vector=[1.0, 0.0, 0.0])
+                for chunk in chunks
+            ]
+
+    class FakeVectorStore:
+        def __init__(self):
+            self.replaced = None
+
+        def replace_file(self, project, file_path, embedded):
+            self.replaced = (project, file_path, embedded)
+
+    lexical_store = LexicalStore(tmp_path / "lexical.db")
+    vector_store = FakeVectorStore()
+
+    try:
+        count = index_file(
+            project="test-project",
+            file_path=source_file,
+            relative_path="example.py",
+            language="python",
+            embedder=FakeEmbedder(),
+            vector_store=vector_store,
+            lexical_store=lexical_store,
+        )
+
+        rows = lexical_store.connection.execute(
+            """
+            SELECT symbol_name
+            FROM code_chunks_fts
+            WHERE project = ? AND file_path = ?
+            """,
+            ("test-project", "example.py"),
+        ).fetchall()
+
+        assert count == 1
+        assert [row["symbol_name"] for row in rows] == ["new_function"]
+
+        assert vector_store.replaced is not None
+        assert len(vector_store.replaced[2]) == 1
+        assert vector_store.replaced[2][0].chunk.symbol_name == "new_function"
+
+    finally:
+        lexical_store.close()
+
+
+def test_file_hash_changes_when_content_changes(tmp_path):
+    source = tmp_path / "example.py"
+    source.write_text("print('first')")
+
+    first_hash = file_hash(source)
+
+    source.write_text("print('second')")
+
+    second_hash = file_hash(source)
+
+    assert first_hash != second_hash
+
+
+def test_manifest_round_trip(tmp_path):
+    manifest_path = tmp_path / "index" / "file_manifest.json"
+    expected = {
+        "src/one.py": "hash-one",
+        "src/two.py": "hash-two",
+    }
+
+    save_manifest(manifest_path, expected)
+
+    assert load_manifest(manifest_path) == expected
+
+
+def test_missing_manifest_returns_empty_dict(tmp_path):
+    assert load_manifest(tmp_path / "missing.json") == {}
+
+
+def test_compare_files_detects_changed_deleted_and_unchanged(tmp_path):
+    from types import SimpleNamespace
+
+    unchanged_file = tmp_path / "unchanged.py"
+    unchanged_file.write_text("print('same')")
+
+    modified_file = tmp_path / "modified.py"
+    modified_file.write_text("print('new content')")
+
+    new_file = tmp_path / "new.py"
+    new_file.write_text("print('new file')")
+
+    files = [
+        SimpleNamespace(path=unchanged_file, relative_path="unchanged.py"),
+        SimpleNamespace(path=modified_file, relative_path="modified.py"),
+        SimpleNamespace(path=new_file, relative_path="new.py"),
+    ]
+
+    previous = {
+        "unchanged.py": file_hash(unchanged_file),
+        "modified.py": "old-hash",
+        "deleted.py": "deleted-hash",
+    }
+
+    current, changed, deleted, unchanged = compare_files(
+        tmp_path,
+        files,
+        previous,
+    )
+
+    assert set(changed) == {"modified.py", "new.py"}
+    assert deleted == {"deleted.py"}
+    assert unchanged == {"unchanged.py"}
+    assert set(current) == {
+        "unchanged.py",
+        "modified.py",
+        "new.py",
+    }

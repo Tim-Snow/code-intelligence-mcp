@@ -86,6 +86,86 @@ class CodeVectorStore:
             points=points,
             wait=True,
         )
+        
+        
+    def delete_file(self, project: str, file_path: str):
+        self.client.delete(
+            collection_name=self.collection_name,
+            points_selector=models.FilterSelector(
+                filter=models.Filter(
+                    must=[
+                        models.FieldCondition(
+                            key="project",
+                            match=models.MatchValue(value=project),
+                        ),
+                        models.FieldCondition(
+                            key="file_path",
+                            match=models.MatchValue(value=file_path),
+                        ),
+                    ]
+                )
+            ),
+            wait=True,
+        )
+
+
+    def replace_file(self, project: str, file_path: str, embedded_chunks: list[EmbeddedChunk]):
+        new_ids = set()
+
+        for item in embedded_chunks:
+            new_ids.add(
+                str(uuid.uuid5(
+                    uuid.NAMESPACE_URL,
+                    item.chunk.symbol_id,
+                ))
+            )
+
+        # Insert or update new points first.
+        self.upsert(embedded_chunks)
+
+        # Find old points for this file.
+        query_filter = models.Filter(
+            must=[
+                models.FieldCondition(
+                    key="project",
+                    match=models.MatchValue(value=project),
+                ),
+                models.FieldCondition(
+                    key="file_path",
+                    match=models.MatchValue(value=file_path),
+                ),
+            ]
+        )
+
+        old_ids = set()
+        offset = None
+
+        while True:
+            records, offset = self.client.scroll(
+                collection_name=self.collection_name,
+                scroll_filter=query_filter,
+                limit=256,
+                offset=offset,
+                with_payload=False,
+                with_vectors=False,
+            )
+
+            old_ids.update(str(record.id) for record in records)
+
+            if offset is None:
+                break
+
+        obsolete_ids = old_ids - new_ids
+
+        if obsolete_ids:
+            self.client.delete(
+                collection_name=self.collection_name,
+                points_selector=models.PointIdsList(
+                    points=list(obsolete_ids),
+                ),
+                wait=True,
+            )
+
 
     def count(self) -> int:
         result = self.client.count(

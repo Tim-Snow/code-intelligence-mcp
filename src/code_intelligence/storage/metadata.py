@@ -21,10 +21,13 @@ def save_index_metadata(
     }
 
     target = storage_path / "index_metadata.json"
-    target.write_text(
+    temporary = target.with_suffix(".tmp")
+
+    temporary.write_text(
         json.dumps(metadata, indent=2),
         encoding="utf-8",
     )
+    temporary.replace(target)
 
 
 def load_index_metadata(storage_path: Path):
