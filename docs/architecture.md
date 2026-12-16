@@ -104,7 +104,7 @@ The discovery layer walks configured project roots and identifies supported sour
 Supported language families currently include:
 
 | Language | Extensions |
-|---|---|
+| --- | --- |
 | TypeScript | `.ts`, `.tsx`, `.mts`, `.cts` |
 | Rust | `.rs` |
 | Go | `.go` |
@@ -167,7 +167,9 @@ The indexing configuration uses the field name `dimensions`. Persisted index met
 
 Qdrant stores vector representations of code chunks.
 
-The current implementation uses embedded local storage with a separate directory for each project.
+The server connects to a standalone local Qdrant server (Docker, defined in `compose.yaml`) that is shared by all projects. Each project uses its own collection named `code_chunks__<project>`, as derived by `collection_name_for`.
+
+Because the server is a shared service, the MCP server, manual indexing and test processes can connect to the same Qdrant concurrently; there is no per-directory storage ownership constraint. Collection isolation and per-file replacement semantics remain the consistency boundaries.
 
 Vector records use deterministic UUID5 identifiers so a chunk can be replaced predictably.
 
@@ -178,8 +180,6 @@ File replacement:
 3. Deletes obsolete point IDs.
 
 This avoids leaving old chunks behind when a file's contents or structure changes.
-
-Embedded Qdrant storage is process-exclusive. A second process must not open the same storage directory while the MCP server owns it.
 
 ### SQLite FTS5
 
@@ -300,21 +300,16 @@ Potential future improvements include:
 - More efficient debounce handling.
 - Bounded indexing batches.
 - Safer separation of parsing and embedding work.
-- A standalone local Qdrant service.
 
-Any concurrency changes must preserve the single-owner rule for embedded Qdrant storage and the parser thread-affinity constraints.
+Any concurrency changes must preserve the parser thread-affinity constraints.
 
 ## Operational constraints
 
 ### Manual indexing
 
-A manual indexing process must not open an embedded Qdrant directory that is already owned by the MCP server.
+Manual indexing connects to the same standalone Qdrant server as the MCP server, so it can run while the MCP service is running.
 
-The current manual workflow is:
-
-1. Stop the MCP service.
-2. Run the indexing command.
-3. Start the MCP service again.
+Avoid running a full reindex of a project at the same time the watcher is indexing the same files, because file replacement is an upsert-then-delete sequence.
 
 The service currently runs as a systemd user service named:
 
@@ -324,11 +319,18 @@ code-intelligence.service
 
 ### Standalone Qdrant
 
-Moving to a standalone Qdrant server is a planned architectural improvement.
+The Qdrant server runs locally in Docker via `compose.yaml`:
 
-It would allow indexing and MCP processes to share a Qdrant service rather than competing for ownership of embedded storage.
+```bash
+docker compose up -d qdrant
+```
 
-This requires changes to configuration, connection management, lifecycle handling and deployment documentation.
+- Image: `qdrant/qdrant:v1.20.4`.
+- Port: `127.0.0.1:6333` (localhost only).
+- Storage: `./data/qdrant` (mounted at `/qdrant/storage`).
+- Connection settings: the `qdrant` block in `config/indexing.yaml`.
+
+Each project owns one collection (`code_chunks__<project>`). Project removal, disabling and path changes should also account for the corresponding collection.
 
 ## Future architecture
 

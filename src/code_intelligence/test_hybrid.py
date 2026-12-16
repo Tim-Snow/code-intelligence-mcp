@@ -3,7 +3,10 @@ from pathlib import Path
 
 from code_intelligence.embedding import OllamaEmbedder
 from code_intelligence.storage.lexical import LexicalStore
-from code_intelligence.storage.qdrant import CodeVectorStore
+from code_intelligence.storage.qdrant import (
+    CodeVectorStore,
+    collection_name_for,
+)
 from code_intelligence.retrieval.hybrid import HybridRetriever
 
 
@@ -16,7 +19,8 @@ def main():
     embedder = OllamaEmbedder()
 
     vector_store = CodeVectorStore(
-        storage_path=INDEX,
+        url="http://localhost:6333",
+        collection_name=collection_name_for("advent-of-code"),
         dimensions=2560,
     )
 

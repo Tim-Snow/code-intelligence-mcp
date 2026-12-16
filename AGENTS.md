@@ -45,7 +45,7 @@ Each project runtime owns its own:
 
 - Project root.
 - Index directory.
-- Qdrant vector store.
+- Qdrant collection.
 - SQLite lexical store.
 - Hybrid retriever.
 
@@ -53,17 +53,17 @@ Shared services, such as the embedding model, should be reused where appropriate
 
 Do not create a separate MCP server or duplicate shared infrastructure without a clear architectural reason.
 
-### Qdrant embedded storage
+### Qdrant standalone server
 
-Qdrant currently uses embedded local storage.
+Qdrant runs as a standalone local server (Docker, see `compose.yaml`) shared by all projects.
 
-Only one process may own a given embedded Qdrant storage directory at a time.
+Each project uses its own Qdrant collection named `code_chunks__<project>` (see `collection_name_for`).
 
-**Never start a second Qdrant client or standalone indexing process against a directory already owned by the running MCP server.**
+Multiple processes (the MCP server, manual indexing, migrations) may connect to the same Qdrant server concurrently; there is no embedded-storage ownership constraint.
 
-Manual indexing that opens the same storage must follow the existing stop-index-start workflow.
+Because file replacement performs upsert-then-delete, avoid indexing the same file from two processes at the same time.
 
-Do not change this assumption without also changing the storage architecture and its lifecycle management.
+Do not move back to embedded storage without also changing the storage lifecycle management.
 
 ### Watcher and parser thread affinity
 
@@ -83,7 +83,7 @@ Correctness and parser safety take priority over watcher concurrency.
 
 Watcher indexing must reuse the existing project's `CodeVectorStore` and `LexicalStore` instances.
 
-Do not open a second Qdrant client for an already-open embedded storage directory.
+Do not open a second Qdrant client for an already-open project collection.
 
 Use the existing application locking conventions when accessing shared runtime state or stores.
 
