@@ -24,7 +24,10 @@ from code_intelligence.storage.metadata import (
     load_index_metadata,
     save_index_metadata,
 )
-from code_intelligence.storage.qdrant import CodeVectorStore
+from code_intelligence.storage.qdrant import (
+    CodeVectorStore,
+    collection_name_for,
+)
 from code_intelligence.storage.lexical import normalize_identifiers
 from code_intelligence.watcher import ProjectWatcher
 from code_intelligence.discovery import discover_files
@@ -57,6 +60,8 @@ def initialize_project_index(
     config: dict,
     embedder: OllamaEmbedder,
     dimensions: int,
+    qdrant_url: str,
+    qdrant_timeout: int,
 ) -> ProjectRuntime:
     root = Path(config["path"]).resolve()
     index_path = Path(config["index_path"]).resolve()
@@ -83,8 +88,10 @@ def initialize_project_index(
             )
 
     vector_store = CodeVectorStore(
-        storage_path=index_path,
+        url=qdrant_url,
+        collection_name=collection_name_for(name),
         dimensions=dimensions,
+        timeout=qdrant_timeout,
     )
 
     try:
@@ -198,6 +205,8 @@ async def monitor_project_config(
     state: AppContext,
     watcher: ProjectWatcher,
     dimensions: int,
+    qdrant_url: str,
+    qdrant_timeout: int,
 ):
     while True:
         try:
@@ -224,6 +233,8 @@ async def monitor_project_config(
                     config=project_config,
                     embedder=state.embedder,
                     dimensions=dimensions,
+                    qdrant_url=qdrant_url,
+                    qdrant_timeout=qdrant_timeout,
                 )
 
                 with state.lock:
@@ -253,9 +264,14 @@ async def app_lifespan(
         PROJECTS_CONFIG.read_text(encoding="utf-8")
     )
 
-    indexing_config = yaml.safe_load(
+    indexing = yaml.safe_load(
         INDEXING_CONFIG.read_text(encoding="utf-8")
-    )["embedding"]
+    )
+    indexing_config = indexing["embedding"]
+
+    qdrant_config = indexing.get("qdrant") or {}
+    qdrant_url = qdrant_config.get("url", "http://localhost:6333")
+    qdrant_timeout = int(qdrant_config.get("timeout", 60))
 
     embedding = OllamaEmbedder(
         base_url=indexing_config["base_url"],
@@ -280,6 +296,8 @@ async def app_lifespan(
                 config=config,
                 embedder=embedding,
                 dimensions=indexing_config["dimensions"],
+                qdrant_url=qdrant_url,
+                qdrant_timeout=qdrant_timeout,
             )
 
             projects[name] = runtime
@@ -307,7 +325,9 @@ async def app_lifespan(
             monitor_project_config(
                 state,
                 watcher,
-                indexing_config["dimensions"],
+                dimensions=indexing_config["dimensions"],
+                qdrant_url=qdrant_url,
+                qdrant_timeout=qdrant_timeout,
             )
         )
 

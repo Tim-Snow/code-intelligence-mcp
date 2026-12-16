@@ -11,7 +11,10 @@ from code_intelligence.discovery import discover_files
 from code_intelligence.embedding import OllamaEmbedder
 from code_intelligence.indexing import index_file
 from code_intelligence.storage.lexical import LexicalStore
-from code_intelligence.storage.qdrant import CodeVectorStore
+from code_intelligence.storage.qdrant import (
+    CodeVectorStore,
+    collection_name_for,
+)
 from code_intelligence.storage.metadata import (
     save_index_metadata,
     load_index_metadata,
@@ -46,9 +49,14 @@ def main():
     projects_config = yaml.safe_load(
         CONFIG_PATH.read_text(encoding="utf-8")
     )
-    indexing_config = yaml.safe_load(
+    indexing = yaml.safe_load(
         INDEXING_CONFIG_PATH.read_text(encoding="utf-8")
-    )["embedding"]
+    )
+    indexing_config = indexing["embedding"]
+
+    qdrant_config = indexing.get("qdrant") or {}
+    qdrant_url = qdrant_config.get("url", "http://localhost:6333")
+    qdrant_timeout = int(qdrant_config.get("timeout", 60))
 
     projects = projects_config["projects"]
 
@@ -111,8 +119,10 @@ def main():
 
     lexical_store = LexicalStore(storage_path / "lexical.db")
     vector_store = CodeVectorStore(
-        storage_path=storage_path,
+        url=qdrant_url,
+        collection_name=collection_name_for(project_name),
         dimensions=dimensions,
+        timeout=qdrant_timeout,
     )
 
     try:

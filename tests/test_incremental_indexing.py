@@ -1,7 +1,42 @@
+import pytest
+
 from code_intelligence.chunking.ast import CodeChunk
 from code_intelligence.storage.lexical import LexicalStore
 from code_intelligence.embedding import EmbeddedChunk
 from code_intelligence.storage.qdrant import CodeVectorStore
+
+QDRANT_URL = "http://localhost:6333"
+
+
+@pytest.fixture(scope="module")
+def qdrant_available():
+    """Skip the server-backed tests when Qdrant is not running."""
+    from qdrant_client import QdrantClient
+
+    client = QdrantClient(url=QDRANT_URL, timeout=3)
+
+    try:
+        client.get_collections()
+    except Exception as exc:
+        pytest.skip(
+            f"Qdrant server is not reachable at {QDRANT_URL} ({exc}); "
+            "start it with: docker compose up -d"
+        )
+    finally:
+        client.close()
+
+
+def make_vector_store(suffix: str) -> CodeVectorStore:
+    """Create a uniquely named test collection on the shared server."""
+    import uuid
+
+    collection_name = f"test_{suffix}_{uuid.uuid4().hex[:8]}"
+
+    return CodeVectorStore(
+        url=QDRANT_URL,
+        collection_name=collection_name,
+        dimensions=3,
+    )
 from code_intelligence.storage.manifest import (
     file_hash,
     load_manifest,
@@ -102,8 +137,8 @@ def make_embedded_chunk(symbol_id, file_path, symbol_name, vector):
     return EmbeddedChunk(chunk=chunk, vector=vector)
 
 
-def test_vector_replace_file_removes_obsolete_vectors(tmp_path):
-    store = CodeVectorStore(tmp_path / "qdrant", dimensions=3)
+def test_vector_replace_file_removes_obsolete_vectors(qdrant_available):
+    store = make_vector_store("replace_obsolete")
 
     try:
         store.replace_file(
@@ -133,11 +168,12 @@ def test_vector_replace_file_removes_obsolete_vectors(tmp_path):
         assert results[0]["symbol_id"] == "new-1"
 
     finally:
+        store.client.delete_collection(store.collection_name)
         store.close()
 
 
-def test_vector_replace_file_preserves_other_files(tmp_path):
-    store = CodeVectorStore(tmp_path / "qdrant", dimensions=3)
+def test_vector_replace_file_preserves_other_files(qdrant_available):
+    store = make_vector_store("preserves_other")
 
     try:
         store.replace_file(
@@ -183,6 +219,7 @@ def test_vector_replace_file_preserves_other_files(tmp_path):
         assert store.count() == 2
 
     finally:
+        store.client.delete_collection(store.collection_name)
         store.close()
 
 

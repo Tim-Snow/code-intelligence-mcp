@@ -43,7 +43,7 @@ Designed for local development with Ollama, Qdrant and SQLite. No cloud embeddin
 The server uses:
 
 - **Ollama** for local embedding generation.
-- **Qdrant embedded mode** for vector storage.
+- **Qdrant** (standalone local server in Docker) for vector storage.
 - **SQLite FTS5** for lexical search.
 - **Reciprocal Rank Fusion (RRF)** to combine search results.
 
@@ -55,6 +55,7 @@ See [docs/architecture.md](docs/architecture.md) for implementation details.
 - Python 3.11 or newer
 - Ollama
 - `qwen3-embedding:4b`
+- Docker (for the standalone Qdrant server)
 - A compatible MCP client
 
 The project uses the following Python dependencies:
@@ -99,7 +100,13 @@ Pull the embedding model:
 ollama pull qwen3-embedding:4b
 ```
 
-Ensure Ollama is running before starting the MCP server.
+Start the standalone Qdrant server:
+
+```bash
+docker compose up -d qdrant
+```
+
+Ensure Ollama and Qdrant are running before starting the MCP server.
 
 The project provides a command-line entry point:
 
@@ -148,6 +155,10 @@ embedding:
   dimensions: 2560
   batch_size: 16
   timeout: 120
+
+qdrant:
+  url: http://localhost:6333
+  timeout: 60
 ```
 
 | Setting | Description |
@@ -158,6 +169,10 @@ embedding:
 | `dimensions` | Expected embedding vector dimensions. |
 | `batch_size` | Number of texts submitted per embedding batch. |
 | `timeout` | Embedding request timeout in seconds. |
+| `qdrant.url` | Standalone Qdrant server endpoint (see `compose.yaml`). |
+| `qdrant.timeout` | Qdrant request timeout in seconds. |
+
+The Qdrant server is shared by all projects; each project uses its own collection named `code_chunks__<project>`.
 
 The configured model and dimensions must match the existing vector index. Changing either may require rebuilding or migrating the affected indexes.
 
@@ -195,7 +210,7 @@ The indexer supports incremental updates, avoiding a full repository reindex whe
 
 A manual indexing command is also available for maintenance and rebuilding indexes. See the project's CLI help for the current command syntax.
 
-**Important:** Qdrant embedded storage is owned by the MCP server process. Do not run a separate indexing process against the same index directory while the server is running.
+Manual indexing uses the same standalone Qdrant server as the MCP server, so it can run while the server is running. Avoid reindexing a project at the same time the watcher is indexing the same files.
 
 ## Running as a systemd user service
 
@@ -245,11 +260,13 @@ journalctl --user -u code-intelligence.service -f
 
 ```text
 code-intelligence/
+├── compose.yaml
 ├── config/
 │   ├── projects.yaml
 │   └── indexing.yaml
 ├── data/
-│   └── indexes/
+│   ├── indexes/
+│   └── qdrant/
 ├── docs/
 │   └── architecture.md
 ├── src/
@@ -271,8 +288,7 @@ The actual source tree may contain additional modules.
 
 ### Infrastructure and indexing
 
-- Move Qdrant from embedded storage to a standalone local server.
-- Handle project removal, disabling and configuration changes.
+- Handle project removal, disabling and configuration changes, including the Qdrant collections of removed or renamed projects.
 - Improve watcher concurrency without violating parser thread-safety.
 - Improve index reliability, consistency and observability.
 - Add retrieval-quality evaluation tests.

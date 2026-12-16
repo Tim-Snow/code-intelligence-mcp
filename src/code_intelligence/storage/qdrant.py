@@ -1,30 +1,57 @@
+import re
 import uuid
 
-from pathlib import Path
-
 from qdrant_client import QdrantClient, models
+from qdrant_client.http.exceptions import ApiException
 
 from code_intelligence.embedding import EmbeddedChunk
+
+DEFAULT_COLLECTION_NAME = "code_chunks"
+
+
+def collection_name_for(project: str) -> str:
+    """Derive a Qdrant collection name that is unique per project.
+
+    The standalone Qdrant server is shared by all projects, so each
+    project needs its own collection. The project name is sanitized to
+    the characters Qdrant accepts (letters, digits, underscores), e.g.
+    ``advent-of-code`` -> ``code_chunks__advent_of_code``.
+    """
+    sanitized = re.sub(r"[^a-zA-Z0-9]+", "_", project).strip("_").lower()
+
+    if not sanitized:
+        raise ValueError(
+            f"Cannot derive a Qdrant collection name from project: {project!r}"
+        )
+
+    return f"{DEFAULT_COLLECTION_NAME}__{sanitized}"
 
 
 class CodeVectorStore:
     def __init__(
         self,
-        storage_path: Path,
-        collection_name: str = "code_chunks",
+        url: str,
+        collection_name: str = DEFAULT_COLLECTION_NAME,
         dimensions: int = 2560,
+        timeout: int = 60,
     ):
-        self.storage_path = Path(storage_path)
-        self.storage_path.mkdir(parents=True, exist_ok=True)
-
+        self.url = url
         self.collection_name = collection_name
         self.dimensions = dimensions
+        self.timeout = timeout
 
         self.client = QdrantClient(
-            path=str(self.storage_path)
+            url=url,
+            timeout=timeout,
         )
 
-        self._ensure_collection()
+        try:
+            self._ensure_collection()
+        except ApiException as exc:
+            raise RuntimeError(
+                f"Cannot reach the Qdrant server at {url} ({exc}). "
+                "Is it running? Start it with: docker compose up -d"
+            ) from exc
 
     def _ensure_collection(self):
         if self.client.collection_exists(self.collection_name):

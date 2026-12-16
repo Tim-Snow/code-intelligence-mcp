@@ -5,3 +5,10 @@ embedding:
   dimensions: 2560
   batch_size: 16
   timeout: 120
+
+# Standalone Qdrant server (see compose.yaml at the repository root).
+# Shared by all projects; each project uses its own collection named
+# code_chunks__<project>.
+qdrant:
+  url: http://localhost:6333
+  timeout: 60

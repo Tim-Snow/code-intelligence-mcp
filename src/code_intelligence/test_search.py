@@ -4,22 +4,23 @@ from pathlib import Path
 import yaml
 
 from code_intelligence.embedding import OllamaEmbedder
-from code_intelligence.storage.qdrant import CodeVectorStore
+from code_intelligence.storage.qdrant import (
+    CodeVectorStore,
+    collection_name_for,
+)
 
 
 def main():
-    indexing_config = yaml.safe_load(
+    indexing = yaml.safe_load(
         Path("config/indexing.yaml").read_text(encoding="utf-8")
-    )["embedding"]
-
-    projects_config = yaml.safe_load(
-        Path("config/projects.yaml").read_text(encoding="utf-8")
     )
+    indexing_config = indexing["embedding"]
+
+    qdrant_config = indexing.get("qdrant") or {}
+    qdrant_url = qdrant_config.get("url", "http://localhost:6333")
+    qdrant_timeout = int(qdrant_config.get("timeout", 60))
 
     project_name = "advent-of-code"
-    storage_path = Path(
-        projects_config["projects"][project_name]["index_path"]
-    )
 
     queries = [
         "Find code that calculates Manhattan distance",
@@ -36,8 +37,10 @@ def main():
     ) as embedder:
 
         store = CodeVectorStore(
-            storage_path=storage_path,
+            url=qdrant_url,
+            collection_name=collection_name_for(project_name),
             dimensions=indexing_config["dimensions"],
+            timeout=qdrant_timeout,
         )
 
         try:
