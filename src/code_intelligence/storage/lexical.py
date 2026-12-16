@@ -115,7 +115,69 @@ class LexicalStore:
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, rows)
 
-    
+    def delete_file(self, project: str, file_path: str):
+        with self._lock:
+            with self.connection:
+                self.connection.execute(
+                    """
+                    DELETE FROM code_chunks_fts
+                    WHERE project = ? AND file_path = ?
+                    """,
+                    (project, file_path),
+                )
+
+
+    def replace_file(self, project: str, file_path: str, chunks: list[CodeChunk]):
+        rows = [
+            (
+                chunk.symbol_id,
+                chunk.project,
+                chunk.file_path,
+                chunk.language,
+                chunk.symbol_name,
+                chunk.qualified_name,
+                chunk.symbol_kind,
+                chunk.start_line,
+                chunk.end_line,
+                normalize_identifiers(chunk.symbol_name),
+                normalize_identifiers(chunk.qualified_name),
+                chunk.source,
+                normalize_identifiers(
+                    " ".join([
+                        chunk.symbol_name,
+                        chunk.qualified_name,
+                        chunk.file_path,
+                        chunk.source,
+                    ])
+                ),
+            )
+            for chunk in chunks
+        ]
+
+        with self._lock:
+            with self.connection:
+                self.connection.execute(
+                    """
+                    DELETE FROM code_chunks_fts
+                    WHERE project = ? AND file_path = ?
+                    """,
+                    (project, file_path),
+                )
+
+                self.connection.executemany(
+                    """
+                    INSERT INTO code_chunks_fts (
+                        symbol_id, project, file_path, language,
+                        symbol_name, qualified_name, symbol_kind,
+                        start_line, end_line, normalized_symbol,
+                        normalized_qualified, source, normalized_text
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    rows,
+                )
+
+   
     def search(self, query, project=None, limit=10):
         normalized_query = normalize_identifiers(query)
         all_terms = list(dict.fromkeys(normalized_query.split()))

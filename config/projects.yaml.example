@@ -1,0 +1,9 @@
+projects:
+  example-repo:
+    path: /mnt/dev/example-repo
+    languages:
+      - typescript
+      - rust
+      - go
+    index_path: /mnt/dev/code-intelligence/data/indexes/example-repo
+    enabled: true

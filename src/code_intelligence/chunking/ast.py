@@ -51,12 +51,17 @@ SYMBOL_TYPES = {
         "property_declaration",
         "secondary_constructor",
     },
+    "python": {
+        "function_definition",
+        "class_definition",
+    },
 }
 
 CLOSURE_TYPES = {
     "typescript": {"arrow_function"},
     "rust": {"closure_expression"},
     "go": {"func_literal"},
+    "python": {"lambda"},
 }
 
 CONTEXT_TYPES = {
@@ -82,6 +87,9 @@ CONTEXT_TYPES = {
         "class_declaration",
         "object_declaration",
         "companion_object",
+    },
+    "python": {
+        "class_definition",
     },
 }
 
@@ -114,6 +122,8 @@ KIND_ALIASES = {
     "companion_object": "object",
     "property_declaration": "property",
     "secondary_constructor": "constructor",
+    "function_definition": "function",
+    "class_definition": "class",
 }
 
 

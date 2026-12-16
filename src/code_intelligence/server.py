@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import sys
@@ -19,9 +20,20 @@ from mcp.server.mcpserver import Context
 from code_intelligence.embedding import OllamaEmbedder
 from code_intelligence.retrieval.hybrid import HybridRetriever
 from code_intelligence.storage.lexical import LexicalStore
-from code_intelligence.storage.metadata import load_index_metadata
+from code_intelligence.storage.metadata import (
+    load_index_metadata,
+    save_index_metadata,
+)
 from code_intelligence.storage.qdrant import CodeVectorStore
 from code_intelligence.storage.lexical import normalize_identifiers
+from code_intelligence.watcher import ProjectWatcher
+from code_intelligence.discovery import discover_files
+from code_intelligence.storage.manifest import (
+    compare_files,
+    load_manifest,
+    save_manifest,
+)
+from code_intelligence.indexing import index_file
 
 
 BASE_DIR = Path(__file__).resolve().parents[2]
@@ -39,7 +51,113 @@ class ProjectRuntime:
     vector_store: CodeVectorStore
     lexical_store: LexicalStore
     retriever: HybridRetriever
+    
+def initialize_project_index(
+    name: str,
+    config: dict,
+    embedder: OllamaEmbedder,
+    dimensions: int,
+) -> ProjectRuntime:
+    root = Path(config["path"]).resolve()
+    index_path = Path(config["index_path"]).resolve()
 
+    if not root.is_dir():
+        raise ValueError(f"Project directory does not exist: {root}")
+
+    index_path.mkdir(parents=True, exist_ok=True)
+
+    metadata = load_index_metadata(index_path)
+
+    if metadata:
+        if metadata.get("project") != name:
+            raise ValueError(
+                f"Index at {index_path} belongs to another project"
+            )
+        if metadata.get("embedding_model") != embedder.model:
+            raise ValueError(
+                f"Embedding model mismatch for project '{name}'"
+            )
+        if metadata.get("embedding_dimensions") != dimensions:
+            raise ValueError(
+                f"Embedding dimensions mismatch for project '{name}'"
+            )
+
+    vector_store = CodeVectorStore(
+        storage_path=index_path,
+        dimensions=dimensions,
+    )
+
+    try:
+        lexical_store = LexicalStore(index_path / "lexical.db")
+    except Exception:
+        vector_store.close()
+        raise
+
+    runtime = ProjectRuntime(
+        name=name,
+        root=root,
+        index_path=index_path,
+        vector_store=vector_store,
+        lexical_store=lexical_store,
+        retriever=HybridRetriever(
+            embedder=embedder,
+            vector_store=vector_store,
+            lexical_store=lexical_store,
+        ),
+    )
+
+    try:
+        files = discover_files(root)
+        manifest_path = index_path / "file_manifest.json"
+        previous = load_manifest(manifest_path)
+        current, changed, deleted, _unchanged = compare_files(
+            root,
+            files,
+            previous,
+        )
+
+        for relative_path in deleted:
+            vector_store.delete_file(name, relative_path)
+            lexical_store.delete_file(name, relative_path)
+
+        for source_file in files:
+            if source_file.relative_path not in changed:
+                continue
+
+            count = index_file(
+                project=name,
+                file_path=source_file.path,
+                relative_path=source_file.relative_path,
+                language=source_file.language,
+                embedder=embedder,
+                vector_store=vector_store,
+                lexical_store=lexical_store,
+            )
+
+            logger.info(
+                "Indexed %s:%s (%d chunks)",
+                name,
+                source_file.relative_path,
+                count,
+            )
+
+        count = vector_store.count()
+
+        save_index_metadata(
+            index_path,
+            embedder.model,
+            dimensions,
+            name,
+            count,
+        )
+        save_manifest(manifest_path, current)
+
+        return runtime
+
+    except Exception:
+        lexical_store.close()
+        vector_store.close()
+        raise
 
 @dataclass
 class AppContext:
@@ -76,6 +194,56 @@ def resolve_project(
         f"Specify a project. Available projects: {available}"
     )
 
+async def monitor_project_config(
+    state: AppContext,
+    watcher: ProjectWatcher,
+    dimensions: int,
+):
+    while True:
+        try:
+            config = yaml.safe_load(
+                PROJECTS_CONFIG.read_text(encoding="utf-8")
+            )
+
+            configured_projects = config.get("projects", {})
+
+            for name, project_config in configured_projects.items():
+                if not project_config.get("enabled", True):
+                    continue
+
+                if name in state.projects:
+                    continue
+
+                logger.info(
+                    "Discovered new enabled project: %s",
+                    name,
+                )
+
+                runtime = initialize_project_index(
+                    name=name,
+                    config=project_config,
+                    embedder=state.embedder,
+                    dimensions=dimensions,
+                )
+
+                with state.lock:
+                    if name not in state.projects:
+                        state.projects[name] = runtime
+                        watcher.add_project(name)
+                        logger.info(
+                            "Project '%s' loaded and indexed successfully.",
+                            name,
+                        )
+                    else:
+                        runtime.lexical_store.close()
+                        runtime.vector_store.close()
+
+        except Exception:
+            logger.exception(
+                "Failed to check or load projects from projects.yaml"
+            )
+
+        await asyncio.sleep(2)
 
 @asynccontextmanager
 async def app_lifespan(
@@ -98,69 +266,67 @@ async def app_lifespan(
     )
 
     projects: dict[str, ProjectRuntime] = {}
+    watcher = None
+    watcher_task = None
+    config_task = None
 
     try:
         for name, config in projects_config["projects"].items():
-            if not config.get("enabled", False):
+            if not config.get("enabled", True):
                 continue
 
-            root = Path(config["path"]).resolve()
-            index_path = Path(config["index_path"]).resolve()
-
-            if not root.is_dir():
-                raise RuntimeError(
-                    f"Project directory does not exist: {root}"
-                )
-
-            if not index_path.is_dir():
-                raise RuntimeError(
-                    f"Index directory does not exist: {index_path}"
-                )
-
-            vector_store = CodeVectorStore(
-                storage_path=index_path,
+            runtime = initialize_project_index(
+                name=name,
+                config=config,
+                embedder=embedding,
                 dimensions=indexing_config["dimensions"],
             )
 
-            try:
-                lexical_store = LexicalStore(
-                    index_path / "lexical.db"
-                )
-            except Exception:
-                vector_store.close()
-                raise
-
-            retriever = HybridRetriever(
-                embedder=embedding,
-                vector_store=vector_store,
-                lexical_store=lexical_store,
-            )
-
-            projects[name] = ProjectRuntime(
-                name=name,
-                root=root,
-                index_path=index_path,
-                vector_store=vector_store,
-                lexical_store=lexical_store,
-                retriever=retriever,
-            )
+            projects[name] = runtime
 
             logger.info(
-                "Loaded project '%s': %d vectors",
+                "Loaded project '%s' with %d vectors",
                 name,
-                vector_store.count(),
+                runtime.vector_store.count(),
             )
 
         if not projects:
             raise RuntimeError("No enabled projects were loaded.")
 
-        yield AppContext(
+        state = AppContext(
             projects=projects,
             embedder=embedding,
             lock=threading.RLock(),
         )
 
+        watcher = ProjectWatcher(state)
+        watcher.start()
+        watcher_task = asyncio.create_task(watcher.run())
+
+        config_task = asyncio.create_task(
+            monitor_project_config(
+                state,
+                watcher,
+                indexing_config["dimensions"],
+            )
+        )
+
+        yield state
+
     finally:
+        if config_task is not None:
+            config_task.cancel()
+            try:
+                await config_task
+            except asyncio.CancelledError:
+                pass
+
+        if watcher is not None:
+            watcher.stop()
+
+        if watcher_task is not None:
+            await watcher_task
+
         for project in projects.values():
             project.lexical_store.close()
             project.vector_store.close()
