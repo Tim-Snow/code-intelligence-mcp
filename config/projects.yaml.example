@@ -5,5 +5,5 @@ projects:
       - typescript
       - rust
       - go
-    index_path: /mnt/dev/code-intelligence/data/indexes/example-repo
+    index_path: /mnt/dev/code-intelligence-mcp/data/indexes/example-repo
     enabled: true
