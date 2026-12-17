@@ -231,15 +231,17 @@ Search results are pointers to source code. Agents should inspect the underlying
 
 ## Code navigation
 
-The six navigation tools are a read-only query layer over a precomputed symbol-edge index, stored in the SQLite lexical store alongside the chunk records.
+The navigation tools are a read-only query layer over a precomputed symbol-edge index, stored in the SQLite lexical store alongside the chunk records.
 
 During indexing, `chunking/edges.py` extracts call, reference and import edges for each file and writes them with the file's lexical records. A per-file `edge_state` marker records that extraction ran, even when a file produced no edges; reconciliation backfills edges for indexed files that are missing the marker by re-running extraction only, without re-embedding.
 
-The `navigation` module exposes six thin queries over these records:
+The `navigation` module exposes eight thin queries over these records:
 
 - `callers` / `references_in` — files and lines that call or reference a symbol.
 - `callees` / `references_out` — the symbols a given file calls or references.
 - `importers` / `importees` — the import relationship in either direction.
+- `trace_symbol` — a bounded multi-hop caller trace above a symbol. Each call site is attributed to the enclosing symbol using the `code_chunks_fts` line ranges (smallest containing definition); hops stop on cycles, missing callers or `max_depth`, and the result carries a `truncated` flag when a bound was hit.
+- `explain_module` — a bounded per-module summary: its symbols, imports, importers and outgoing calls.
 
 These are best-effort heuristics: import-path matching and symbol resolution are approximate, so results are candidates for navigation rather than a proof of a call or reference relationship. `query_symbol_edges` reports call, reference and import edges pointing at a symbol name in a single call.
 
