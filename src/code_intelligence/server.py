@@ -148,6 +148,7 @@ class AppContext:
     lock: threading.RLock
     configured_projects: dict[str, dict] = field(default_factory=dict)
     watcher: ProjectWatcher | None = None
+    lexical_weight: float = 1.0
 
 
 def json_result(data: Any) -> str:
@@ -508,6 +509,9 @@ async def app_lifespan(
                 name: dict(config)
                 for name, config in projects_config.get("projects", {}).items()
             },
+            lexical_weight=float(
+                (indexing.get("retrieval") or {}).get("lexical_weight", 1.0)
+            ),
         )
 
         watcher = ProjectWatcher(state)
@@ -597,6 +601,7 @@ def search_code(
                 project=runtime.name,
                 limit=limit,
                 candidate_limit=max(40, limit * 4),
+                lexical_weight=state.lexical_weight,
             )
 
     output = []

@@ -220,6 +220,8 @@ The retriever combines:
 
 Results are combined using Reciprocal Rank Fusion (RRF), currently with a ranking constant of `k = 60`.
 
+`retrieval.lexical_weight` (default 1.0) scales the keyword contribution. A symbol whose name is the whole query keeps full weight, so lookups by name are not lost at low weights.
+
 Identifier normalization improves matching for code-specific naming patterns.
 
 The purpose of hybrid retrieval is to combine semantic relevance with exact lexical matches.

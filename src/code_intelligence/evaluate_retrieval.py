@@ -12,6 +12,7 @@ results there.
 import argparse
 import hashlib
 import json
+import random
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,7 +22,7 @@ import yaml
 from code_intelligence.chunking.ast import extract_chunks
 from code_intelligence.discovery import discover_files
 from code_intelligence.embedding import OllamaEmbedder
-from code_intelligence.retrieval.hybrid import HybridRetriever
+from code_intelligence.retrieval.hybrid import HybridRetriever, fuse
 from code_intelligence.storage.lexical import LexicalStore
 from code_intelligence.storage.metadata import load_index_metadata
 from code_intelligence.storage.qdrant import CodeVectorStore, collection_name_for
@@ -31,6 +32,8 @@ BASE_DIR = Path(__file__).resolve().parents[2]
 # Git-ignored: question sets and results describe private repositories.
 LOCAL_DIR = BASE_DIR / "evaluation" / "local"
 CUTOFFS = (1, 5, 10)
+WEIGHTS = (1.0, 0.75, 0.5, 0.25, 0.1, 0.0)
+NAME_CASES = 50
 
 
 def first_relevant_rank(results: list[dict], expected: list[dict]) -> int | None:
@@ -132,6 +135,67 @@ def stale_reason(case: dict, hashes: dict[tuple[str, str], str]) -> str | None:
     return None
 
 
+def name_cases(store: LexicalStore, project: str, count: int = NAME_CASES) -> list[dict]:
+    """Lookups by exact symbol name, for names defined in only one file."""
+    files: dict[str, set[str]] = {}
+    for name, path in store.fetchall(
+        "SELECT symbol_name, file_path FROM code_chunks_fts "
+        "WHERE project = ? AND symbol_name NOT LIKE '<%'",
+        (project,),
+    ):
+        files.setdefault(name, set()).add(path)
+    unique = sorted(
+        (name, next(iter(paths)))
+        for name, paths in files.items()
+        if len(paths) == 1
+    )
+    sample = random.Random(0).sample(unique, min(count, len(unique)))
+    return [
+        {"query": name, "expected": [{"file": path, "symbol": name}]}
+        for name, path in sample
+    ]
+
+
+def compare_weights(
+    question_cases: list[dict], by_name: list[dict], candidates
+) -> list[dict]:
+    """Score every weight on the same candidates, embedding each query once."""
+    sets = {"questions": question_cases, "names": by_name}
+    fetched = {
+        case["query"]: candidates(case["query"])
+        for cases in sets.values()
+        for case in cases
+    }
+    rows = []
+    for value in WEIGHTS:
+        row = {"lexical_weight": value}
+        for label, cases in sets.items():
+            if cases:
+                row[label] = evaluate(
+                    cases,
+                    lambda q: fuse(q, *fetched[q], lexical_weight=value),
+                )
+        rows.append(row)
+    return rows
+
+
+def print_weights(rows: list[dict]):
+    for label, title in (
+        ("questions", "Your questions"),
+        ("names", "Lookups by symbol name"),
+    ):
+        if label not in rows[0]:
+            continue
+        print(f"\n{title} ({rows[0][label]['cases']} cases)")
+        print("  weight  recall@1  recall@5  recall@10  mrr@10")
+        for row in rows:
+            r = row[label]
+            print(
+                f"  {row['lexical_weight']:<6}  {r['recall@1']:<8.3f}  "
+                f"{r['recall@5']:<8.3f}  {r['recall@10']:<9.3f}  {r['mrr@10']:.3f}"
+            )
+
+
 def build_lexical_index(project: str, root: Path, database: Path) -> LexicalStore:
     store = LexicalStore(database)
     for source_file in discover_files(root):
@@ -186,13 +250,21 @@ def main():
         choices=("lexical", "semantic", "hybrid", "all"),
         default="all",
     )
+    parser.add_argument(
+        "--compare-weights",
+        action="store_true",
+        help="Score hybrid search at several lexical weights",
+    )
     parser.add_argument("--output", type=Path, help="Also write results as JSON")
     args = parser.parse_args()
+
+    if args.compare_weights and (args.root or args.check or args.mode != "all"):
+        parser.error("--compare-weights cannot be combined with --root, --check or --mode")
 
     if args.local:
         if args.cases or args.project or args.root or args.output:
             parser.error("--local takes no cases, --project, --root or --output")
-        _run_local(args.mode, args.check)
+        _run_local(args.mode, args.check, args.compare_weights)
         return
 
     if not args.cases:
@@ -216,12 +288,14 @@ def main():
     else:
         if not args.project:
             parser.error("Specify --project, or --root with --mode lexical")
-        report = _evaluate_project(cases, args.project, args.mode, args.check)
+        report = _evaluate_project(
+            cases, args.project, args.mode, args.check, args.compare_weights
+        )
 
     _finish(report, args.output)
 
 
-def _run_local(mode: str, check: bool):
+def _run_local(mode: str, check: bool, compare: bool = False):
     paths = sorted(LOCAL_DIR.glob("*.json"))
     if not paths:
         raise SystemExit(f"No question sets. Create {LOCAL_DIR}/<project>.json")
@@ -231,7 +305,9 @@ def _run_local(mode: str, check: bool):
         project = path.stem
         print(f"\n=== {project} ===")
         try:
-            report = _evaluate_project(load_cases(path), project, mode, check)
+            report = _evaluate_project(
+                load_cases(path), project, mode, check, compare
+            )
         except SystemExit as error:
             print(error)
             failed.append(project)
@@ -240,7 +316,8 @@ def _run_local(mode: str, check: bool):
         if not check:
             # A new file per run keeps earlier results for comparison.
             stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-            output = LOCAL_DIR / "results" / f"{project}-{stamp}.json"
+            suffix = "-weights" if compare else ""
+            output = LOCAL_DIR / "results" / f"{project}-{stamp}{suffix}.json"
         _finish(report, output)
 
     if failed:
@@ -249,7 +326,9 @@ def _run_local(mode: str, check: bool):
 
 def _finish(report: dict, output: Path | None):
     for mode, result in report.items():
-        if mode != "configuration":
+        if mode == "weights":
+            print_weights(result)
+        elif mode != "configuration":
             _print(mode, result)
 
     if output:
@@ -259,7 +338,11 @@ def _finish(report: dict, output: Path | None):
 
 
 def _evaluate_project(
-    cases: list[dict], project: str, mode: str, check: bool = False
+    cases: list[dict],
+    project: str,
+    mode: str,
+    check: bool = False,
+    compare: bool = False,
 ) -> dict:
     projects = yaml.safe_load(
         (BASE_DIR / "config" / "projects.yaml").read_text(encoding="utf-8")
@@ -335,6 +418,9 @@ def _evaluate_project(
             }
         )
         retriever = HybridRetriever(embedder, vector, lexical)
+        lexical_weight = float(
+            (indexing.get("retrieval") or {}).get("lexical_weight", 1.0)
+        )
         searches = {
             "lexical": lambda q: lexical.search(q, project, limit=40),
             "semantic": lambda q: vector.search(
@@ -342,7 +428,8 @@ def _evaluate_project(
             ),
             # Same candidate depth as the search_code tool.
             "hybrid": lambda q: retriever.search(
-                q, project, limit=max(CUTOFFS), candidate_limit=40
+                q, project, limit=max(CUTOFFS), candidate_limit=40,
+                lexical_weight=lexical_weight,
             ),
         }
         report = {
@@ -354,8 +441,16 @@ def _evaluate_project(
                 "chunks": chunks,
                 "question_set": question_set,
                 "skipped_stale": len(stale),
+                "lexical_weight": lexical_weight,
             }
         }
+        if compare:
+            report["weights"] = compare_weights(
+                cases,
+                name_cases(lexical, project),
+                lambda q: (searches["semantic"](q), searches["lexical"](q)),
+            )
+            return report
         for name, search in searches.items():
             if mode in (name, "all"):
                 report[name] = evaluate(cases, search)
