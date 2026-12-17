@@ -1,4 +1,6 @@
 
+import hashlib
+from contextlib import nullcontext
 from pathlib import Path
 
 from code_intelligence.chunking.ast import extract_chunks
@@ -30,15 +32,32 @@ def index_file(
     # Embed before modifying either index.
     embedded = embedder.embed_chunks(chunks)
 
+    content_hash = hashlib.sha256(source).hexdigest()
+
     # Qdrant and SQLite cannot share a transaction. Serialize the pair
     # of writes with the project's read/commit lock so hybrid searches do
     # not observe the normal intermediate state between the two stores.
-    if commit_lock is None:
+    # The file stays marked as pending until SQLite commits, so an
+    # interrupted update is repaired by the next reconciliation.
+    with commit_lock or nullcontext():
+        lexical_store.mark_pending(project, relative_path)
         vector_store.replace_file(project, relative_path, embedded)
-        lexical_store.replace_file(project, relative_path, chunks)
-    else:
-        with commit_lock:
-            vector_store.replace_file(project, relative_path, embedded)
-            lexical_store.replace_file(project, relative_path, chunks)
+        lexical_store.replace_file(
+            project, relative_path, chunks, content_hash=content_hash
+        )
 
     return len(chunks)
+
+
+def remove_file(
+    project: str,
+    relative_path: str,
+    vector_store: CodeVectorStore,
+    lexical_store: LexicalStore,
+    commit_lock=None,
+):
+    """Remove one file from both indexes, resumable if interrupted."""
+    with commit_lock or nullcontext():
+        lexical_store.mark_pending(project, relative_path)
+        vector_store.delete_file(project, relative_path)
+        lexical_store.delete_file(project, relative_path)

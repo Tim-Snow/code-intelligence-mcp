@@ -113,8 +113,6 @@ KIND_ALIASES = {
     "mod_item": "module",
     "static_item": "static",
     "const_item": "constant",
-    "interface_declaration": "interface",
-    "enum_declaration": "enum",
     "record_declaration": "record",
     "constructor_declaration": "constructor",
     "field_declaration": "field",
@@ -398,12 +396,6 @@ def extract_chunks(
                 elif "interface" in modifier_text:
                     kind = "interface"
 
-        if language == "java" and node.type == "method_declaration":
-            parent = node.parent
-            if parent is not None and parent.type == "interface_body":
-                kind = "method"
-            else:
-                kind = "method"
         if language == "rust" and node.type == "function_item":
             if parent_context and parent_context.startswith("impl_item:"):
                 kind = "method"

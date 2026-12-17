@@ -123,14 +123,12 @@ A maximum file-size limit prevents unexpectedly large files from being indexed.
 
 The chunking layer extracts useful code units from source files.
 
-Python uses AST-based extraction for structures such as:
+All languages are parsed with Tree-sitter grammars. Extracted structures include:
 
 - Functions.
 - Classes.
 - Lambdas and closures.
 - Class context.
-
-Other supported languages use the configured Tree-sitter grammars and parsing infrastructure.
 
 Chunks retain source-location and project metadata so retrieval results can point back to the original source.
 
@@ -196,11 +194,22 @@ The SQLite connection is configured with cross-thread access enabled and protect
 
 Qdrant and SQLite do not share a transaction.
 
-The indexing pipeline updates both stores, but a failure between those updates can leave them temporarily inconsistent.
+A failure between the two writes can leave them inconsistent. Recovery relies on the `file_state` table in `lexical.db`, which holds one content hash per indexed file:
 
-The watcher retries failed indexing operations with bounded exponential backoff. The manifest is only committed during successful startup reconciliation; watcher updates therefore remain detectable as changed files on the next startup. Startup compares Qdrant and SQLite chunk counts. If they disagree, it clears that project's records in both stores and reindexes the discovered source files.
+1. Before touching either store, the file's hash is set to empty (pending).
+2. Qdrant is written.
+3. SQLite chunk rows and the new hash are committed in one transaction. Deletion removes the rows and state together.
 
-Index status reports vector and lexical counts, a `counts_match` flag, recent success/error metrics, and watcher queue/in-flight counts. Equal counts are a useful consistency signal, not proof that every individual record is identical.
+`reconcile.reconcile_project`, used by startup and manual indexing, then:
+
+- reindexes files whose hash differs from the source, including pending ones;
+- compares each file's `(symbol_id, source)` multiset between Qdrant and SQLite and reindexes files that differ (vectors themselves are not verified);
+- removes recorded or indexed files that are no longer source files;
+- rebuilds the whole project only if total counts still disagree afterwards.
+
+The watcher retries failed operations with bounded exponential backoff. After it gives up, the file stays pending (if a store write had started) and is repaired at the next reconciliation. A single file that fails during startup reconciliation still fails startup.
+
+`index_status` reports counts, `counts_match`, `unsynced_files`, recent success/error metrics and watcher queue counts. It does not run the full comparison; use `index_project --verify`.
 
 ## Hybrid retrieval
 
@@ -219,21 +228,7 @@ Search results are pointers to source code. Agents should inspect the underlying
 
 ## Incremental indexing
 
-Incremental indexing avoids reprocessing every file on every startup.
-
-The indexer:
-
-1. Discovers current source files.
-2. Loads the previous file manifest.
-3. Compares current files with recorded metadata.
-4. Identifies changed, unchanged and removed files.
-5. Removes deleted files from both indexes.
-6. Reindexes changed files.
-7. Saves updated index metadata and manifest.
-
-Unchanged files should not be re-embedded.
-
-The shared single-file indexing function is responsible for extracting chunks, embedding them and updating both stores.
+Incremental indexing avoids reprocessing unchanged files. The reconciliation steps are described under cross-store consistency. The shared `index_file` and `remove_file` functions perform all single-file updates.
 
 ### Metadata
 
@@ -252,9 +247,11 @@ embedding_dimensions
 
 ### Manifest
 
-The manifest tracks indexed files and the information needed to determine whether their contents have changed.
+`file_manifest.json` maps relative paths to content hashes. It is written at the end of reconciliation; `file_state` is newer and takes precedence. Indexes that predate `file_state` are adopted from the manifest without re-embedding, unless both stores are empty.
 
-Changes to the manifest format must preserve compatibility or include an explicit migration.
+Older code does not maintain `file_state`. After downgrading and upgrading again, run `index_project --full`.
+
+Changes to the manifest or state format must preserve compatibility or include an explicit migration.
 
 ## Filesystem watcher
 
@@ -263,6 +260,8 @@ The watcher uses watchdog to observe source directories.
 The watchdog observer runs on its own thread.
 
 Its event handlers enqueue events for processing. They do not parse or index files directly.
+
+Directory create, move and delete events are queued too; a worker expands them into the files that need updating. The same expansion runs for the project root when a watch is added, covering changes made between startup reconciliation and watching. Unchanged content is skipped.
 
 The asynchronous watcher loop debounces events and dispatches a bounded number of jobs to a worker pool (four workers by default). A per-file lock prevents two in-process jobs from replacing the same file concurrently. Parsing and embedding can overlap across files; a per-project index lock serializes the Qdrant/SQLite commit pair and hybrid searches. Independent projects can therefore make progress concurrently without exposing the normal cross-store commit window to hybrid search.
 
@@ -276,15 +275,18 @@ The worker pool is bounded to avoid an unbounded backlog of executor jobs. Faile
 
 The application lock protects project runtime registration and query/lifecycle operations. The watcher only holds it briefly to resolve a runtime. SQLite serializes access to each lexical database with its own lock. Per-file watcher locks prevent overlapping same-file replacements in this process.
 
-Qdrant and SQLite still do not share an atomic transaction. If a write fails between stores, the watcher retries; startup count reconciliation provides a broader recovery path. Do not run a separate manual indexer against the same files while the watcher is replacing them: the per-file locks are process-local and do not coordinate separate processes.
+Across processes, `locking.project_lock` takes an `flock` on `<index_path>/index.lock`:
+
+- Reconciliation, `--full` and `--verify` hold it exclusively for the whole run, including embedding.
+- Each watcher file update holds it shared. If it is busy, the event is requeued without consuming a retry or blocking a worker.
+
+The lock coordinates writers only. Searches in the server can see a manual run's intermediate state. It does not cover configuration-driven removal of a project's collection, so do not remove, rename or repoint a project while indexing it manually. `flock` requires Linux and a local filesystem, and does not prioritize a waiting exclusive holder over new shared ones.
 
 ## Operational constraints
 
 ### Manual indexing
 
-Manual indexing connects to the same standalone Qdrant server as the MCP server, so it can run while the MCP service is running.
-
-Avoid running a full reindex of a project at the same time the watcher is indexing the same files, because file replacement is an upsert-then-delete sequence.
+Manual indexing shares the Qdrant server and index directory with the MCP service and may run alongside it (see concurrency and locking).
 
 The service currently runs as a systemd user service named:
 
@@ -347,13 +349,10 @@ Separate services should be introduced only when security boundaries, resource r
 
 An offline retrieval regression test now exercises a representative mini-corpus through the real SQLite lexical index and hybrid RRF ranker. Its semantic candidates are deterministic fixtures, so the test does not require Ollama or a live Qdrant server. It measures hybrid ranking behaviour, not the embedding model's real semantic quality.
 
-The next evaluation step is to add cases from the actual indexed repositories and an optional live benchmark that uses the configured embedding model and Qdrant. The suite should contain representative questions with expected relevant files or symbols and measure recall@k and MRR when changing:
+`evaluate_retrieval` measures recall@1/5/10 and MRR for a question set, in lexical, semantic or hybrid mode. `evaluation/code_intelligence.json` holds 20 natural-language questions about this repository; a test checks that the expected symbols still exist.
 
-- Chunking strategies.
-- Embedding models.
-- Search parameters.
-- Identifier normalization.
-- Hybrid ranking.
-- Metadata and filtering.
+Lexical-only baseline on this repository (December 2026): recall@1 0.20, recall@5 0.45, recall@10 0.60, MRR@10 0.29. Semantic and hybrid results with the configured embedding model have not been recorded yet. The questions were written with knowledge of the code, so add questions that real use produces, especially from the other indexed repositories.
+
+Re-run it when changing chunking, embedding models, search parameters, identifier normalization, ranking or filtering.
 
 The evaluation suite should make it possible to distinguish genuine retrieval improvements from changes that merely alter search results.

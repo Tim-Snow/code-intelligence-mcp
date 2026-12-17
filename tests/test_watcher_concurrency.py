@@ -10,10 +10,14 @@ class DummyStore:
     def delete_file(self, *_args):
         pass
 
+    def file_hash(self, *_args):
+        return None
+
 
 class DummyRuntime:
     def __init__(self, root):
         self.root = root
+        self.index_path = root / ".index"
         self.vector_store = DummyStore()
         self.lexical_store = DummyStore()
         self.metrics_lock = Lock()

@@ -5,25 +5,19 @@ import time
 
 import yaml
 
-from qdrant_client import models
-
-from code_intelligence.discovery import discover_files
 from code_intelligence.embedding import OllamaEmbedder
-from code_intelligence.indexing import index_file
+from code_intelligence.locking import project_lock
+from code_intelligence.reconcile import (
+    MANIFEST_FILENAME,
+    check_project,
+    reconcile_project,
+)
 from code_intelligence.storage.lexical import LexicalStore
 from code_intelligence.storage.qdrant import (
     CodeVectorStore,
     collection_name_for,
 )
-from code_intelligence.storage.metadata import (
-    save_index_metadata,
-    load_index_metadata,
-)
-from code_intelligence.storage.manifest import (
-    load_manifest,
-    save_manifest,
-    compare_files,
-)
+from code_intelligence.storage.metadata import load_index_metadata
 
 
 BASE_DIR = Path(__file__).resolve().parents[2]
@@ -43,6 +37,11 @@ def main():
         "--full",
         action="store_true",
         help="Rebuild the entire project index",
+    )
+    parser.add_argument(
+        "--verify",
+        action="store_true",
+        help="Report inconsistencies without repairing; exit 1 if any",
     )
     args = parser.parse_args()
 
@@ -80,121 +79,86 @@ def main():
 
     model = indexing_config["model"]
     dimensions = indexing_config["dimensions"]
-    batch_size = indexing_config["batch_size"]
-
-    existing = load_index_metadata(storage_path)
-    
-    if existing and existing.get("project") != project_name:
-        raise RuntimeError(
-            f"Index belongs to {existing.get('project')}, "
-            f"not {project_name}"
-        )
-
-    if existing and (
-        existing["embedding_model"] != model
-        or existing["embedding_dimensions"] != dimensions
-    ):
-        raise RuntimeError(
-            "Embedding configuration changed. "
-            "Use a fresh index directory to rebuild."
-        )
-
-    files = discover_files(root)
-    manifest_path = storage_path / "file_manifest.json"
-    previous = {} if args.full else load_manifest(manifest_path)
-
-    current, changed, deleted, unchanged = compare_files(
-        root,
-        files,
-        previous,
-    )
-
-    print(f"Project: {project_name}")
-    print(f"Source files: {len(files)}")
-    print(f"Changed/new files: {len(changed)}")
-    print(f"Deleted files: {len(deleted)}")
-    print(f"Unchanged files: {len(unchanged)}")
-
     start = time.perf_counter()
 
-    lexical_store = LexicalStore(storage_path / "lexical.db")
-    vector_store = CodeVectorStore(
-        url=qdrant_url,
-        collection_name=collection_name_for(project_name),
-        dimensions=dimensions,
-        timeout=qdrant_timeout,
-    )
+    # Held for the whole run: the watcher defers its updates meanwhile.
+    with project_lock(storage_path, exclusive=True):
+        existing = load_index_metadata(storage_path)
 
-    try:
-        # A full rebuild clears all existing records first.
-        if args.full:
-            print("Performing full index rebuild...")
-
-            lexical_store.rebuild([])
-
-            vector_store.client.delete_collection(
-                vector_store.collection_name
+        if existing and existing.get("project") != project_name:
+            raise RuntimeError(
+                f"Index belongs to {existing.get('project')}, "
+                f"not {project_name}"
             )
 
-            vector_store.client.create_collection(
-                collection_name=vector_store.collection_name,
-                vectors_config=models.VectorParams(
-                    size=dimensions,
-                    distance=models.Distance.COSINE,
-                ),
+        if existing and (
+            existing["embedding_model"] != model
+            or existing["embedding_dimensions"] != dimensions
+        ):
+            raise RuntimeError(
+                "Embedding configuration changed. "
+                "Use a fresh index directory to rebuild."
             )
 
-        # Remove records belonging to deleted files.
-        for relative_path in deleted:
-            lexical_store.delete_file(project_name, relative_path)
-            vector_store.delete_file(project_name, relative_path)
+        lexical_store = LexicalStore(storage_path / "lexical.db")
+        vector_store = None
+        try:
+            vector_store = CodeVectorStore(
+                url=qdrant_url,
+                collection_name=collection_name_for(project_name),
+                dimensions=dimensions,
+                timeout=qdrant_timeout,
+            )
 
-        if changed:
+            if args.verify:
+                report, _files, _current = check_project(
+                    project_name, root, storage_path,
+                    vector_store, lexical_store,
+                )
+                print_report(project_name, report)
+                if not report.consistent:
+                    raise SystemExit(1)
+                return
+
+            if args.full:
+                print("Performing full index rebuild...")
+                # Forget recorded state first, so an interrupted rebuild
+                # cannot be mistaken for a complete index.
+                (storage_path / MANIFEST_FILENAME).unlink(missing_ok=True)
+                lexical_store.rebuild([])
+                vector_store.reset()
+
             with OllamaEmbedder(
                 base_url=indexing_config["base_url"],
                 model=model,
                 dimensions=dimensions,
-                batch_size=batch_size,
+                batch_size=indexing_config["batch_size"],
                 timeout=indexing_config["timeout"],
             ) as embedder:
-                for file in files:
-                    if file.relative_path not in changed:
-                        continue
+                report = reconcile_project(
+                    project_name, root, storage_path,
+                    vector_store, lexical_store, embedder, dimensions,
+                    on_indexed=lambda path, count: print(
+                        f"Indexed {path}: {count} chunks"
+                    ),
+                )
 
-                    count = index_file(
-                        project=project_name,
-                        file_path=file.path,
-                        relative_path=file.relative_path,
-                        language=file.language,
-                        embedder=embedder,
-                        vector_store=vector_store,
-                        lexical_store=lexical_store,
-                    )
+            print_report(project_name, report)
+            print(f"Stored vectors: {vector_store.count()}")
+            print(f"Elapsed: {time.perf_counter() - start:.2f}s")
 
-                    print(
-                        f"Indexed {file.relative_path}: "
-                        f"{count} chunks"
-                    )
+        finally:
+            lexical_store.close()
+            if vector_store is not None:
+                vector_store.close()
 
-        count = vector_store.count()
 
-        save_index_metadata(
-            storage_path,
-            model,
-            dimensions,
-            project_name,
-            count,
-        )
-
-        save_manifest(manifest_path, current)
-
-        print(f"Stored vectors: {count}")
-        print(f"Elapsed: {time.perf_counter() - start:.2f}s")
-
-    finally:
-        lexical_store.close()
-        vector_store.close()
-
+def print_report(project_name, report):
+    print(f"Project: {project_name}")
+    print(f"Source files: {report.source_files}")
+    print(f"Changed/new/interrupted files: {len(report.stale)}")
+    print(f"Orphaned files: {len(report.orphaned)}")
+    print(f"Files where Qdrant and SQLite differ: {len(report.diverged)}")
 
 if __name__ == "__main__":
     main()

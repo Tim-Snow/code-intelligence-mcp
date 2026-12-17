@@ -1,0 +1,182 @@
+"""Bring one project's Qdrant and SQLite indexes in line with its sources.
+
+Shared by server startup and manual indexing. The caller must hold the
+project's exclusive lock (see ``locking.project_lock``).
+"""
+
+import hashlib
+import logging
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+from code_intelligence.discovery import discover_files
+from code_intelligence.indexing import index_file, remove_file
+from code_intelligence.storage.manifest import (
+    compare_files,
+    load_manifest,
+    save_manifest,
+)
+from code_intelligence.storage.metadata import save_index_metadata
+
+
+logger = logging.getLogger("code-intelligence.reconcile")
+
+MANIFEST_FILENAME = "file_manifest.json"
+
+
+@dataclass
+class ConsistencyReport:
+    """Differences between the two stores and the source tree."""
+
+    source_files: int
+    # Qdrant and SQLite hold different chunks for these files.
+    diverged: set[str] = field(default_factory=set)
+    # New, modified, or interrupted files whose index needs replacing.
+    stale: set[str] = field(default_factory=set)
+    # Recorded or indexed files that are no longer source files.
+    orphaned: set[str] = field(default_factory=set)
+
+    @property
+    def consistent(self) -> bool:
+        return not (self.diverged or self.stale or self.orphaned)
+
+
+def _records(rows) -> dict[str, Counter]:
+    """Group (file_path, symbol_id, source) rows into comparable multisets."""
+    grouped: dict[str, Counter] = {}
+    for file_path, symbol_id, source in rows:
+        digest = hashlib.sha256((source or "").encode("utf-8")).digest()
+        grouped.setdefault(file_path, Counter())[(symbol_id, digest)] += 1
+    return grouped
+
+
+def check_project(project, root, index_path, vector_store, lexical_store):
+    """Compare stores, recorded state and sources without changing them.
+
+    Returns ``(report, files, current_hashes)``.
+    """
+    files = discover_files(root)
+    states = lexical_store.file_states(project)
+    manifest = load_manifest(Path(index_path) / MANIFEST_FILENAME)
+    lexical = _records(lexical_store.file_records(project))
+    vector = _records(vector_store.file_records(project))
+
+    # Indexes written before per-file state existed only have a manifest.
+    # Do not trust it if both stores are empty (e.g. an interrupted rebuild).
+    if not states and not lexical and not vector:
+        manifest = {}
+
+    # SQLite state is newer than the manifest: the watcher updates it.
+    previous = {**manifest, **states}
+
+    current, changed, deleted, _unchanged = compare_files(root, files, previous)
+    diverged = {
+        path
+        for path in set(lexical) | set(vector)
+        if lexical.get(path) != vector.get(path)
+    }
+    orphaned = (deleted | set(lexical) | set(vector)) - set(current)
+
+    report = ConsistencyReport(
+        source_files=len(files),
+        diverged=diverged,
+        stale=set(changed) | (diverged & set(current)),
+        orphaned=orphaned,
+    )
+    return report, files, current
+
+
+def reconcile_project(
+    project: str,
+    root: Path,
+    index_path: Path,
+    vector_store,
+    lexical_store,
+    embedder,
+    dimensions: int,
+    on_indexed: Callable[[str, int], None] | None = None,
+) -> ConsistencyReport:
+    """Repair the index file by file and persist metadata and manifest.
+
+    Returns the report describing what was wrong before the repair.
+    """
+    index_path = Path(index_path)
+    report, files, current = check_project(
+        project, root, index_path, vector_store, lexical_store
+    )
+
+    if report.diverged:
+        logger.warning(
+            "Qdrant and SQLite disagree for %d file(s) in %s; repairing them",
+            len(report.diverged),
+            project,
+        )
+
+    def index(source_file):
+        try:
+            count = index_file(
+                project=project,
+                file_path=source_file.path,
+                relative_path=source_file.relative_path,
+                language=source_file.language,
+                embedder=embedder,
+                vector_store=vector_store,
+                lexical_store=lexical_store,
+            )
+        except FileNotFoundError:
+            # Deleted after discovery.
+            remove_file(
+                project, source_file.relative_path, vector_store, lexical_store
+            )
+            current.pop(source_file.relative_path, None)
+            return
+        if on_indexed:
+            on_indexed(source_file.relative_path, count)
+
+    for relative_path in sorted(report.orphaned):
+        remove_file(project, relative_path, vector_store, lexical_store)
+
+    for source_file in files:
+        if source_file.relative_path in report.stale:
+            index(source_file)
+
+    # Safety net for differences the per-file repair cannot reach, such as
+    # points without a usable file path: rebuild the whole project.
+    vector_count = vector_store.count()
+    lexical_count = lexical_store.count(project)
+    if vector_count != lexical_count:
+        logger.warning(
+            "Index count mismatch for %s (Qdrant=%d, SQLite=%d); "
+            "rebuilding project index",
+            project,
+            vector_count,
+            lexical_count,
+        )
+        (index_path / MANIFEST_FILENAME).unlink(missing_ok=True)
+        vector_store.reset()
+        lexical_store.delete_project(project)
+        for source_file in files:
+            if source_file.relative_path in current:
+                index(source_file)
+
+    # Record state for unchanged files carried over from a manifest.
+    states = lexical_store.file_states(project)
+    lexical_store.set_file_states(
+        project,
+        {path: digest for path, digest in current.items() if path not in states},
+    )
+
+    save_index_metadata(
+        index_path,
+        embedder.model,
+        dimensions,
+        project,
+        vector_store.count(),
+    )
+    save_manifest(
+        index_path / MANIFEST_FILENAME,
+        lexical_store.file_states(project),
+    )
+    return report
