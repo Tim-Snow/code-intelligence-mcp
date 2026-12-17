@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable
 
 from code_intelligence.discovery import discover_files
-from code_intelligence.indexing import index_file, remove_file
+from code_intelligence.indexing import index_file, remove_file, update_file_edges
 from code_intelligence.storage.manifest import (
     compare_files,
     load_manifest,
@@ -37,10 +37,15 @@ class ConsistencyReport:
     stale: set[str] = field(default_factory=set)
     # Recorded or indexed files that are no longer source files.
     orphaned: set[str] = field(default_factory=set)
+    # Indexed files whose edge extraction has not run yet (e.g. indexes that
+    # predate the edge index). Backfilled by ``reconcile_project``.
+    missing_edges: set[str] = field(default_factory=set)
 
     @property
     def consistent(self) -> bool:
-        return not (self.diverged or self.stale or self.orphaned)
+        return not (
+            self.diverged or self.stale or self.orphaned or self.missing_edges
+        )
 
 
 def _records(rows) -> dict[str, Counter]:
@@ -78,12 +83,19 @@ def check_project(project, root, index_path, vector_store, lexical_store):
         if lexical.get(path) != vector.get(path)
     }
     orphaned = (deleted | set(lexical) | set(vector)) - set(current)
+    stale = set(changed) | (diverged & set(current))
+
+    # Indexed (has chunk records) and still present in the source tree, but
+    # with no edge extraction recorded yet. Excludes files being re-indexed.
+    with_edge_state = lexical_store.files_with_edge_state(project)
+    missing_edges = (set(lexical) & set(current)) - with_edge_state - stale
 
     report = ConsistencyReport(
         source_files=len(files),
         diverged=diverged,
-        stale=set(changed) | (diverged & set(current)),
+        stale=stale,
         orphaned=orphaned,
+        missing_edges=missing_edges,
     )
     return report, files, current
 
@@ -160,6 +172,35 @@ def reconcile_project(
         for source_file in files:
             if source_file.relative_path in current:
                 index(source_file)
+
+    # Backfill edge extraction for indexed files that predate the edge index.
+    # Uses the edge-only path so no embeddings are recomputed; the edge_state
+    # marker written by replace_file_edges stops this from repeating.
+    if report.missing_edges:
+        still_missing = report.missing_edges - lexical_store.files_with_edge_state(project)
+        for source_file in files:
+            if source_file.relative_path not in still_missing:
+                continue
+            try:
+                update_file_edges(
+                    project,
+                    source_file.path,
+                    source_file.relative_path,
+                    source_file.language,
+                    lexical_store,
+                )
+            except FileNotFoundError:
+                # Deleted after discovery; drop it from both stores.
+                remove_file(
+                    project, source_file.relative_path, vector_store, lexical_store
+                )
+                current.pop(source_file.relative_path, None)
+        if still_missing:
+            logger.info(
+                "Backfilled symbol edges for %d file(s) in %s",
+                len(still_missing),
+                project,
+            )
 
     # Record state for unchanged files carried over from a manifest.
     states = lexical_store.file_states(project)

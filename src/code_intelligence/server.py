@@ -29,6 +29,7 @@ from code_intelligence.storage.qdrant import (
 from code_intelligence.storage.lexical import normalize_identifiers
 from code_intelligence.watcher import ProjectWatcher
 from code_intelligence.locking import project_lock
+from code_intelligence import navigation as nav
 from code_intelligence.question_maintainer import QuestionMaintainer
 from code_intelligence.reconcile import reconcile_project
 
@@ -722,6 +723,256 @@ def find_symbol(
 
 
 @mcp.tool()
+def query_symbol_edges(
+    symbol_name: str,
+    ctx: Context[AppContext],
+    project: str | None = None,
+    edge_type: str | None = None,
+    limit: int = 50,
+) -> str:
+    """Find call, reference and import edges that point at a symbol name.
+
+    Answers "where is this symbol used": call sites, identifier references
+    and imports across the project. ``edge_type`` optionally filters to
+    ``call``, ``reference`` or ``import``.
+    """
+    state = ctx.request_context.lifespan_context
+
+    if edge_type is not None and edge_type not in ("call", "reference", "import"):
+        return json_result({
+            "error": "edge_type must be 'call', 'reference' or 'import'"
+        })
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+        rows = runtime.lexical_store.edges_for_name(
+            runtime.name,
+            symbol_name,
+            edge_type=edge_type,
+            limit=limit,
+        )
+
+    return json_result({
+        "project": runtime.name,
+        "symbol_name": symbol_name,
+        "edge_type": edge_type,
+        "count": len(rows),
+        "results": rows,
+    })
+
+
+@mcp.tool()
+def callers(
+    symbol_name: str,
+    ctx: Context[AppContext],
+    project: str | None = None,
+    limit: int = 50,
+) -> str:
+    """Find the files and lines that *call* the symbol ``symbol_name``.
+
+    A focused "who calls this" query over the precomputed call edge index.
+    Each result row carries the calling file, line and callee name.
+    """
+    state = ctx.request_context.lifespan_context
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+        rows = nav.callers(runtime.lexical_store, runtime.name, symbol_name, limit)
+
+    return json_result({
+        "project": runtime.name,
+        "symbol_name": symbol_name,
+        "edge_type": "call",
+        "count": len(rows),
+        "results": rows,
+    })
+
+
+@mcp.tool()
+def references_in(
+    symbol_name: str,
+    ctx: Context[AppContext],
+    project: str | None = None,
+    limit: int = 50,
+) -> str:
+    """Find the files and lines that *reference* the symbol ``symbol_name``.
+
+    A focused "where is this symbol used" query over the reference edge index.
+    Each result row carries the referencing file, line and symbol name.
+    """
+    state = ctx.request_context.lifespan_context
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+        rows = nav.references_in(
+            runtime.lexical_store, runtime.name, symbol_name, limit
+        )
+
+    return json_result({
+        "project": runtime.name,
+        "symbol_name": symbol_name,
+        "edge_type": "reference",
+        "count": len(rows),
+        "results": rows,
+    })
+
+
+@mcp.tool()
+def importers(
+    target: str,
+    ctx: Context[AppContext],
+    project: str | None = None,
+    limit: int = 50,
+) -> str:
+    """Find the files that *import* the module ``target``.
+
+    ``target`` may be a relative file path (``src/app.py``) or a bare module
+    name (``app``). Each result row carries the importing file plus the
+    import path and name as recorded.
+    """
+    state = ctx.request_context.lifespan_context
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+        rows = nav.importers(runtime.lexical_store, runtime.name, target, limit)
+
+    return json_result({
+        "project": runtime.name,
+        "target": target,
+        "count": len(rows),
+        "results": rows,
+    })
+
+
+@mcp.tool()
+def callees(
+    file_path: str,
+    ctx: Context[AppContext],
+    project: str | None = None,
+    limit: int = 50,
+) -> str:
+    """List the symbols that the file ``file_path`` *calls*, in source order.
+
+    ``file_path`` must be relative to the project root. Each result row
+    carries the callee name and the line in the file where it is called.
+    """
+    state = ctx.request_context.lifespan_context
+
+    relative = Path(file_path.replace("\\", "/"))
+    if relative.is_absolute() or ".." in relative.parts:
+        return json_result({
+            "error": "File path must be relative to the project root."
+        })
+    relative_path = relative.as_posix()
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+        rows = nav.callees(
+            runtime.lexical_store, runtime.name, relative_path, limit
+        )
+
+    return json_result({
+        "project": runtime.name,
+        "file_path": relative_path,
+        "edge_type": "call",
+        "count": len(rows),
+        "results": rows,
+    })
+
+
+@mcp.tool()
+def references_out(
+    file_path: str,
+    ctx: Context[AppContext],
+    project: str | None = None,
+    limit: int = 50,
+) -> str:
+    """List the symbols that the file ``file_path`` *references*, in source order.
+
+    ``file_path`` must be relative to the project root. Each result row
+    carries the referenced symbol name and the line in the file.
+    """
+    state = ctx.request_context.lifespan_context
+
+    relative = Path(file_path.replace("\\", "/"))
+    if relative.is_absolute() or ".." in relative.parts:
+        return json_result({
+            "error": "File path must be relative to the project root."
+        })
+    relative_path = relative.as_posix()
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+        rows = nav.references_out(
+            runtime.lexical_store, runtime.name, relative_path, limit
+        )
+
+    return json_result({
+        "project": runtime.name,
+        "file_path": relative_path,
+        "edge_type": "reference",
+        "count": len(rows),
+        "results": rows,
+    })
+
+
+@mcp.tool()
+def importees(
+    file_path: str,
+    ctx: Context[AppContext],
+    project: str | None = None,
+    limit: int = 50,
+) -> str:
+    """List the modules that the file ``file_path`` *imports*.
+
+    ``file_path`` must be relative to the project root. Each result row
+    carries the imported module path, imported name and source language.
+    """
+    state = ctx.request_context.lifespan_context
+
+    relative = Path(file_path.replace("\\", "/"))
+    if relative.is_absolute() or ".." in relative.parts:
+        return json_result({
+            "error": "File path must be relative to the project root."
+        })
+    relative_path = relative.as_posix()
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+        rows = nav.importees(
+            runtime.lexical_store, runtime.name, relative_path, limit
+        )
+
+    return json_result({
+        "project": runtime.name,
+        "file_path": relative_path,
+        "count": len(rows),
+        "results": rows,
+    })
+
+
+@mcp.tool()
 def get_symbol(
     symbol_id: str,
     ctx: Context[AppContext],
@@ -832,6 +1083,7 @@ def index_status(
                 metadata = load_index_metadata(runtime.index_path)
                 vector_count = runtime.vector_store.count()
                 lexical_count = runtime.lexical_store.count(runtime.name)
+                edge_count = runtime.lexical_store.edge_count(runtime.name)
                 unsynced_files = sum(
                     1
                     for digest in runtime.lexical_store.file_states(
@@ -863,6 +1115,7 @@ def index_status(
                 "index_path": str(runtime.index_path),
                 "vector_count": vector_count,
                 "lexical_count": lexical_count,
+                "edge_count": edge_count,
                 "counts_match": vector_count == lexical_count,
                 "unsynced_files": unsynced_files,
                 "health": "degraded" if degraded else "healthy",

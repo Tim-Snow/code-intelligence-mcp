@@ -15,6 +15,7 @@ The main components are:
 - Local embedding generation.
 - Qdrant vector storage.
 - SQLite FTS5 lexical storage.
+- Symbol-edge extraction and code navigation.
 - Hybrid retrieval.
 - Filesystem watching.
 
@@ -228,6 +229,20 @@ The purpose of hybrid retrieval is to combine semantic relevance with exact lexi
 
 Search results are pointers to source code. Agents should inspect the underlying source before making changes.
 
+## Code navigation
+
+The six navigation tools are a read-only query layer over a precomputed symbol-edge index, stored in the SQLite lexical store alongside the chunk records.
+
+During indexing, `chunking/edges.py` extracts call, reference and import edges for each file and writes them with the file's lexical records. A per-file `edge_state` marker records that extraction ran, even when a file produced no edges; reconciliation backfills edges for indexed files that are missing the marker by re-running extraction only, without re-embedding.
+
+The `navigation` module exposes six thin queries over these records:
+
+- `callers` / `references_in` — files and lines that call or reference a symbol.
+- `callees` / `references_out` — the symbols a given file calls or references.
+- `importers` / `importees` — the import relationship in either direction.
+
+These are best-effort heuristics: import-path matching and symbol resolution are approximate, so results are candidates for navigation rather than a proof of a call or reference relationship. `query_symbol_edges` reports call, reference and import edges pointing at a symbol name in a single call.
+
 ## Incremental indexing
 
 Incremental indexing avoids reprocessing unchanged files. The reconciliation steps are described under cross-store consistency. The shared `index_file` and `remove_file` functions perform all single-file updates.
@@ -336,7 +351,7 @@ Learn
 
 Potential additions include:
 
-- Code navigation and call-graph tools.
+- Deeper call-graph and data-flow analysis (basic symbol-edge navigation is already available).
 - Test and build execution.
 - Git history and change analysis.
 - Local documentation retrieval.

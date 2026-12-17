@@ -4,6 +4,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from code_intelligence.chunking.ast import extract_chunks
+from code_intelligence.chunking.edges import extract_edges
 from code_intelligence.embedding import OllamaEmbedder
 from code_intelligence.storage.lexical import LexicalStore
 from code_intelligence.storage.qdrant import CodeVectorStore
@@ -29,6 +30,10 @@ def index_file(
         project=project,
     )
 
+    # Symbol edges are cheap and deterministic; extract them before the
+    # commit lock so the critical section only performs store writes.
+    edges, imports = extract_edges(source, language, relative_path)
+
     # Embed before modifying either index.
     embedded = embedder.embed_chunks(chunks)
 
@@ -45,8 +50,29 @@ def index_file(
         lexical_store.replace_file(
             project, relative_path, chunks, content_hash=content_hash
         )
+        lexical_store.replace_file_edges(project, relative_path, edges, imports)
 
     return len(chunks)
+
+
+def update_file_edges(
+    project: str,
+    file_path: Path,
+    relative_path: str,
+    language: str,
+    lexical_store: LexicalStore,
+    commit_lock=None,
+):
+    """(Re)extract and replace one file's edge records.
+
+    Edge-only backfill: no chunking, no embeddings. Used by reconciliation
+    for indexed files that predate the edge index.
+    """
+    source = file_path.read_bytes()
+    edges, imports = extract_edges(source, language, relative_path)
+
+    with commit_lock or nullcontext():
+        lexical_store.replace_file_edges(project, relative_path, edges, imports)
 
 
 def remove_file(
@@ -60,4 +86,6 @@ def remove_file(
     with commit_lock or nullcontext():
         lexical_store.mark_pending(project, relative_path)
         vector_store.delete_file(project, relative_path)
+        # delete_file also removes the file's edge, import and edge_state
+        # records.
         lexical_store.delete_file(project, relative_path)
