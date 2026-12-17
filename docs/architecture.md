@@ -65,8 +65,10 @@ A project runtime contains:
 The application context contains:
 
 - The registered project runtimes.
+- The last applied project configuration snapshot.
 - The shared embedding service.
 - A shared application lock.
+- The watcher and its bounded-work status.
 
 During startup, enabled projects are initialized and their indexes are reconciled against the current source tree.
 
@@ -86,16 +88,15 @@ A project configuration includes:
 - Index path.
 - Enabled state.
 
-The configuration monitor currently polls the YAML file periodically and detects newly enabled projects that are not already registered.
+The configuration monitor polls the YAML file periodically and reconciles additions, removals, enablement and path changes.
 
-It initializes the new runtime and registers it with the application state and filesystem watcher.
+- Newly enabled projects are initialized and added to the watcher.
+- Disabled projects are unloaded and unwatched, but their Qdrant and SQLite indexes are retained for re-enabling.
+- Removed project names (including the old side of a rename) are unloaded and their Qdrant collections are deleted.
+- A source-root change reloads the runtime and reconciles files against the existing manifest.
+- An index-path change deletes the project's Qdrant collection and initializes a fresh index at the new path.
 
-Current limitations:
-
-- Disabling an already registered project is not fully handled.
-- Removing a project is not fully handled.
-- Changing an existing project's root or index path is not fully handled.
-- Project reconfiguration and teardown need a deliberate lifecycle design.
+Generated local index files are not recursively deleted when a project is removed; the configured paths may be outside the application directory. A later re-add will detect vector/lexical count mismatch and rebuild rather than treating an empty collection as current.
 
 ## Source discovery
 
@@ -167,7 +168,7 @@ The indexing configuration uses the field name `dimensions`. Persisted index met
 
 Qdrant stores vector representations of code chunks.
 
-The server connects to a standalone local Qdrant server (Docker, defined in `compose.yaml`) that is shared by all projects. Each project uses its own collection named `code_chunks__<project>`, as derived by `collection_name_for`.
+The server connects to a standalone local Qdrant server (Docker, defined in `compose.yaml`) that is shared by all projects. Each project uses its own collision-resistant collection derived by `collection_name_for` from a sanitized project name and deterministic hash.
 
 Because the server is a shared service, the MCP server, manual indexing and test processes can connect to the same Qdrant concurrently; there is no per-directory storage ownership constraint. Collection isolation and per-file replacement semantics remain the consistency boundaries.
 
@@ -189,7 +190,7 @@ The lexical index supports exact terms and identifier-oriented searches that may
 
 File replacement is performed inside a SQLite transaction.
 
-The SQLite connection is configured for the current application threading model and protected by its own lock.
+The SQLite connection is configured with cross-thread access enabled and protected by its own re-entrant lock. Searches, counts, replacements, deletions and close operations use that lock.
 
 ### Cross-store consistency
 
@@ -197,9 +198,9 @@ Qdrant and SQLite do not share a transaction.
 
 The indexing pipeline updates both stores, but a failure between those updates can leave them temporarily inconsistent.
 
-The implementation should continue to minimize this risk and provide a way to detect and repair inconsistencies.
+The watcher retries failed indexing operations with bounded exponential backoff. The manifest is only committed during successful startup reconciliation; watcher updates therefore remain detectable as changed files on the next startup. Startup compares Qdrant and SQLite chunk counts. If they disagree, it clears that project's records in both stores and reindexes the discovered source files.
 
-Index status should report vector and lexical counts so discrepancies can be identified.
+Index status reports vector and lexical counts, a `counts_match` flag, recent success/error metrics, and watcher queue/in-flight counts. Equal counts are a useful consistency signal, not proof that every individual record is identical.
 
 ## Hybrid retrieval
 
@@ -263,45 +264,19 @@ The watchdog observer runs on its own thread.
 
 Its event handlers enqueue events for processing. They do not parse or index files directly.
 
-The asynchronous watcher loop processes queued events and performs indexing on the MCP server event-loop thread.
-
-The watcher handles:
-
-- File creation.
-- File modification.
-- File deletion.
-- File movement through the relevant filesystem events.
-
-Unsupported file types and excluded paths are ignored.
+The asynchronous watcher loop debounces events and dispatches a bounded number of jobs to a worker pool (four workers by default). A per-file lock prevents two in-process jobs from replacing the same file concurrently. Parsing and embedding can overlap across files; a per-project index lock serializes the Qdrant/SQLite commit pair and hybrid searches. Independent projects can therefore make progress concurrently without exposing the normal cross-store commit window to hybrid search.
 
 ### Parser thread affinity
 
-The Tree-sitter language pack used by the current parser implementation is not safe to share across arbitrary threads.
+The current Tree-sitter language-pack build has thread-affine native `Pack` objects. `parsing.get_language_parser` therefore stores a `Pack` and its parser cache in `threading.local()`. Each indexing worker lazily creates and uses its own native parser objects; no parser or language-pack instance is passed between threads.
 
-A previous attempt to move parsing into a worker thread caused a PyO3 thread-affinity failure.
+The worker pool is bounded to avoid an unbounded backlog of executor jobs. Failed jobs are logged and retried with bounded exponential backoff. Watcher metrics expose pending events and in-flight files.
 
-Consequently, parsing and chunk extraction currently run on the server event-loop thread.
+### Concurrency and locking
 
-This is a correctness constraint, not an ideal concurrency design.
+The application lock protects project runtime registration and query/lifecycle operations. The watcher only holds it briefly to resolve a runtime. SQLite serializes access to each lexical database with its own lock. Per-file watcher locks prevent overlapping same-file replacements in this process.
 
-Future performance improvements should preserve parser safety. Options include thread-local parser and language-pack instances or a carefully designed isolated parsing process, subject to testing.
-
-## Concurrency and locking
-
-The application uses a shared re-entrant lock for access to shared application state and relevant query operations.
-
-SQLite maintains its own lock.
-
-The current architecture prioritizes correctness and predictable ownership over maximum indexing throughput.
-
-Potential future improvements include:
-
-- Better event coalescing.
-- More efficient debounce handling.
-- Bounded indexing batches.
-- Safer separation of parsing and embedding work.
-
-Any concurrency changes must preserve the parser thread-affinity constraints.
+Qdrant and SQLite still do not share an atomic transaction. If a write fails between stores, the watcher retries; startup count reconciliation provides a broader recovery path. Do not run a separate manual indexer against the same files while the watcher is replacing them: the per-file locks are process-local and do not coordinate separate processes.
 
 ## Operational constraints
 
@@ -330,7 +305,7 @@ docker compose up -d qdrant
 - Storage: `./data/qdrant` (mounted at `/qdrant/storage`).
 - Connection settings: the `qdrant` block in `config/indexing.yaml`.
 
-Each project owns one collection (`code_chunks__<project>`). Project removal, disabling and path changes should also account for the corresponding collection.
+Each project owns one collision-resistant collection derived from its name. Disabling retains the collection for later re-enabling. Removing a project deletes its collection. Changing the index path deletes and recreates the collection before reindexing; changing the source root reconciles against the existing manifest.
 
 ## Future architecture
 
@@ -370,11 +345,9 @@ Separate services should be introduced only when security boundaries, resource r
 
 ## Retrieval evaluation
 
-A retrieval evaluation suite should be added as the indexing and retrieval implementations evolve.
+An offline retrieval regression test now exercises a representative mini-corpus through the real SQLite lexical index and hybrid RRF ranker. Its semantic candidates are deterministic fixtures, so the test does not require Ollama or a live Qdrant server. It measures hybrid ranking behaviour, not the embedding model's real semantic quality.
 
-It should contain representative questions about known repositories and expected relevant files or symbols.
-
-This provides a repeatable way to measure retrieval quality when changing:
+The next evaluation step is to add cases from the actual indexed repositories and an optional live benchmark that uses the configured embedding model and Qdrant. The suite should contain representative questions with expected relevant files or symbols and measure recall@k and MRR when changing:
 
 - Chunking strategies.
 - Embedding models.

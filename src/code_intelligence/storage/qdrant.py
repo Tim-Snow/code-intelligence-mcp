@@ -1,3 +1,4 @@
+from dataclasses import replace
 import hashlib
 import re
 import uuid
@@ -203,6 +204,24 @@ class CodeVectorStore:
         )
 
 
+    def delete_project(self, project: str):
+        """Remove all points belonging to one project from this collection."""
+        self.client.delete(
+            collection_name=self.collection_name,
+            points_selector=models.FilterSelector(
+                filter=models.Filter(
+                    must=[
+                        models.FieldCondition(
+                            key="project",
+                            match=models.MatchValue(value=project),
+                        )
+                    ]
+                )
+            ),
+            wait=True,
+        )
+
+
     def replace_file(self, project: str, file_path: str, embedded_chunks: list[EmbeddedChunk]):
         """Replace all index points for one file.
 
@@ -225,8 +244,19 @@ class CodeVectorStore:
                 ))
             )
 
+        # The explicit method arguments are authoritative. This keeps
+        # storage filters and payloads consistent even if a caller passes
+        # chunks carrying stale project/path metadata.
+        normalized_chunks = [
+            EmbeddedChunk(
+                chunk=replace(item.chunk, project=project, file_path=file_path),
+                vector=item.vector,
+            )
+            for item in embedded_chunks
+        ]
+
         # Insert or update new points first.
-        self.upsert(embedded_chunks)
+        self.upsert(normalized_chunks)
 
         # Find old points for this file.
         query_filter = models.Filter(

@@ -1,0 +1,27 @@
+[
+  {
+    "query": "remove runtime and delete qdrant collection",
+    "expected_symbol": "_unload_project",
+    "semantic_order": ["get_language_parser", "_unload_project", "replace_file"]
+  },
+  {
+    "query": "thread local tree sitter parser per worker",
+    "expected_symbol": "get_language_parser",
+    "semantic_order": ["enqueue", "get_language_parser", "search"]
+  },
+  {
+    "query": "replace lexical records transactionally",
+    "expected_symbol": "replace_file",
+    "semantic_order": ["_unload_project", "search", "replace_file"]
+  },
+  {
+    "query": "combine vector and lexical search results",
+    "expected_symbol": "search",
+    "semantic_order": ["replace_file", "search", "get_language_parser"]
+  },
+  {
+    "query": "debounce filesystem file events",
+    "expected_symbol": "enqueue",
+    "semantic_order": ["search", "enqueue", "_unload_project"]
+  }
+]

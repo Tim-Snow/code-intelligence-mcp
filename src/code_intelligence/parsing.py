@@ -1,4 +1,6 @@
 
+import threading
+
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -6,8 +8,19 @@ from tree_sitter import Parser
 from tree_sitter_language_pack import Pack
 
 
-PACK = Pack.new()
-PARSERS = {}
+# tree-sitter-language-pack's Pack is thread-affine in the current
+# language-pack build. Each indexing worker therefore owns its Pack and
+# Parser instances; no native parser object crosses thread boundaries.
+_PARSER_STATE = threading.local()
+
+
+def _thread_parsers() -> dict:
+    parsers = getattr(_PARSER_STATE, "parsers", None)
+    if parsers is None:
+        _PARSER_STATE.pack = Pack.new()
+        parsers = {}
+        _PARSER_STATE.parsers = parsers
+    return parsers
 
 
 @dataclass
@@ -24,11 +37,12 @@ class ParseResult:
 
 
 def get_language_parser(language: str):
-    if language not in PARSERS:
-        grammar = PACK.language(language)
-        PARSERS[language] = Parser(grammar)
+    parsers = _thread_parsers()
+    if language not in parsers:
+        grammar = _PARSER_STATE.pack.language(language)
+        parsers[language] = Parser(grammar)
 
-    return PARSERS[language]
+    return parsers[language]
 
 
 def count_nodes(node):

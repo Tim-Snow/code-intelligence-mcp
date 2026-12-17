@@ -5,9 +5,10 @@ import json
 import logging
 import sys
 import threading
+from datetime import datetime, timezone
 
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import AsyncIterator, Any
 from mcp.server.transport_security import TransportSecuritySettings
@@ -54,7 +55,14 @@ class ProjectRuntime:
     vector_store: CodeVectorStore
     lexical_store: LexicalStore
     retriever: HybridRetriever
-    
+    metrics_lock: threading.Lock = field(default_factory=threading.Lock)
+    last_indexed_at: str | None = None
+    last_error: str | None = None
+    indexed_files_total: int = 0
+    indexed_chunks_total: int = 0
+    failed_files_total: int = 0
+    index_lock: threading.RLock = field(default_factory=threading.RLock)
+
 def initialize_project_index(
     name: str,
     config: dict,
@@ -117,6 +125,20 @@ def initialize_project_index(
         files = discover_files(root)
         manifest_path = index_path / "file_manifest.json"
         previous = load_manifest(manifest_path)
+
+        vector_count = vector_store.count()
+        lexical_count = lexical_store.count(name)
+        if vector_count != lexical_count:
+            logger.warning(
+                "Index count mismatch for %s (Qdrant=%d, SQLite=%d); rebuilding project index",
+                name,
+                vector_count,
+                lexical_count,
+            )
+            vector_store.delete_project(name)
+            lexical_store.delete_project(name)
+            previous = {}
+
         current, changed, deleted, _unchanged = compare_files(
             root,
             files,
@@ -141,6 +163,9 @@ def initialize_project_index(
                 lexical_store=lexical_store,
             )
 
+            runtime.indexed_files_total += 1
+            runtime.indexed_chunks_total += count
+            runtime.last_indexed_at = datetime.now(timezone.utc).isoformat()
             logger.info(
                 "Indexed %s:%s (%d chunks)",
                 name,
@@ -171,6 +196,8 @@ class AppContext:
     projects: dict[str, ProjectRuntime]
     embedder: OllamaEmbedder
     lock: threading.RLock
+    configured_projects: dict[str, dict] = field(default_factory=dict)
+    watcher: ProjectWatcher | None = None
 
 
 def json_result(data: Any) -> str:
@@ -181,25 +208,255 @@ def resolve_project(
     state: AppContext,
     project: str | None,
 ) -> ProjectRuntime:
-    if project:
-        if project not in state.projects:
-            available = ", ".join(sorted(state.projects))
-            raise ValueError(
-                f"Unknown project '{project}'. Available projects: {available}"
+    with state.lock:
+        if project:
+            if project not in state.projects:
+                available = ", ".join(sorted(state.projects))
+                raise ValueError(
+                    f"Unknown project '{project}'. Available projects: {available}"
+                )
+
+            return state.projects[project]
+
+        if len(state.projects) == 1:
+            return next(iter(state.projects.values()))
+
+        if not state.projects:
+            raise ValueError("No enabled projects are configured.")
+
+        available = ", ".join(sorted(state.projects))
+        raise ValueError(
+            f"Specify a project. Available projects: {available}"
+        )
+
+
+def _project_paths(config: dict) -> tuple[str, str]:
+    return (
+        str(Path(config["path"]).resolve()),
+        str(Path(config["index_path"]).resolve()),
+    )
+
+
+def _close_project_runtime(runtime: ProjectRuntime):
+    try:
+        runtime.lexical_store.close()
+    finally:
+        runtime.vector_store.close()
+
+
+def _reset_generated_index(index_path: Path):
+    """Remove only known generated index artifacts before a project rename."""
+    for filename in (
+        "lexical.db",
+        "lexical.db-wal",
+        "lexical.db-shm",
+        "lexical.db-journal",
+        "file_manifest.json",
+        "index_metadata.json",
+    ):
+        target = index_path / filename
+        if target.exists():
+            target.unlink()
+
+
+async def _initialize_project_index_async(
+    name: str,
+    config: dict,
+    embedder: OllamaEmbedder,
+    dimensions: int,
+    qdrant_url: str,
+    qdrant_timeout: int,
+) -> ProjectRuntime:
+    task = asyncio.create_task(asyncio.to_thread(
+        initialize_project_index,
+        name,
+        config,
+        embedder,
+        dimensions,
+        qdrant_url,
+        qdrant_timeout,
+    ))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        # Cancelling asyncio.to_thread does not stop its worker thread.
+        # Wait for initialization to finish and close any runtime it made
+        # before allowing application shutdown to continue.
+        try:
+            runtime = await task
+        except Exception:
+            pass
+        else:
+            _close_project_runtime(runtime)
+        raise
+
+
+async def _unload_project(
+    state: AppContext,
+    watcher: ProjectWatcher,
+    name: str,
+    *,
+    delete_collection: bool,
+    qdrant_url: str,
+    qdrant_timeout: int,
+):
+    await watcher.remove_project(name)
+
+    with state.lock:
+        runtime = state.projects.pop(name, None)
+
+    if runtime is not None:
+        _close_project_runtime(runtime)
+        logger.info("Unloaded project runtime: %s", name)
+
+    if delete_collection:
+        from qdrant_client import QdrantClient
+
+        client = QdrantClient(url=qdrant_url, timeout=qdrant_timeout)
+        try:
+            collection = collection_name_for(name)
+            if client.collection_exists(collection):
+                client.delete_collection(collection)
+                logger.info(
+                    "Deleted Qdrant collection for removed/reconfigured project '%s': %s",
+                    name,
+                    collection,
+                )
+        finally:
+            client.close()
+
+
+async def reconcile_project_config(
+    state: AppContext,
+    watcher: ProjectWatcher,
+    configured_projects: dict[str, dict],
+    dimensions: int,
+    qdrant_url: str,
+    qdrant_timeout: int,
+):
+    """Apply additions, removals, enablement and path changes safely."""
+    previous = state.configured_projects
+
+    # Removed names (including renames) no longer own a live runtime or
+    # a Qdrant collection. Local index files are retained unless a new
+    # project explicitly reuses the removed project's index directory.
+    removed_names = set(previous) - set(configured_projects)
+    added_names = set(configured_projects) - set(previous)
+    for name in sorted(removed_names):
+        await _unload_project(
+            state, watcher, name,
+            delete_collection=True,
+            qdrant_url=qdrant_url,
+            qdrant_timeout=qdrant_timeout,
+        )
+
+    # A project rename may keep the same index_path. The persisted metadata
+    # and manifest contain the old project name, so reset only the known
+    # generated files before initializing the new name.
+    for new_name in sorted(added_names):
+        new_index_path = Path(configured_projects[new_name]["index_path"]).resolve()
+        renamed_from = [
+            old_name for old_name in removed_names
+            if Path(previous[old_name]["index_path"]).resolve() == new_index_path
+        ]
+        if renamed_from:
+            other_owners = [
+                name for name, config in configured_projects.items()
+                if name != new_name
+                and Path(config["index_path"]).resolve() == new_index_path
+            ]
+            if other_owners:
+                raise ValueError(
+                    f"Index path {new_index_path} is shared by projects "
+                    f"{new_name!r} and {other_owners!r}"
+                )
+            _reset_generated_index(new_index_path)
+            logger.info(
+                "Reset generated index artifacts for renamed project %s (previous name(s): %s)",
+                new_name,
+                ", ".join(renamed_from),
             )
 
-        return state.projects[project]
+    # Reload projects whose paths changed. A new index directory has no
+    # matching lexical manifest, so its old vector collection must not be
+    # reused. A root-only change can reconcile against the existing manifest.
+    for name in sorted(set(previous) & set(configured_projects)):
+        old_config = previous[name]
+        new_config = configured_projects[name]
+        old_paths = _project_paths(old_config)
+        new_paths = _project_paths(new_config)
+        was_enabled = old_config.get("enabled", True)
+        is_enabled = new_config.get("enabled", True)
+        active = name in state.projects
 
-    if len(state.projects) == 1:
-        return next(iter(state.projects.values()))
+        if old_paths != new_paths and active:
+            await _unload_project(
+                state, watcher, name,
+                delete_collection=(old_paths[1] != new_paths[1]),
+                qdrant_url=qdrant_url,
+                qdrant_timeout=qdrant_timeout,
+            )
+        elif old_paths[1] != new_paths[1] and not active:
+            # A disabled project can still have a retained collection.
+            from qdrant_client import QdrantClient
+            client = QdrantClient(url=qdrant_url, timeout=qdrant_timeout)
+            try:
+                collection = collection_name_for(name)
+                if client.collection_exists(collection):
+                    client.delete_collection(collection)
+            finally:
+                client.close()
 
-    if not state.projects:
-        raise ValueError("No enabled projects are configured.")
+        if was_enabled and not is_enabled and name in state.projects:
+            await _unload_project(
+                state, watcher, name,
+                delete_collection=False,
+                qdrant_url=qdrant_url,
+                qdrant_timeout=qdrant_timeout,
+            )
 
-    available = ", ".join(sorted(state.projects))
-    raise ValueError(
-        f"Specify a project. Available projects: {available}"
-    )
+    # Disabled projects are unloaded but retain their indexes so that
+    # re-enabling them does not force a rebuild.
+    for name, config in configured_projects.items():
+        enabled = config.get("enabled", True)
+        if not enabled:
+            if name in state.projects:
+                await _unload_project(
+                    state, watcher, name,
+                    delete_collection=False,
+                    qdrant_url=qdrant_url,
+                    qdrant_timeout=qdrant_timeout,
+                )
+            continue
+
+        if name in state.projects:
+            continue
+
+        logger.info("Loading enabled project: %s", name)
+        runtime = await _initialize_project_index_async(
+            name,
+            config,
+            state.embedder,
+            dimensions,
+            qdrant_url,
+            qdrant_timeout,
+        )
+
+        with state.lock:
+            state.projects[name] = runtime
+        try:
+            watcher.add_project(name)
+        except Exception:
+            with state.lock:
+                state.projects.pop(name, None)
+            _close_project_runtime(runtime)
+            raise
+        logger.info("Project '%s' loaded and indexed successfully.", name)
+
+    state.configured_projects = {
+        name: dict(config)
+        for name, config in configured_projects.items()
+    }
 
 async def monitor_project_config(
     state: AppContext,
@@ -207,54 +464,37 @@ async def monitor_project_config(
     dimensions: int,
     qdrant_url: str,
     qdrant_timeout: int,
+    stop_event: asyncio.Event | None = None,
 ):
-    while True:
+    while stop_event is None or not stop_event.is_set():
         try:
             config = yaml.safe_load(
                 PROJECTS_CONFIG.read_text(encoding="utf-8")
             )
+            if not isinstance(config, dict) or "projects" not in config:
+                raise ValueError("projects.yaml must contain a 'projects' mapping")
+            configured_projects = config["projects"]
+            if not isinstance(configured_projects, dict):
+                raise ValueError("projects.yaml 'projects' value must be a mapping")
 
-            configured_projects = config.get("projects", {})
-
-            for name, project_config in configured_projects.items():
-                if not project_config.get("enabled", True):
-                    continue
-
-                if name in state.projects:
-                    continue
-
-                logger.info(
-                    "Discovered new enabled project: %s",
-                    name,
-                )
-
-                runtime = initialize_project_index(
-                    name=name,
-                    config=project_config,
-                    embedder=state.embedder,
-                    dimensions=dimensions,
-                    qdrant_url=qdrant_url,
-                    qdrant_timeout=qdrant_timeout,
-                )
-
-                with state.lock:
-                    if name not in state.projects:
-                        state.projects[name] = runtime
-                        watcher.add_project(name)
-                        logger.info(
-                            "Project '%s' loaded and indexed successfully.",
-                            name,
-                        )
-                    else:
-                        runtime.lexical_store.close()
-                        runtime.vector_store.close()
-
-        except Exception:
-            logger.exception(
-                "Failed to check or load projects from projects.yaml"
+            await reconcile_project_config(
+                state,
+                watcher,
+                configured_projects,
+                dimensions,
+                qdrant_url,
+                qdrant_timeout,
             )
+        except Exception:
+            logger.exception("Failed to reconcile projects.yaml")
 
-        await asyncio.sleep(2)
+        if stop_event is None:
+            await asyncio.sleep(2)
+        else:
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=2)
+            except asyncio.TimeoutError:
+                pass
 
 @asynccontextmanager
 async def app_lifespan(
@@ -285,6 +525,7 @@ async def app_lifespan(
     watcher = None
     watcher_task = None
     config_task = None
+    config_stop_event = asyncio.Event()
 
     try:
         for name, config in projects_config["projects"].items():
@@ -308,16 +549,18 @@ async def app_lifespan(
                 runtime.vector_store.count(),
             )
 
-        if not projects:
-            raise RuntimeError("No enabled projects were loaded.")
-
         state = AppContext(
             projects=projects,
             embedder=embedding,
             lock=threading.RLock(),
+            configured_projects={
+                name: dict(config)
+                for name, config in projects_config.get("projects", {}).items()
+            },
         )
 
         watcher = ProjectWatcher(state)
+        state.watcher = watcher
         watcher.start()
         watcher_task = asyncio.create_task(watcher.run())
 
@@ -328,6 +571,7 @@ async def app_lifespan(
                 dimensions=indexing_config["dimensions"],
                 qdrant_url=qdrant_url,
                 qdrant_timeout=qdrant_timeout,
+                stop_event=config_stop_event,
             )
         )
 
@@ -335,11 +579,8 @@ async def app_lifespan(
 
     finally:
         if config_task is not None:
-            config_task.cancel()
-            try:
-                await config_task
-            except asyncio.CancelledError:
-                pass
+            config_stop_event.set()
+            await config_task
 
         if watcher is not None:
             watcher.stop()
@@ -381,20 +622,21 @@ def search_code(
 
     state = ctx.request_context.lifespan_context
 
-    try:
-        runtime = resolve_project(state, project)
-    except ValueError as exc:
-        return json_result({"error": str(exc)})
-
     limit = max(1, min(limit, 30))
 
     with state.lock:
-        results = runtime.retriever.search(
-            query=query,
-            project=runtime.name,
-            limit=limit,
-            candidate_limit=max(40, limit * 4),
-        )
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+
+        with runtime.index_lock:
+            results = runtime.retriever.search(
+                query=query,
+                project=runtime.name,
+                limit=limit,
+                candidate_limit=max(40, limit * 4),
+            )
 
     output = []
 
@@ -437,11 +679,6 @@ def find_symbol(
 
     state = ctx.request_context.lifespan_context
 
-    try:
-        runtime = resolve_project(state, project)
-    except ValueError as exc:
-        return json_result({"error": str(exc)})
-
     normalized = normalize_identifiers(name)
     pattern = f"%{name}%"
 
@@ -459,7 +696,7 @@ def find_symbol(
         WHERE project = ?
     """
 
-    parameters: list[Any] = [runtime.name]
+    parameters: list[Any] = [None]
 
     if exact:
         sql += """
@@ -503,10 +740,12 @@ def find_symbol(
     ])
 
     with state.lock:
-        rows = runtime.lexical_store.connection.execute(
-            sql,
-            parameters,
-        ).fetchall()
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+        parameters[0] = runtime.name
+        rows = runtime.lexical_store.fetchall(sql, parameters)
 
     return json_result({
         "project": runtime.name,
@@ -526,13 +765,13 @@ def get_symbol(
 
     state = ctx.request_context.lifespan_context
 
-    try:
-        runtime = resolve_project(state, project)
-    except ValueError as exc:
-        return json_result({"error": str(exc)})
-
     with state.lock:
-        row = runtime.lexical_store.connection.execute(
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+
+        row = runtime.lexical_store.fetchone(
             """
             SELECT *
             FROM code_chunks_fts
@@ -540,7 +779,7 @@ def get_symbol(
             LIMIT 1
             """,
             (runtime.name, symbol_id),
-        ).fetchone()
+        )
 
     if row is None:
         return json_result({
@@ -562,11 +801,6 @@ def get_file_structure(
 
     state = ctx.request_context.lifespan_context
 
-    try:
-        runtime = resolve_project(state, project)
-    except ValueError as exc:
-        return json_result({"error": str(exc)})
-
     relative = Path(file_path.replace("\\", "/"))
 
     if relative.is_absolute() or ".." in relative.parts:
@@ -577,7 +811,12 @@ def get_file_structure(
     relative_path = relative.as_posix()
 
     with state.lock:
-        rows = runtime.lexical_store.connection.execute(
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+
+        rows = runtime.lexical_store.fetchall(
             """
             SELECT
                 symbol_id,
@@ -592,7 +831,7 @@ def get_file_structure(
             ORDER BY start_line ASC, end_line DESC
             """,
             (runtime.name, relative_path),
-        ).fetchall()
+        )
 
     return json_result({
         "project": runtime.name,
@@ -611,36 +850,55 @@ def index_status(
 
     state = ctx.request_context.lifespan_context
 
-    if project:
-        try:
-            selected = [resolve_project(state, project)]
-        except ValueError as exc:
-            return json_result({"error": str(exc)})
-    else:
-        selected = list(state.projects.values())
-
     output = []
 
     with state.lock:
-        for runtime in selected:
-            metadata = load_index_metadata(runtime.index_path)
+        if project:
+            try:
+                selected = [resolve_project(state, project)]
+            except ValueError as exc:
+                return json_result({"error": str(exc)})
+        else:
+            selected = list(state.projects.values())
 
-            lexical_count = runtime.lexical_store.connection.execute(
-                "SELECT COUNT(*) FROM code_chunks_fts WHERE project = ?",
-                (runtime.name,),
-            ).fetchone()[0]
+        for runtime in selected:
+            with runtime.index_lock:
+                metadata = load_index_metadata(runtime.index_path)
+                vector_count = runtime.vector_store.count()
+                lexical_count = runtime.lexical_store.count(runtime.name)
+            with runtime.metrics_lock:
+                metrics = {
+                    "last_indexed_at": runtime.last_indexed_at,
+                    "last_error": runtime.last_error,
+                    "indexed_files_total": runtime.indexed_files_total,
+                    "indexed_chunks_total": runtime.indexed_chunks_total,
+                    "failed_files_total": runtime.failed_files_total,
+                }
+            watcher_status = (
+                state.watcher.status(runtime.name) if state.watcher else None
+            )
+            degraded = (
+                vector_count != lexical_count
+                or metrics["last_error"] is not None
+                or bool(watcher_status and watcher_status["retrying_files"])
+            )
 
             output.append({
                 "project": runtime.name,
                 "root": str(runtime.root),
                 "index_path": str(runtime.index_path),
-                "vector_count": runtime.vector_store.count(),
+                "vector_count": vector_count,
                 "lexical_count": lexical_count,
+                "counts_match": vector_count == lexical_count,
+                "health": "degraded" if degraded else "healthy",
                 "metadata": metadata,
+                "indexing": metrics,
+                "watcher": watcher_status,
             })
 
     return json_result({
         "project_count": len(output),
+        "watcher": state.watcher.status() if state.watcher else None,
         "projects": output,
     })
 

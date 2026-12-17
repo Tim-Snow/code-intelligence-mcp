@@ -57,7 +57,7 @@ Do not create a separate MCP server or duplicate shared infrastructure without a
 
 Qdrant runs as a standalone local server (Docker, see `compose.yaml`) shared by all projects.
 
-Each project uses its own Qdrant collection named `code_chunks__<project>` (see `collection_name_for`).
+Each project uses its own collision-resistant Qdrant collection derived by `collection_name_for` (sanitized project name plus a deterministic hash).
 
 Multiple processes (the MCP server, manual indexing, migrations) may connect to the same Qdrant server concurrently; there is no embedded-storage ownership constraint.
 
@@ -71,13 +71,11 @@ The filesystem observer runs on its own thread.
 
 Its event handler must enqueue filesystem events rather than perform parsing or indexing directly.
 
-The asynchronous watcher processing loop handles queued events on the MCP server's event-loop thread.
+The asynchronous watcher loop debounces events and dispatches a bounded number of file-indexing jobs to a worker pool.
 
-Do not move Tree-sitter parsing or `extract_chunks` into `asyncio.to_thread` or another worker thread without first addressing the thread-affinity constraints of the current parser implementation.
+`parsing.get_language_parser` uses thread-local Tree-sitter `Pack` and `Parser` instances. Each worker must create and use its own parser objects; never pass a native parser or language-pack instance between threads.
 
-The Tree-sitter language pack is not safe to share across arbitrary threads.
-
-Correctness and parser safety take priority over watcher concurrency.
+Keep the worker pool bounded and preserve per-file serialization so two jobs in this process cannot replace the same file concurrently. File parsing and embedding may overlap across workers; the project's `index_lock` serializes the Qdrant/SQLite commit pair and hybrid reads. Correctness and parser safety take priority over throughput.
 
 ### Shared runtime stores
 
@@ -89,9 +87,9 @@ Use the existing application locking conventions when accessing shared runtime s
 
 ### Project registration
 
-Project configuration is read from `config/projects.yaml`.
+Project configuration is read from `config/projects.yaml` and periodically reconciled.
 
-New enabled projects are initialized using the shared embedding service and registered in the application state.
+New enabled projects are initialized using the shared embedding service and registered in the application state. Disabled projects are unloaded while their indexes are retained for later re-enabling. Removed projects have their Qdrant collection deleted; generated local lexical/index files are retained rather than deleting arbitrary configured paths. Root changes trigger index reconciliation. Index-path changes discard the project's Qdrant collection and rebuild against the new index path. A rename is treated as removal of the old project name plus addition of the new name.
 
 The watcher must be registered for a newly initialized project.
 
@@ -106,7 +104,7 @@ When modifying project registration, preserve the initialization sequence:
 7. Register the runtime.
 8. Register the filesystem watcher.
 
-Project removal, disabling and path-change handling are not yet fully implemented. Do not assume they are supported.
+Project removal, disabling, renaming and path-change handling are implemented by the configuration reconciler. Preserve their cleanup and reinitialization semantics when changing project registration.
 
 ## Indexing and data integrity
 
@@ -148,7 +146,8 @@ When changing indexing logic:
 - Avoid leaving stale records when replacing or deleting files.
 - Preserve the existing file-level replacement APIs.
 - Add tests for changed and deleted files.
-- Ensure index status reports meaningful counts.
+- Ensure index status reports meaningful counts and flags vector/lexical count mismatches.
+- Startup initialization must rebuild a project index when Qdrant and SQLite chunk counts disagree.
 
 Do not claim that cross-store updates are transactionally atomic.
 

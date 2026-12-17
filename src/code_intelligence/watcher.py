@@ -1,32 +1,30 @@
-
 from __future__ import annotations
 
 import asyncio
 import logging
 import threading
 import time
-
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
+
 from watchdog.events import FileSystemEvent, FileSystemEventHandler
 from watchdog.observers import Observer
 
-from code_intelligence.discovery import (
-    EXCLUDED_DIRS,
-    LANGUAGES,
-    discover_file,
-)
+from code_intelligence.discovery import EXCLUDED_DIRS, LANGUAGES, discover_file
 from code_intelligence.indexing import index_file
 
 
 logger = logging.getLogger("code-intelligence.watcher")
 
 DEBOUNCE_SECONDS = 1.0
+MAX_INDEX_WORKERS = 4
+MAX_RETRIES = 5
 
 
 class ProjectEventHandler(FileSystemEventHandler):
-    def __init__(self, project_name: str, root: Path, enqueue):
+    def __init__(self, project_name: str, enqueue):
         self.project_name = project_name
-        self.root = root
         self.enqueue = enqueue
 
     def on_created(self, event: FileSystemEvent):
@@ -50,40 +48,67 @@ class ProjectEventHandler(FileSystemEventHandler):
 
 
 class ProjectWatcher:
-    def __init__(self, state):
+    """Debounce filesystem events and index files on parser-owning workers.
+
+    Each worker lazily creates its own Tree-sitter Pack and parsers via
+    ``parsing.get_language_parser``. Work is bounded by the executor size;
+    per-file locks prevent overlapping replacements of the same file.
+    """
+
+    def __init__(self, state, max_workers: int = MAX_INDEX_WORKERS):
         self.state = state
         self.observer = Observer()
         self.pending: dict[tuple[str, str], float] = {}
         self.lock = threading.Lock()
         self.stop_event = threading.Event()
         self.watched_projects: set[str] = set()
+        self.watches = {}
+        self.max_workers = max_workers
+        self.executor = ThreadPoolExecutor(
+            max_workers=max_workers,
+            thread_name_prefix="code-index",
+        )
+        self.tasks: dict[asyncio.Task, str] = {}
+        self.tasks_lock = threading.Lock()
+        # Fixed striped locks avoid retaining one lock for every path ever
+        # observed while still serializing identical project/file keys.
+        self.file_locks = [threading.Lock() for _ in range(256)]
+        self.retry_attempts: dict[tuple[str, str], int] = {}
 
     def start(self):
-        for name in self.state.projects:
+        for name in list(self.state.projects):
             self.add_project(name)
 
         self.observer.start()
-        logger.info("Automatic code indexing watcher started.")
-        
+        logger.info(
+            "Automatic code indexing watcher started (%d workers).",
+            self.max_workers,
+        )
+
     def add_project(self, project_name: str):
-        if project_name in self.watched_projects:
+        with self.lock:
+            if project_name in self.watched_projects:
+                return
+
+        with self.state.lock:
+            project = self.state.projects.get(project_name)
+        if project is None:
             return
 
-        project = self.state.projects[project_name]
-
-        handler = ProjectEventHandler(
-            project_name,
-            project.root,
-            self.enqueue,
-        )
-
-        self.observer.schedule(
-            handler,
-            str(project.root),
-            recursive=True,
-        )
-
-        self.watched_projects.add(project_name)
+        handler = ProjectEventHandler(project_name, self.enqueue)
+        with self.lock:
+            self.watched_projects.add(project_name)
+        try:
+            watch = self.observer.schedule(
+                handler,
+                str(project.root),
+                recursive=True,
+            )
+        except Exception:
+            with self.lock:
+                self.watched_projects.discard(project_name)
+            raise
+        self.watches[project_name] = watch
 
         logger.info(
             "Now watching project: %s (%s)",
@@ -91,8 +116,44 @@ class ProjectWatcher:
             project.root,
         )
 
+    async def remove_project(self, project_name: str):
+        with self.lock:
+            self.watched_projects.discard(project_name)
+        watch = self.watches.pop(project_name, None)
+        if watch is not None and self.observer.is_alive():
+            self.observer.unschedule(watch)
+
+        with self.lock:
+            for key in [key for key in self.pending if key[0] == project_name]:
+                self.pending.pop(key, None)
+                self.retry_attempts.pop(key, None)
+
+        await self.wait_for_project(project_name)
+        # A task that was already in flight may have scheduled a retry
+        # after the first pending-event cleanup.
+        with self.lock:
+            for key in [key for key in self.pending if key[0] == project_name]:
+                self.pending.pop(key, None)
+                self.retry_attempts.pop(key, None)
+
+    async def wait_for_project(self, project_name: str):
+        with self.tasks_lock:
+            tasks = [
+                task for task, name in list(self.tasks.items())
+                if name == project_name
+            ]
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
     def enqueue(self, project_name: str, path: Path):
-        project = self.state.projects.get(project_name)
+        if self.stop_event.is_set():
+            return
+        with self.lock:
+            if project_name not in self.watched_projects:
+                return
+
+        with self.state.lock:
+            project = self.state.projects.get(project_name)
         if project is None:
             return
 
@@ -102,89 +163,161 @@ class ProjectWatcher:
             return
 
         key = (project_name, relative.as_posix())
-
         with self.lock:
+            if project_name not in self.watched_projects:
+                return
             self.pending[key] = time.monotonic()
+            self.retry_attempts.pop(key, None)
+
+    def _file_lock(self, key: tuple[str, str]) -> threading.Lock:
+        return self.file_locks[hash(key) % len(self.file_locks)]
+
+    def _record_success(self, project_name: str, chunks: int):
+        with self.state.lock:
+            project = self.state.projects.get(project_name)
+        if project is None:
+            return
+
+        with project.metrics_lock:
+            project.last_indexed_at = datetime.now(timezone.utc).isoformat()
+            project.last_error = None
+            project.indexed_files_total += 1
+            project.indexed_chunks_total += chunks
+
+    def _record_failure(self, project_name: str, error: Exception):
+        with self.state.lock:
+            project = self.state.projects.get(project_name)
+        if project is None:
+            return
+
+        with project.metrics_lock:
+            project.last_error = f"{type(error).__name__}: {error}"
+            project.failed_files_total += 1
+
+    def _schedule_retry(self, key: tuple[str, str]):
+        with self.lock:
+            attempts = self.retry_attempts.get(key, 0) + 1
+            self.retry_attempts[key] = attempts
+            if attempts > MAX_RETRIES or self.stop_event.is_set():
+                self.retry_attempts.pop(key, None)
+                logger.error(
+                    "Giving up after %d indexing retries for %s:%s",
+                    MAX_RETRIES,
+                    key[0],
+                    key[1],
+                )
+                return
+
+            delay = min(30.0, 2 ** (attempts - 1))
+            self.pending[key] = time.monotonic() + delay - DEBOUNCE_SECONDS
+
+        logger.warning(
+            "Retrying indexing for %s:%s in %.1fs (attempt %d/%d)",
+            key[0],
+            key[1],
+            delay,
+            attempts,
+            MAX_RETRIES,
+        )
+
+    async def _dispatch(self, loop, key: tuple[str, str]):
+        try:
+            await loop.run_in_executor(
+                self.executor,
+                self._process_file,
+                key[0],
+                key[1],
+            )
+            with self.lock:
+                self.retry_attempts.pop(key, None)
+        except Exception as exc:
+            logger.exception(
+                "Automatic indexing failed for %s:%s",
+                key[0],
+                key[1],
+            )
+            self._record_failure(key[0], exc)
+            self._schedule_retry(key)
 
     async def run(self):
-        while not self.stop_event.is_set():
-            now = time.monotonic()
-            ready = []
+        loop = asyncio.get_running_loop()
+        try:
+            while not self.stop_event.is_set():
+                now = time.monotonic()
+                ready = []
+                with self.tasks_lock:
+                    available = max(0, self.max_workers - len(self.tasks))
 
-            with self.lock:
-                for key, event_time in list(self.pending.items()):
-                    if now - event_time >= DEBOUNCE_SECONDS:
-                        ready.append(key)
-                        del self.pending[key]
+                with self.lock:
+                    if available:
+                        for key, event_time in list(self.pending.items()):
+                            if now - event_time >= DEBOUNCE_SECONDS:
+                                ready.append(key)
+                                del self.pending[key]
+                                if len(ready) >= available:
+                                    break
 
-            for project_name, relative_path in ready:
-                try:
-                    self._process_file(project_name, relative_path)
-                except Exception:
-                    logger.exception(
-                        "Automatic indexing failed for %s:%s",
-                        project_name,
-                        relative_path,
-                    )
+                for key in ready:
+                    task = asyncio.create_task(self._dispatch(loop, key))
+                    with self.tasks_lock:
+                        self.tasks[task] = key[0]
+                    task.add_done_callback(self._task_done)
 
-            await asyncio.sleep(0.2)
+                await asyncio.sleep(0.2)
+        finally:
+            if self.tasks:
+                await asyncio.gather(*list(self.tasks), return_exceptions=True)
+            self.executor.shutdown(wait=True)
+
+    def _task_done(self, task: asyncio.Task):
+        with self.tasks_lock:
+            self.tasks.pop(task, None)
 
     def _process_file(self, project_name: str, relative_path: str):
-        project = self.state.projects[project_name]
-        path = project.root / relative_path
-        
-        relative = Path(relative_path)
+        key = (project_name, relative_path)
+        with self._file_lock(key):
+            with self.state.lock:
+                project = self.state.projects.get(project_name)
+            if project is None:
+                return
 
-        if relative.suffix.lower() not in LANGUAGES:
-            return
+            path = project.root / relative_path
+            relative = Path(relative_path)
 
-        if any(part in EXCLUDED_DIRS for part in relative.parts[:-1]):
-            return
+            if relative.suffix.lower() not in LANGUAGES:
+                return
 
-        with self.state.lock:
+            if any(part in EXCLUDED_DIRS for part in relative.parts[:-1]):
+                return
+
             source_file = discover_file(project.root, path)
 
             if source_file is None:
                 if path.exists() and not path.is_symlink():
-                    # Unsupported or oversized file: leave existing
-                    # index entries untouched.
+                    # Unsupported or oversized files are not indexed.
                     return
 
-                project.vector_store.delete_file(
-                    project_name,
-                    relative_path,
-                )
-                project.lexical_store.delete_file(
-                    project_name,
-                    relative_path,
-                )
-
+                with project.index_lock:
+                    project.vector_store.delete_file(project_name, relative_path)
+                    project.lexical_store.delete_file(project_name, relative_path)
                 logger.info(
                     "Removed deleted file from index: %s:%s",
                     project_name,
                     relative_path,
                 )
+                self._record_success(project_name, 0)
                 return
 
-            try:
-                count = index_file(
-                    project=project_name,
-                    file_path=source_file.path,
-                    relative_path=source_file.relative_path,
-                    language=source_file.language,
-                    embedder=self.state.embedder,
-                    vector_store=project.vector_store,
-                    lexical_store=project.lexical_store,
-                )
-            except (FileNotFoundError, PermissionError, OSError):
-                logger.warning(
-                    "File changed or became unavailable during indexing; "
-                    "will retry: %s:%s",
-                    project_name,
-                    relative_path,
-                )
-                self.enqueue(project_name, path)
-                return
+            count = index_file(
+                project=project_name,
+                file_path=source_file.path,
+                relative_path=source_file.relative_path,
+                language=source_file.language,
+                embedder=self.state.embedder,
+                vector_store=project.vector_store,
+                lexical_store=project.lexical_store,
+                commit_lock=project.index_lock,
+            )
 
             logger.info(
                 "Automatically indexed %s:%s (%d chunks)",
@@ -192,10 +325,27 @@ class ProjectWatcher:
                 relative_path,
                 count,
             )
+            self._record_success(project_name, count)
+
+    def status(self, project_name: str | None = None) -> dict:
+        with self.lock:
+            pending = [key for key in self.pending if project_name is None or key[0] == project_name]
+            retrying = [key for key in self.retry_attempts if project_name is None or key[0] == project_name]
+        with self.tasks_lock:
+            in_flight = [
+                name for name in self.tasks.values()
+                if project_name is None or name == project_name
+            ]
+        return {
+            "pending_events": len(pending),
+            "retrying_files": len(retrying),
+            "in_flight_files": len(in_flight),
+            "workers": self.max_workers,
+        }
 
     def stop(self):
         self.stop_event.set()
         self.observer.stop()
-        self.observer.join()
-
+        if self.observer.is_alive():
+            self.observer.join()
         logger.info("Automatic code indexing watcher stopped.")

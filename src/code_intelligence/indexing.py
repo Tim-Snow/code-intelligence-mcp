@@ -15,6 +15,7 @@ def index_file(
     embedder: OllamaEmbedder,
     vector_store: CodeVectorStore,
     lexical_store: LexicalStore,
+    commit_lock=None,
 ):
     source = file_path.read_bytes()
 
@@ -29,8 +30,15 @@ def index_file(
     # Embed before modifying either index.
     embedded = embedder.embed_chunks(chunks)
 
-    # Replace lexical records transactionally.
-    vector_store.replace_file(project, relative_path, embedded)
-    lexical_store.replace_file(project, relative_path, chunks)
+    # Qdrant and SQLite cannot share a transaction. Serialize the pair
+    # of writes with the project's read/commit lock so hybrid searches do
+    # not observe the normal intermediate state between the two stores.
+    if commit_lock is None:
+        vector_store.replace_file(project, relative_path, embedded)
+        lexical_store.replace_file(project, relative_path, chunks)
+    else:
+        with commit_lock:
+            vector_store.replace_file(project, relative_path, embedded)
+            lexical_store.replace_file(project, relative_path, chunks)
 
     return len(chunks)

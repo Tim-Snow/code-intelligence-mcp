@@ -348,3 +348,53 @@ def test_compare_files_detects_changed_deleted_and_unchanged(tmp_path):
         "modified.py",
         "new.py",
     }
+
+
+def test_lexical_delete_project_preserves_other_projects(tmp_path):
+    store = LexicalStore(tmp_path / "lexical.db")
+    try:
+        store.replace_file(
+            "first-project",
+            "src/one.py",
+            [make_chunk("first-1", "src/one.py", "first_function")],
+        )
+        store.replace_file(
+            "second-project",
+            "src/two.py",
+            [make_chunk("second-1", "src/two.py", "second_function")],
+        )
+
+        store.delete_project("first-project")
+
+        assert store.count("first-project") == 0
+        assert store.count("second-project") == 1
+    finally:
+        store.close()
+
+
+def test_vector_delete_project_preserves_other_projects(qdrant_available):
+    store = make_vector_store("delete_project")
+    try:
+        store.replace_file(
+            "first-project",
+            "src/one.py",
+            [make_embedded_chunk("first-1", "src/one.py", "first", [1.0, 0.0, 0.0])],
+        )
+        store.replace_file(
+            "second-project",
+            "src/two.py",
+            [make_embedded_chunk("second-1", "src/two.py", "second", [0.0, 1.0, 0.0])],
+        )
+
+        store.delete_project("first-project")
+
+        results = store.search(
+            vector=[0.0, 1.0, 0.0],
+            limit=10,
+            project="second-project",
+        )
+        assert [item["symbol_id"] for item in results] == ["second-1"]
+        assert store.count() == 1
+    finally:
+        store.client.delete_collection(store.collection_name)
+        store.close()
