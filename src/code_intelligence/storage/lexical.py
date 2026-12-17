@@ -81,55 +81,42 @@ class LexicalStore:
         self.connection.commit()
 
     def rebuild(self, chunks: list[CodeChunk]):
-        with self.connection:
-            self.connection.execute(
-                "DELETE FROM code_chunks_fts"
-            )
+        with self._lock:
+            with self.connection:
+                self.connection.execute("DELETE FROM code_chunks_fts")
+                rows = []
 
-            rows = []
+                for chunk in chunks:
+                    searchable = " ".join([
+                        chunk.symbol_name,
+                        chunk.qualified_name,
+                        chunk.file_path,
+                        chunk.source,
+                    ])
+                    rows.append((
+                        chunk.symbol_id,
+                        chunk.project,
+                        chunk.file_path,
+                        chunk.language,
+                        chunk.symbol_name,
+                        chunk.qualified_name,
+                        chunk.symbol_kind,
+                        chunk.start_line,
+                        chunk.end_line,
+                        normalize_identifiers(chunk.symbol_name),
+                        normalize_identifiers(chunk.qualified_name),
+                        chunk.source,
+                        normalize_identifiers(searchable),
+                    ))
 
-            for chunk in chunks:
-                searchable = " ".join([
-                    chunk.symbol_name,
-                    chunk.qualified_name,
-                    chunk.file_path,
-                    chunk.source,
-                ])
-
-                rows.append((
-                    chunk.symbol_id,
-                    chunk.project,
-                    chunk.file_path,
-                    chunk.language,
-                    chunk.symbol_name,
-                    chunk.qualified_name,
-                    chunk.symbol_kind,
-                    chunk.start_line,
-                    chunk.end_line,
-                    normalize_identifiers(chunk.symbol_name),
-                    normalize_identifiers(chunk.qualified_name),
-                    chunk.source,
-                    normalize_identifiers(searchable),
-                ))
-
-            self.connection.executemany("""
-                INSERT INTO code_chunks_fts (
-                    symbol_id,
-                    project,
-                    file_path,
-                    language,
-                    symbol_name,
-                    qualified_name,
-                    symbol_kind,
-                    start_line,
-                    end_line,
-                    normalized_symbol,
-                    normalized_qualified,
-                    source,
-                    normalized_text
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, rows)
+                self.connection.executemany("""
+                    INSERT INTO code_chunks_fts (
+                        symbol_id, project, file_path, language,
+                        symbol_name, qualified_name, symbol_kind,
+                        start_line, end_line, normalized_symbol,
+                        normalized_qualified, source, normalized_text
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, rows)
 
     def delete_file(self, project: str, file_path: str):
         with self._lock:
@@ -143,12 +130,21 @@ class LexicalStore:
                 )
 
 
+    def delete_project(self, project: str):
+        with self._lock:
+            with self.connection:
+                self.connection.execute(
+                    "DELETE FROM code_chunks_fts WHERE project = ?",
+                    (project,),
+                )
+
+
     def replace_file(self, project: str, file_path: str, chunks: list[CodeChunk]):
         rows = [
             (
                 chunk.symbol_id,
-                chunk.project,
-                chunk.file_path,
+                project,
+                file_path,
                 chunk.language,
                 chunk.symbol_name,
                 chunk.qualified_name,
@@ -276,11 +272,28 @@ class LexicalStore:
             limit,
         ])
 
-        rows = self.connection.execute(
-            sql, parameters
-        ).fetchall()
+        with self._lock:
+            rows = self.connection.execute(
+                sql, parameters
+            ).fetchall()
 
         return [dict(row) for row in rows]
 
+    def count(self, project: str) -> int:
+        with self._lock:
+            return self.connection.execute(
+                "SELECT COUNT(*) FROM code_chunks_fts WHERE project = ?",
+                (project,),
+            ).fetchone()[0]
+
+    def fetchall(self, sql: str, parameters=()):
+        with self._lock:
+            return self.connection.execute(sql, parameters).fetchall()
+
+    def fetchone(self, sql: str, parameters=()):
+        with self._lock:
+            return self.connection.execute(sql, parameters).fetchone()
+
     def close(self):
-        self.connection.close()
+        with self._lock:
+            self.connection.close()

@@ -129,7 +129,7 @@ Example:
 ```yaml
 projects:
   my-project:
-    root: /mnt/dev/my-project
+    path: /mnt/dev/my-project
     languages:
       - python
       - rust
@@ -139,7 +139,7 @@ projects:
 
 The `languages` field documents the languages associated with a project. Actual file discovery is based on the configured supported file extensions.
 
-The server polls the project configuration for newly enabled projects. Existing project removal, disabling and path-change handling are tracked as future work.
+The server periodically reconciles project configuration changes. Newly enabled projects are loaded and watched; disabled projects are unloaded but their indexes are retained for later re-enabling. Removing a project deletes its Qdrant collection and unloads its runtime. Root changes trigger incremental reconciliation, while changing `index_path` rebuilds the vector index at the new location. A project rename is treated as removal of the old name and addition of the new name.
 
 ### Indexing configuration
 
@@ -172,7 +172,7 @@ qdrant:
 | `qdrant.url` | Standalone Qdrant server endpoint (see `compose.yaml`). |
 | `qdrant.timeout` | Qdrant request timeout in seconds. |
 
-The Qdrant server is shared by all projects; each project uses its own collection named `code_chunks__<project>`.
+The Qdrant server is shared by all projects; each project uses its own collision-resistant collection derived from its project name (a sanitized name plus a deterministic hash).
 
 The configured model and dimensions must match the existing vector index. Changing either may require rebuilding or migrating the affected indexes.
 
@@ -196,7 +196,7 @@ The server is intended for use on a trusted local network. Keep its network expo
 | `find_symbol` | Find a symbol by name. |
 | `get_symbol` | Retrieve a symbol and its source. |
 | `get_file_structure` | Inspect the structure of a source file. |
-| `index_status` | Inspect project indexing status and index counts. |
+| `index_status` | Inspect project indexing status, vector/lexical count consistency, health status, watcher queue depth and indexing metrics. |
 
 Search results are references to source code, not a replacement for reading the actual source files. Agents should inspect relevant code before making changes.
 
@@ -288,10 +288,9 @@ The actual source tree may contain additional modules.
 
 ### Infrastructure and indexing
 
-- Handle project removal, disabling and configuration changes, including the Qdrant collections of removed or renamed projects.
-- Improve watcher concurrency without violating parser thread-safety.
-- Improve index reliability, consistency and observability.
-- Add retrieval-quality evaluation tests.
+- Expand index consistency checks and recovery for failures spanning Qdrant and SQLite.
+- Add cross-process coordination for manual indexing and watcher updates if concurrent use becomes necessary.
+- Extend retrieval evaluation with representative questions from the actual indexed repositories and measured embedding-model results.
 
 ### Code navigation
 
