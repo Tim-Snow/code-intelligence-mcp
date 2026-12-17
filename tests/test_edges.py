@@ -4,7 +4,7 @@ import pytest
 
 from code_intelligence.chunking.edges import extract_edges
 from code_intelligence.indexing import index_file, remove_file
-from code_intelligence.storage.lexical import LexicalStore
+from code_intelligence.storage.lexical import EXTRACTION_VERSION, LexicalStore
 
 
 PROJECT = "edges-project"
@@ -67,6 +67,29 @@ def test_python_references_exclude_callers_and_import_targets():
 def test_python_aliased_from_import_extracts_original_symbol():
     pairs = import_pairs(b"from helper import helper as h\n", "python")
     assert ("helper", "helper") in pairs
+
+
+def test_python_calls_are_attributed_to_enclosing_function():
+    edges, _ = extract_edges(PY_SRC, "python", "file")
+    by_callee = {e.dst_name: e for e in edges if e.edge_type == "call"}
+    assert by_callee["getcwd"].src_symbol == "main"
+    assert by_callee["Path"].src_symbol == "main"
+    assert by_callee["helper"].src_symbol == "main"
+
+
+def test_python_calls_at_module_level_have_no_symbol():
+    edges, _ = extract_edges(
+        b"def f():\n"
+        b"    return inner()\n"
+        b"\n"
+        b"outer()\n",
+        "python",
+        "file",
+    )
+    attributed = [e for e in edges if e.dst_name == "inner"]
+    unattributed = [e for e in edges if e.dst_name == "outer"]
+    assert attributed and all(e.src_symbol == "f" for e in attributed)
+    assert unattributed and all(e.src_symbol is None for e in unattributed)
 
 
 def test_typescript_named_imports_extracted():
@@ -212,11 +235,12 @@ def store(tmp_path):
 
 
 class EdgeStub:
-    def __init__(self, file, line, name, kind):
+    def __init__(self, file, line, name, kind, symbol=None):
         self.src_file = file
         self.src_line = line
         self.dst_name = name
         self.edge_type = kind
+        self.src_symbol = symbol
 
 
 class ImportStub:
@@ -246,6 +270,45 @@ def test_replace_file_edges_stores_imports(store):
     assert rows[0]["edge_type"] == "import"
     assert rows[0]["detail"] == "pathlib"
     assert rows[0]["src_line"] is None
+
+
+def test_replace_file_edges_persists_src_symbol(store):
+    store.replace_file_edges(
+        PROJECT,
+        "a.py",
+        [EdgeStub("a.py", 3, "foo", "call", symbol="run")],
+        [],
+    )
+    rows = store.edges_for_name(PROJECT, "foo")
+    assert len(rows) == 1
+    assert rows[0]["src_symbol"] == "run"
+    # Edges without attribution store NULL, not the empty string.
+    store.replace_file_edges(PROJECT, "b.py", [EdgeStub("b.py", 1, "bar", "call")], [])
+    rows = store.edges_for_name(PROJECT, "bar")
+    assert rows[0]["src_symbol"] is None
+
+
+def test_v1_schema_migrates_src_symbol(tmp_path):
+    db = LexicalStore(tmp_path / "v1.db")
+    db.replace_file_edges(PROJECT, "a.py", [EdgeStub("a.py", 1, "foo", "call")], [])
+    # Emulate a v1 index: no src_symbol column, extraction_version 1.
+    db.connection.execute("ALTER TABLE symbol_edges DROP COLUMN src_symbol")
+    db.connection.execute(
+        "UPDATE edge_state SET extraction_version = 1 "
+        "WHERE project = ? AND file_path = ?",
+        (PROJECT, "a.py"),
+    )
+    db.connection.commit()
+    db.close()
+
+    migrated = LexicalStore(tmp_path / "v1.db")
+    cols = {
+        row["name"] for row in migrated.fetchall("PRAGMA table_info(symbol_edges)")
+    }
+    assert "src_symbol" in cols
+    assert migrated.edge_count(PROJECT) == 1
+    assert "a.py" in migrated.files_below_extraction_version(PROJECT, EXTRACTION_VERSION)
+    migrated.close()
 
 
 def test_replace_file_edges_collapses_extraction_duplicates(store):

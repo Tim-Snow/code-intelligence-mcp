@@ -20,6 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable, Iterator
 
+from code_intelligence.chunking.ast import CLOSURE_TYPES, SYMBOL_TYPES, node_name
 from code_intelligence.parsing import get_language_parser
 
 
@@ -31,6 +32,9 @@ class Edge:
     src_line: int
     dst_name: str
     edge_type: str  # "call" | "reference"
+    # Nearest enclosing named definition (function, method, class, ...),
+    # or None for module-level sites.
+    src_symbol: str | None = None
 
 
 @dataclass(frozen=True)
@@ -436,6 +440,38 @@ _SPECS: dict[str, _LangSpec] = {
 }
 
 
+# Node types that name a definition, per canonical language. Reuses the
+# chunker's symbol and closure lists so edge attribution and chunking
+# disagree only on languages neither supports.
+_DEFINITION_TYPES: dict[str, frozenset[str]] = {
+    language: frozenset(
+        SYMBOL_TYPES[language] | CLOSURE_TYPES.get(language, frozenset())
+    )
+    for language in SYMBOL_TYPES
+}
+
+
+def _enclosing_symbol(node, language: str) -> str | None:
+    """Nearest enclosing *named* definition, or None at module level.
+
+    Anonymous definitions (closures without a variable name) are skipped so
+    the call site is attributed to the outermost definition that has a name.
+    """
+    types = _DEFINITION_TYPES.get(language, frozenset())
+    if not types:
+        return None
+
+    current = node.parent
+    while current is not None:
+        if current.type in types:
+            name = node_name(current, language)
+            if name is not None:
+                return name
+        current = current.parent
+
+    return None
+
+
 def supported_language(language: str) -> bool:
     return language in _SPECS or language in _ALIASES
 
@@ -490,7 +526,13 @@ def extract_edges(
         name = _callee_name(node, name_types, spec.callee_node)
         if name:
             edges.append(
-                Edge(src_file, node.start_point.row + 1, name, "call")
+                Edge(
+                    src_file,
+                    node.start_point.row + 1,
+                    name,
+                    "call",
+                    _enclosing_symbol(node, canonical),
+                )
             )
 
     for node in import_nodes:
@@ -507,7 +549,13 @@ def extract_edges(
         if not spec.is_reference(node):
             continue
         edges.append(
-            Edge(src_file, node.start_point.row + 1, node.text.decode(), "reference")
+            Edge(
+                src_file,
+                node.start_point.row + 1,
+                node.text.decode(),
+                "reference",
+                _enclosing_symbol(node, canonical),
+            )
         )
 
     return edges, imports

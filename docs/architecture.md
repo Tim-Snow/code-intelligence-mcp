@@ -233,17 +233,23 @@ Search results are pointers to source code. Agents should inspect the underlying
 
 The navigation tools are a read-only query layer over a precomputed symbol-edge index, stored in the SQLite lexical store alongside the chunk records.
 
-During indexing, `chunking/edges.py` extracts call, reference and import edges for each file and writes them with the file's lexical records. A per-file `edge_state` marker records that extraction ran, even when a file produced no edges; reconciliation backfills edges for indexed files that are missing the marker by re-running extraction only, without re-embedding.
+During indexing, `chunking/edges.py` extracts call, reference and import edges for each file and writes them with the file's lexical records. A per-file `edge_state` marker records that extraction ran, even when a file produced no edges; it also stores the extraction format version. Reconciliation backfills edges for indexed files that are missing the marker or carry an older extraction version by re-running extraction only, without re-embedding.
 
-The `navigation` module exposes eight thin queries over these records:
+Edge records carry a `src_symbol` column that attributes each call and reference site to its enclosing symbol (the smallest `code_chunks_fts` definition containing the line). Edits that invalidate the index mark the file for re-extraction alongside re-embedding. The extraction version constant lives in `storage/lexical.py`; bumping it and re-running reconciliation re-attributes every file's edges.
 
-- `callers` / `references_in` — files and lines that call or reference a symbol.
+The `navigation` module exposes twelve thin queries over these records:
+
+- `callers` / `references_in` — files and lines that call or reference a symbol, each attributed to the enclosing `src_symbol` when known.
 - `callees` / `references_out` — the symbols a given file calls or references.
 - `importers` / `importees` — the import relationship in either direction.
 - `trace_symbol` — a bounded multi-hop caller trace above a symbol. Each call site is attributed to the enclosing symbol using the `code_chunks_fts` line ranges (smallest containing definition); hops stop on cycles, missing callers or `max_depth`, and the result carries a `truncated` flag when a bound was hit.
 - `explain_module` — a bounded per-module summary: its symbols, imports, importers and outgoing calls.
+- `impact` — the transitive dependents of a symbol over attributed call edges: hop 1 is the direct callers, then their callers, up to `max_depth` (1–10). Returns each reached symbol with its depth and the files where it is defined; stops early on cycles or an empty frontier.
+- `entry_points` — symbols (or files, when the index has no definitions) with no incoming call edges: code reachable only from outside the index.
+- `hotspots` — symbols ranked by incoming call and reference edge counts (file-level edge totals when the index has no definitions).
+- `call_cycles` — strongly connected components (iterative Tarjan) of the attributed call-edge graph: multi-member cycles plus self-recursion. File-level fallback when edges are unattributed.
 
-These are best-effort heuristics: import-path matching and symbol resolution are approximate, so results are candidates for navigation rather than a proof of a call or reference relationship. `query_symbol_edges` reports call, reference and import edges pointing at a symbol name in a single call.
+These are best-effort heuristics: import-path matching and symbol resolution are approximate, so results are candidates for navigation rather than a proof of a call or reference relationship.
 
 ## Incremental indexing
 

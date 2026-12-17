@@ -13,6 +13,7 @@ from typing import Callable
 
 from code_intelligence.discovery import discover_files
 from code_intelligence.indexing import index_file, remove_file, update_file_edges
+from code_intelligence.storage.lexical import EXTRACTION_VERSION
 from code_intelligence.storage.manifest import (
     compare_files,
     load_manifest,
@@ -40,11 +41,19 @@ class ConsistencyReport:
     # Indexed files whose edge extraction has not run yet (e.g. indexes that
     # predate the edge index). Backfilled by ``reconcile_project``.
     missing_edges: set[str] = field(default_factory=set)
+    # Indexed files whose edges were extracted before the current schema
+    # version (e.g. v1 rows without ``src_symbol``). Re-extracted, not
+    # re-embedded.
+    stale_edges: set[str] = field(default_factory=set)
 
     @property
     def consistent(self) -> bool:
         return not (
-            self.diverged or self.stale or self.orphaned or self.missing_edges
+            self.diverged
+            or self.stale
+            or self.orphaned
+            or self.missing_edges
+            or self.stale_edges
         )
 
 
@@ -90,12 +99,21 @@ def check_project(project, root, index_path, vector_store, lexical_store):
     with_edge_state = lexical_store.files_with_edge_state(project)
     missing_edges = (set(lexical) & set(current)) - with_edge_state - stale
 
+    # Indexed files whose edges were extracted before the current schema
+    # version: re-extraction is required, re-embedding is not.
+    stale_edges = lexical_store.files_below_extraction_version(
+        project, EXTRACTION_VERSION
+    )
+    stale_edges &= set(current) & set(lexical)
+    stale_edges -= stale  # stale files are re-indexed fully, edges included
+
     report = ConsistencyReport(
         source_files=len(files),
         diverged=diverged,
         stale=stale,
         orphaned=orphaned,
         missing_edges=missing_edges,
+        stale_edges=stale_edges,
     )
     return report, files, current
 
@@ -173,13 +191,21 @@ def reconcile_project(
             if source_file.relative_path in current:
                 index(source_file)
 
-    # Backfill edge extraction for indexed files that predate the edge index.
-    # Uses the edge-only path so no embeddings are recomputed; the edge_state
-    # marker written by replace_file_edges stops this from repeating.
-    if report.missing_edges:
-        still_missing = report.missing_edges - lexical_store.files_with_edge_state(project)
+    # Backfill or refresh edge extraction for files that need it: those that
+    # predate the edge index (missing_edges) or were extracted with an older
+    # schema (stale_edges). Uses the edge-only path so no embeddings are
+    # recomputed; the edge_state marker written by replace_file_edges stops
+    # this from repeating.
+    edge_work = (report.missing_edges | report.stale_edges) & set(current)
+    if edge_work:
+        if report.stale_edges:
+            logger.info(
+                "Re-extracting symbol edges for %d stale file(s) in %s",
+                len(report.stale_edges),
+                project,
+            )
         for source_file in files:
-            if source_file.relative_path not in still_missing:
+            if source_file.relative_path not in edge_work:
                 continue
             try:
                 update_file_edges(
@@ -195,10 +221,10 @@ def reconcile_project(
                     project, source_file.relative_path, vector_store, lexical_store
                 )
                 current.pop(source_file.relative_path, None)
-        if still_missing:
+        if report.missing_edges:
             logger.info(
                 "Backfilled symbol edges for %d file(s) in %s",
-                len(still_missing),
+                len(report.missing_edges),
                 project,
             )
 

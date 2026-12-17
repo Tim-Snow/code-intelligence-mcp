@@ -47,6 +47,13 @@ def _import_path_variants(file_path: str) -> list[str]:
     return list(dict.fromkeys(variants))
 
 
+#: Version of the edge extraction persisted per file in ``edge_state``.
+#: Bumped when ``extract_edges`` output gains meaning (v2 adds the
+#: ``src_symbol`` attribution); reconciliation re-extracts edges of files
+#: stored at an older version without re-embedding.
+EXTRACTION_VERSION = 2
+
+
 class LexicalStore:
     """SQLite FTS5 lexical index for one project.
 
@@ -162,9 +169,37 @@ class LexicalStore:
                 project TEXT NOT NULL,
                 file_path TEXT NOT NULL,
                 extracted_at TEXT NOT NULL,
+                extraction_version INTEGER NOT NULL DEFAULT 1,
                 PRIMARY KEY (project, file_path)
             )
         """)
+
+        # Migration for indexes created before the v2 edge schema: those
+        # databases lack the new columns entirely. ALTER ADD COLUMN accepts
+        # a NOT NULL column only with a constant default, which is valid
+        # here (SQLite backfills the constant for existing rows).
+        edge_state_cols = {
+            row[1]
+            for row in self.connection.execute(
+                "PRAGMA table_info(edge_state)"
+            ).fetchall()
+        }
+        if "extraction_version" not in edge_state_cols:
+            self.connection.execute(
+                "ALTER TABLE edge_state ADD COLUMN extraction_version "
+                "INTEGER NOT NULL DEFAULT 1"
+            )
+
+        symbol_edge_cols = {
+            row[1]
+            for row in self.connection.execute(
+                "PRAGMA table_info(symbol_edges)"
+            ).fetchall()
+        }
+        if "src_symbol" not in symbol_edge_cols:
+            self.connection.execute(
+                "ALTER TABLE symbol_edges ADD COLUMN src_symbol TEXT"
+            )
 
         self.connection.commit()
 
@@ -305,6 +340,8 @@ class LexicalStore:
                             edge.src_line,
                             edge.dst_name,
                             edge.edge_type,
+                            # getattr keeps plain-stub edges (tests) working.
+                            getattr(edge, "src_symbol", None),
                         )
                         for edge in edges
                     ]
@@ -314,8 +351,9 @@ class LexicalStore:
                     self.connection.executemany(
                         """
                         INSERT INTO symbol_edges (
-                            project, src_file, src_line, dst_name, edge_type
-                        ) VALUES (?, ?, ?, ?, ?)
+                            project, src_file, src_line, dst_name, edge_type,
+                            src_symbol
+                        ) VALUES (?, ?, ?, ?, ?, ?)
                         """,
                         list(dict.fromkeys(rows)),
                     )
@@ -343,14 +381,25 @@ class LexicalStore:
                     )
 
                 # Extraction ran for this file, even if it produced no edges.
+                # Record the extraction version so reconciliation can tell a
+                # v1 (unattributed) extraction from the current one.
                 self.connection.execute(
                     """
-                    INSERT INTO edge_state(project, file_path, extracted_at)
-                    VALUES (?, ?, ?)
+                    INSERT INTO edge_state(
+                        project, file_path, extracted_at, extraction_version
+                    )
+                    VALUES (?, ?, ?, ?)
                     ON CONFLICT(project, file_path)
-                    DO UPDATE SET extracted_at = excluded.extracted_at
+                    DO UPDATE SET
+                        extracted_at = excluded.extracted_at,
+                        extraction_version = excluded.extraction_version
                     """,
-                    (project, file_path, datetime.now(timezone.utc).isoformat()),
+                    (
+                        project,
+                        file_path,
+                        datetime.now(timezone.utc).isoformat(),
+                        EXTRACTION_VERSION,
+                    ),
                 )
 
     def remove_file_edges(self, project: str, file_path: str):
@@ -384,11 +433,11 @@ class LexicalStore:
         """
         limit = max(1, min(limit, 1000))
         call_sql = (
-            "SELECT src_file, src_line, dst_name FROM symbol_edges "
+            "SELECT src_file, src_line, dst_name, src_symbol FROM symbol_edges "
             "WHERE project = ? AND dst_name = ? AND edge_type = 'call'"
         )
         ref_sql = (
-            "SELECT src_file, src_line, dst_name FROM symbol_edges "
+            "SELECT src_file, src_line, dst_name, src_symbol FROM symbol_edges "
             "WHERE project = ? AND dst_name = ? AND edge_type = 'reference'"
         )
         imp_sql = (
@@ -404,6 +453,7 @@ class LexicalStore:
                     "edge_type": "call",
                     "src_file": row["src_file"],
                     "src_line": row["src_line"],
+                    "src_symbol": row["src_symbol"],
                     "detail": None,
                 })
         if edge_type in (None, "reference"):
@@ -412,6 +462,7 @@ class LexicalStore:
                     "edge_type": "reference",
                     "src_file": row["src_file"],
                     "src_line": row["src_line"],
+                    "src_symbol": row["src_symbol"],
                     "detail": None,
                 })
         if edge_type in (None, "import"):
@@ -455,6 +506,102 @@ class LexicalStore:
                 (project,),
             )
         }
+
+    def files_below_extraction_version(
+        self, project: str, version: int
+    ) -> set[str]:
+        """Files whose edges were extracted before ``version``.
+
+        Only meaningful for files that already have an ``edge_state`` row;
+        files with no row at all are reported as missing edges instead.
+        """
+        return {
+            row[0]
+            for row in self.fetchall(
+                "SELECT file_path FROM edge_state "
+                "WHERE project = ? AND extraction_version < ?",
+                (project, version),
+            )
+        }
+
+    def entry_point_symbols(self, project: str, limit: int = 50) -> list[dict]:
+        """Defined symbols that no call edge in the project targets.
+
+        Entry points of the call graph: anything that can only be reached
+        from outside the index (module entry, CLI, tests, ...).
+        """
+        limit = max(1, min(limit, 1000))
+        rows = self.fetchall(
+            "SELECT c.file_path, c.symbol_name, c.symbol_kind "
+            "FROM code_chunks_fts c "
+            "WHERE c.project = ? "
+            "AND NOT EXISTS ("
+            "    SELECT 1 FROM symbol_edges e "
+            "    WHERE e.project = c.project "
+            "      AND e.edge_type = 'call' "
+            "      AND e.dst_name = c.symbol_name"
+            ") "
+            "ORDER BY c.file_path, c.symbol_name",
+            (project,),
+        )
+        return [dict(row) for row in rows][:limit]
+
+    def symbol_fan_in(self, project: str, limit: int = 20) -> list[dict]:
+        """Symbols with the most incoming call/reference edges."""
+        limit = max(1, min(limit, 1000))
+        rows = self.fetchall(
+            "SELECT dst_name, "
+            "    SUM(CASE WHEN edge_type = 'call' THEN 1 ELSE 0 END) AS calls, "
+            "    SUM(CASE WHEN edge_type = 'reference' THEN 1 ELSE 0 END) AS refs "
+            "FROM symbol_edges WHERE project = ? "
+            "GROUP BY dst_name "
+            "ORDER BY calls DESC, refs DESC, dst_name",
+            (project,),
+        )
+        return [
+            {
+                "symbol_name": row["dst_name"],
+                "incoming_calls": row["calls"],
+                "incoming_references": row["refs"],
+            }
+            for row in rows[:limit]
+        ]
+
+    def file_edge_totals(self, project: str, limit: int = 20) -> list[dict]:
+        """Files with the most edge involvement (incoming + outgoing)."""
+        limit = max(1, min(limit, 1000))
+        rows = self.fetchall(
+            "SELECT src_file, "
+            "    SUM(edge_type = 'call') AS outgoing, "
+            "    0 AS incoming "
+            "FROM symbol_edges WHERE project = ? GROUP BY src_file "
+            "UNION ALL "
+            "SELECT dst_name AS src_file, 0, COUNT(*) "
+            "FROM symbol_edges WHERE project = ? AND edge_type = 'call' "
+            "GROUP BY dst_name",
+            (project, project),
+        )
+        merged: dict[str, dict] = {}
+        for row in rows:
+            entry = merged.setdefault(
+                row["src_file"], {"file_path": row["src_file"], "incoming": 0, "outgoing": 0}
+            )
+            entry["incoming"] += row["incoming"]
+            entry["outgoing"] += row["outgoing"]
+
+        return sorted(
+            merged.values(),
+            key=lambda e: (-(e["incoming"] + e["outgoing"]), e["file_path"]),
+        )[:limit]
+
+    def symbol_call_pairs(self, project: str) -> list[tuple[str, str]]:
+        """Attributed (caller symbol, callee symbol) pairs, deduplicated."""
+        rows = self.fetchall(
+            "SELECT DISTINCT src_symbol, dst_name FROM symbol_edges "
+            "WHERE project = ? AND edge_type = 'call' AND src_symbol IS NOT NULL",
+            (project,),
+        )
+        return [(row[0], row[1]) for row in rows]
 
     def imports_for_file(
         self, project: str, file_path: str, limit: int = 100
