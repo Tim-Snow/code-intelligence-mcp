@@ -194,9 +194,23 @@ The server is intended for use on a trusted local network. Keep its network expo
 | --- | --- |
 | `search_code` | Search indexed source code using hybrid retrieval. |
 | `find_symbol` | Find a symbol by name. |
+| `query_symbol_edges` | Find call, reference and import edges that point at a symbol name. |
 | `get_symbol` | Retrieve a symbol and its source. |
 | `get_file_structure` | Inspect the structure of a source file. |
 | `index_status` | Inspect project indexing status, vector/lexical count consistency, health status, watcher queue depth and indexing metrics. |
+
+### Code navigation
+
+Read-only navigation over the precomputed symbol-edge index (best-effort; treat results as candidates):
+
+| Tool | Purpose |
+| --- | --- |
+| `callers` | Files and lines that call a symbol. |
+| `references_in` | Files and lines that reference a symbol. |
+| `callees` | Symbols that a given file calls. |
+| `references_out` | Symbols that a given file references. |
+| `importers` | Files whose imports point at a module. |
+| `importees` | Modules that a given file imports. |
 
 Search results are references to source code, not a replacement for reading the actual source files. Agents should inspect relevant code before making changes.
 
@@ -375,12 +389,11 @@ The actual source tree may contain additional modules.
 
 ### Code navigation
 
-- `find_references`
-- `get_callers`
-- `get_callees`
-- `get_dependencies`
+Basic symbol-edge navigation is available: `callers`, `callees`, `references_in`, `references_out`, `importers` and `importees`. Remaining:
+
 - `trace_symbol`
 - `explain_module`
+- Deeper call-graph and data-flow analysis
 
 ### Test and build intelligence
 

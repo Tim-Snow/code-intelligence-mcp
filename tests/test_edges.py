@@ -1,0 +1,404 @@
+"""Unit tests for symbol-edge extraction and storage. Runs without Qdrant/Ollama."""
+
+import pytest
+
+from code_intelligence.chunking.edges import extract_edges
+from code_intelligence.indexing import index_file, remove_file
+from code_intelligence.storage.lexical import LexicalStore
+
+
+PROJECT = "edges-project"
+
+PY_SRC = b"""import os
+from pathlib import Path
+from helper import helper as h
+
+def helper(x):
+    return x * 2
+
+def main():
+    o = Path(os.getcwd())
+    return o / Path(helper(1))
+"""
+
+TS_SRC = b"""import { readFile, join as j } from "fs";
+import def, * as ns from "util";
+
+function add(a: number, b: number) { return a + b; }
+const y = add(1, ns.parse);
+const z = readFile("/tmp").length;
+"""
+
+
+def calls_and_refs(src, lang):
+    edges, _ = extract_edges(src, lang, "file")
+    calls = sorted(e.dst_name for e in edges if e.edge_type == "call")
+    refs = sorted(e.dst_name for e in edges if e.edge_type == "reference")
+    return calls, refs
+
+
+def import_pairs(src, lang):
+    _, imports = extract_edges(src, lang, "file")
+    return sorted((i.import_path, i.import_name) for i in imports)
+
+
+def test_python_calls_include_dotted_callee_last_segment():
+    calls, _ = calls_and_refs(PY_SRC, "python")
+    assert "Path" in calls
+    assert "getcwd" in calls
+    assert "helper" in calls
+    # The receiver segment of a dotted call is not itself reported as a call.
+    assert "os" not in calls
+
+
+def test_python_imports_include_aliased_name():
+    pairs = import_pairs(PY_SRC, "python")
+    assert ("os", "os") in pairs
+    assert ("pathlib", "Path") in pairs
+    assert ("helper", "helper") in pairs
+
+
+def test_python_references_exclude_callers_and_import_targets():
+    _, refs = calls_and_refs(PY_SRC, "python")
+    # `Path` is called, so it must not also surface as a plain reference.
+    assert "Path" not in refs
+
+
+def test_python_aliased_from_import_extracts_original_symbol():
+    pairs = import_pairs(b"from helper import helper as h\n", "python")
+    assert ("helper", "helper") in pairs
+
+
+def test_typescript_named_imports_extracted():
+    pairs = import_pairs(TS_SRC, "typescript")
+    assert ("fs", "readFile") in pairs
+    assert ("fs", "join") in pairs
+    # Aliased specifier reports the original name, not the local alias.
+    assert ("fs", "j") not in pairs
+
+
+def test_typescript_default_and_namespace_imports():
+    pairs = import_pairs(TS_SRC, "typescript")
+    assert ("util", "def") in pairs
+    assert ("util", "*") in pairs
+
+
+def test_typescript_calls_and_method_references():
+    calls, refs = calls_and_refs(TS_SRC, "typescript")
+    assert "add" in calls
+    assert "readFile" in calls
+    assert "length" in refs
+    # Argument `a`/`b` must not leak into callee names.
+    assert "a" not in calls
+    assert "b" not in calls
+
+
+RS_SRC = b"""use std::collections::HashMap;
+
+fn helper(x: i32) -> i32 {
+    let m = HashMap::new();
+    m.len()
+}
+"""
+
+GO_SRC = b"""package app
+
+import users "mypkg/users"
+import "fmt"
+
+func helper(n int) string {
+    v := users.Name(n)
+    return v
+}
+"""
+
+JAVA_SRC = b"""import com.example.User;
+
+class App {
+    void run(User u) {
+        String s = u.getName();
+        Object o = new User();
+    }
+}
+"""
+
+KT_SRC = b"""import com.example.User
+
+fun helper(u: User): Int {
+    val s = u.name
+    val unused = 1
+    u.save()
+    return s.length
+}
+"""
+
+
+def test_rust_calls_references_and_imports():
+    calls, refs = calls_and_refs(RS_SRC, "rust")
+    assert "new" in calls
+    assert "len" in calls
+    # `HashMap` is the receiver of `HashMap::new`, captured as a reference.
+    assert "HashMap" in refs
+    assert "m" in refs
+    # Function name and unused parameter are declarations, not references.
+    assert "helper" not in refs
+    assert "x" not in refs
+    pairs = import_pairs(RS_SRC, "rust")
+    assert ("std::collections", "HashMap") in pairs
+
+
+def test_go_calls_references_and_imports():
+    calls, refs = calls_and_refs(GO_SRC, "go")
+    assert "Name" in calls
+    assert "users" in refs
+    assert "n" in refs
+    # `v` is used in `return v`, so it is a reference at its use site.
+    assert "v" in refs
+    # Function name is a declaration, not a reference.
+    assert "helper" not in refs
+    pairs = import_pairs(GO_SRC, "go")
+    assert ("mypkg/users", "users") in pairs
+    assert ("fmt", "") in pairs
+
+
+def test_java_calls_references_and_imports():
+    calls, refs = calls_and_refs(JAVA_SRC, "java")
+    assert "getName" in calls
+    assert "User" in calls
+    assert "u" in refs
+    assert "String" in refs
+    # Class name and unused local bindings are declarations, not references.
+    assert "App" not in refs
+    assert "s" not in refs
+    assert "o" not in refs
+    pairs = import_pairs(JAVA_SRC, "java")
+    assert ("com.example", "User") in pairs
+
+
+def test_kotlin_calls_references_and_imports():
+    calls, refs = calls_and_refs(KT_SRC, "kotlin")
+    assert "save" in calls
+    assert "name" in refs
+    assert "s" in refs
+    assert "length" in refs
+    # Function name and unused binding are declarations, not references.
+    assert "helper" not in refs
+    assert "unused" not in refs
+    pairs = import_pairs(KT_SRC, "kotlin")
+    assert ("com.example", "User") in pairs
+
+
+def test_unsupported_language_yields_no_edges():
+    edges, imports = extract_edges(b"def f(): pass\n", "cobol", "file")
+    assert edges == []
+    assert imports == []
+
+
+def test_malformed_source_yields_no_edges(monkeypatch):
+    from code_intelligence.chunking import edges as edge_mod
+
+    def boom(language):
+        raise RuntimeError("no grammar")
+
+    monkeypatch.setattr(edge_mod, "get_language_parser", boom)
+    assert extract_edges(PY_SRC, "python", "file") == ([], [])
+
+
+@pytest.fixture
+def store(tmp_path):
+    db = LexicalStore(tmp_path / "lexical.db")
+    yield db
+    db.close()
+
+
+class EdgeStub:
+    def __init__(self, file, line, name, kind):
+        self.src_file = file
+        self.src_line = line
+        self.dst_name = name
+        self.edge_type = kind
+
+
+class ImportStub:
+    def __init__(self, file, path, name, lang):
+        self.src_file = file
+        self.import_path = path
+        self.import_name = name
+        self.language = lang
+
+
+def test_replace_file_edges_is_idempotent_per_file(store):
+    store.replace_file_edges(PROJECT, "a.py", [EdgeStub("a.py", 1, "foo", "call")], [])
+    store.replace_file_edges(
+        PROJECT, "a.py", [EdgeStub("a.py", 9, "bar", "reference")], []
+    )
+    assert store.edge_count(PROJECT) == 1
+    assert store.edges_for_name(PROJECT, "bar")
+    assert store.edges_for_name(PROJECT, "foo") == []
+
+
+def test_replace_file_edges_stores_imports(store):
+    store.replace_file_edges(
+        PROJECT, "a.py", [], [ImportStub("a.py", "pathlib", "Path", "python")]
+    )
+    rows = store.edges_for_name(PROJECT, "Path", edge_type="import")
+    assert len(rows) == 1
+    assert rows[0]["edge_type"] == "import"
+    assert rows[0]["detail"] == "pathlib"
+    assert rows[0]["src_line"] is None
+
+
+def test_replace_file_edges_collapses_extraction_duplicates(store):
+    # ``self.add(self)`` yields the same (line, name, type) twice, as does
+    # ``x + x``; a repeated import repeats the (path, name) pair. These used to
+    # trip the symbol_edges / symbol_imports primary key on insert.
+    edges, imports = extract_edges(
+        b"import os\n"
+        b"import os\n"
+        b"\n"
+        b"class C:\n"
+        b"    def add(self, x):\n"
+        b"        self.add(self)\n"
+        b"        return x + x\n",
+        "python",
+        "a.py",
+    )
+
+    store.replace_file_edges(PROJECT, "a.py", edges, imports)
+
+    assert (
+        len(
+            [
+                r
+                for r in store.edges_for_name(PROJECT, "self")
+                if r["edge_type"] == "reference"
+            ]
+        )
+        == 1
+    )
+    assert (
+        len(
+            [
+                r
+                for r in store.edges_for_name(PROJECT, "x")
+                if r["edge_type"] == "reference"
+            ]
+        )
+        == 1
+    )
+    assert len(store.edges_for_name(PROJECT, "os", edge_type="import")) == 1
+
+
+def test_edges_for_name_filters_by_type(store):
+    store.replace_file_edges(
+        PROJECT,
+        "a.py",
+        [
+            EdgeStub("a.py", 2, "helper", "call"),
+            EdgeStub("a.py", 5, "helper", "reference"),
+        ],
+        [],
+    )
+    assert {r["edge_type"] for r in store.edges_for_name(PROJECT, "helper")} == {
+        "call",
+        "reference",
+    }
+    assert all(
+        r["edge_type"] == "call" for r in store.edges_for_name(PROJECT, "helper", "call")
+    )
+    assert all(
+        r["edge_type"] == "reference"
+        for r in store.edges_for_name(PROJECT, "helper", "reference")
+    )
+
+
+def test_edges_for_name_limit(store):
+    edges = [EdgeStub("a.py", i, "n", "call") for i in range(10)]
+    store.replace_file_edges(PROJECT, "a.py", edges, [])
+    assert len(store.edges_for_name(PROJECT, "n", "call", limit=3)) == 3
+
+
+def test_remove_file_edges_deletes_both_tables(store):
+    store.replace_file_edges(
+        PROJECT,
+        "a.py",
+        [EdgeStub("a.py", 1, "x", "call")],
+        [ImportStub("a.py", "os", "os", "python")],
+    )
+    store.remove_file_edges(PROJECT, "a.py")
+    assert store.edge_count(PROJECT) == 0
+    assert store.edges_for_name(PROJECT, "os") == []
+
+
+from types import SimpleNamespace  # noqa: E402
+
+
+class MemoryVectorStore:
+    def __init__(self):
+        self.files = {}
+
+    def replace_file(self, _project, path, embedded):
+        self.files[path] = [
+            (path, item.chunk.symbol_id, item.chunk.source) for item in embedded
+        ]
+
+    def delete_file(self, _project, path):
+        self.files.pop(path, None)
+
+    def file_records(self, _project):
+        return [row for rows in self.files.values() for row in rows]
+
+    def count(self):
+        return len(self.file_records(PROJECT))
+
+
+class FakeEmbedder:
+    model = "fake"
+
+    def __init__(self):
+        self.files = []
+
+    def embed_chunks(self, chunks):
+        self.files.extend({chunk.file_path for chunk in chunks})
+        from code_intelligence.embedding import EmbeddedChunk
+
+        return [EmbeddedChunk(chunk=chunk, vector=[1.0]) for chunk in chunks]
+
+
+@pytest.fixture
+def env(tmp_path, store):
+    root = tmp_path / "src"
+    root.mkdir()
+    (root / "a.py").write_bytes(PY_SRC)
+    return SimpleNamespace(
+        root=root, store=store, embedder=FakeEmbedder(), vector=MemoryVectorStore()
+    )
+
+
+def test_index_file_persists_edges(env):
+    index_file(
+        PROJECT,
+        env.root / "a.py",
+        "a.py",
+        "python",
+        env.embedder,
+        env.vector,
+        env.store,
+    )
+    assert env.store.edge_count(PROJECT) > 0
+    assert env.store.edges_for_name(PROJECT, "Path", "call")
+
+
+def test_remove_file_clears_edges(env):
+    index_file(
+        PROJECT,
+        env.root / "a.py",
+        "a.py",
+        "python",
+        env.embedder,
+        env.vector,
+        env.store,
+    )
+    assert env.store.edge_count(PROJECT) > 0
+    remove_file(PROJECT, "a.py", env.vector, env.store)
+    assert env.store.edge_count(PROJECT) == 0

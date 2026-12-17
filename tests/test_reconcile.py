@@ -152,6 +152,25 @@ def test_divergence_with_equal_counts_repairs_only_that_file(env):
     assert is_consistent(env)
 
 
+def test_missing_edges_are_backfilled_without_reembedding(env):
+    reconcile(env)  # indexes a.py: chunks plus its edge_state marker
+    # Simulate lost edge records: chunks stay, the edge_state marker goes.
+    env.lexical.connection.execute("DELETE FROM edge_state")
+    env.lexical.connection.commit()
+
+    report, _, _ = check_project(
+        PROJECT, env.root, env.index_path, env.vector, env.lexical
+    )
+    assert report.missing_edges == {"a.py"}
+    assert not report.consistent
+
+    reconcile(env)  # should run the edge-only backfill path
+
+    assert "a.py" in env.lexical.files_with_edge_state(PROJECT)
+    assert env.embedder.files == []  # edge-only backfill must not re-embed
+    assert is_consistent(env)
+
+
 def test_manifest_only_index_is_adopted_without_reembedding(env):
     reconcile(env)
     env.lexical.connection.execute("DELETE FROM file_state")

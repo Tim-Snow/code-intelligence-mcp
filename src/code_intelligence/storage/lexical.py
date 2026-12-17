@@ -2,6 +2,7 @@ import threading
 import re
 import sqlite3
 
+from datetime import datetime, timezone
 from pathlib import Path
 
 from code_intelligence.chunking.ast import CodeChunk
@@ -25,6 +26,25 @@ def normalize_identifiers(text: str) -> str:
     text = re.sub(r"[^a-zA-Z0-9]+", " ", text)
 
     return text.lower()
+
+
+def _import_path_variants(file_path: str) -> list[str]:
+    """Import path forms that may point at an indexed file.
+
+    ``src/app.py`` may be imported as ``src/app.py``, ``src/app`` or, when
+    imported relatively, simply ``app``. This is a heuristic: several files
+    may match, so callers must treat matches as candidates and report the
+    basis of the match.
+    """
+    parts = file_path.replace("\\", "/")
+    base = parts.rsplit("/", 1)[-1]
+    variants = [parts]
+    if "." in base:
+        stem = parts.rsplit(".", 1)[0]
+        variants.append(stem)
+        if base != parts:
+            variants.append(base.rsplit(".", 1)[0])
+    return list(dict.fromkeys(variants))
 
 
 class LexicalStore:
@@ -89,6 +109,63 @@ class LexicalStore:
             )
         """)
 
+        # Precomputed symbol edges: call and reference relationships from a
+        # file to a symbol name. Rebuilt per file alongside the lexical store.
+        self.connection.execute("""
+            CREATE TABLE IF NOT EXISTS symbol_edges (
+                project TEXT NOT NULL,
+                src_file TEXT NOT NULL,
+                src_line INTEGER NOT NULL,
+                dst_name TEXT NOT NULL,
+                edge_type TEXT NOT NULL,
+                PRIMARY KEY (project, src_file, src_line, dst_name, edge_type)
+            )
+        """)
+
+        self.connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_symbol_edges_name
+            ON symbol_edges (project, dst_name)
+        """)
+        self.connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_symbol_edges_file
+            ON symbol_edges (project, src_file)
+        """)
+
+        # Imports captured per file, so callers can answer "who imports X".
+        # ``import_name`` is "" for side-effect or star imports.
+        self.connection.execute("""
+            CREATE TABLE IF NOT EXISTS symbol_imports (
+                project TEXT NOT NULL,
+                src_file TEXT NOT NULL,
+                import_path TEXT NOT NULL,
+                import_name TEXT NOT NULL,
+                language TEXT NOT NULL,
+                PRIMARY KEY (project, src_file, import_path, import_name)
+            )
+        """)
+
+        self.connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_symbol_imports_name
+            ON symbol_imports (project, import_name)
+        """)
+        self.connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_symbol_imports_path
+            ON symbol_imports (project, import_path)
+        """)
+
+        # Files for which edge extraction ran, even when the file produced
+        # zero edges. Distinguishes "no edges found" from "not yet extracted"
+        # (e.g. an index that predates the edge index) so reconciliation can
+        # backfill only the missing files.
+        self.connection.execute("""
+            CREATE TABLE IF NOT EXISTS edge_state (
+                project TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                extracted_at TEXT NOT NULL,
+                PRIMARY KEY (project, file_path)
+            )
+        """)
+
         self.connection.commit()
 
     def _set_states(self, project: str, states: dict[str, str]):
@@ -135,6 +212,9 @@ class LexicalStore:
             with self.connection:
                 self.connection.execute("DELETE FROM code_chunks_fts")
                 self.connection.execute("DELETE FROM file_state")
+                self.connection.execute("DELETE FROM symbol_edges")
+                self.connection.execute("DELETE FROM symbol_imports")
+                self.connection.execute("DELETE FROM edge_state")
                 rows = []
 
                 for chunk in chunks:
@@ -184,7 +264,255 @@ class LexicalStore:
                     "WHERE project = ? AND file_path = ?",
                     (project, file_path),
                 )
+                # Edge and import records for the removed file.
+                self.connection.execute(
+                    "DELETE FROM symbol_edges WHERE project = ? AND src_file = ?",
+                    (project, file_path),
+                )
+                self.connection.execute(
+                    "DELETE FROM symbol_imports WHERE project = ? AND src_file = ?",
+                    (project, file_path),
+                )
+                self.connection.execute(
+                    "DELETE FROM edge_state WHERE project = ? AND file_path = ?",
+                    (project, file_path),
+                )
 
+
+    def replace_file_edges(self, project: str, file_path: str, edges, imports):
+        """Replace one file's call/reference edges and imports.
+
+        Runs in a single transaction so a reader never sees a half-replaced
+        file. ``edges`` and ``imports`` are the dataclasses from
+        ``code_intelligence.chunking.edges``.
+        """
+        with self._lock:
+            with self.connection:
+                self.connection.execute(
+                    "DELETE FROM symbol_edges WHERE project = ? AND src_file = ?",
+                    (project, file_path),
+                )
+                self.connection.execute(
+                    "DELETE FROM symbol_imports WHERE project = ? AND src_file = ?",
+                    (project, file_path),
+                )
+
+                if edges:
+                    rows = [
+                        (
+                            project,
+                            edge.src_file,
+                            edge.src_line,
+                            edge.dst_name,
+                            edge.edge_type,
+                        )
+                        for edge in edges
+                    ]
+                    # Extraction can report one (line, name, type) several times
+                    # for a file, e.g. ``self.add(self)`` or ``x + x``; the table
+                    # is keyed on exactly that tuple, so collapse duplicates.
+                    self.connection.executemany(
+                        """
+                        INSERT INTO symbol_edges (
+                            project, src_file, src_line, dst_name, edge_type
+                        ) VALUES (?, ?, ?, ?, ?)
+                        """,
+                        list(dict.fromkeys(rows)),
+                    )
+
+                if imports:
+                    rows = [
+                        (
+                            project,
+                            imp.src_file,
+                            imp.import_path,
+                            imp.import_name or "",
+                            imp.language,
+                        )
+                        for imp in imports
+                    ]
+                    # Same file importing one name twice yields the same
+                    # (path, name) pair; the table is keyed on it.
+                    self.connection.executemany(
+                        """
+                        INSERT INTO symbol_imports (
+                            project, src_file, import_path, import_name, language
+                        ) VALUES (?, ?, ?, ?, ?)
+                        """,
+                        list(dict.fromkeys(rows)),
+                    )
+
+                # Extraction ran for this file, even if it produced no edges.
+                self.connection.execute(
+                    """
+                    INSERT INTO edge_state(project, file_path, extracted_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(project, file_path)
+                    DO UPDATE SET extracted_at = excluded.extracted_at
+                    """,
+                    (project, file_path, datetime.now(timezone.utc).isoformat()),
+                )
+
+    def remove_file_edges(self, project: str, file_path: str):
+        with self._lock:
+            with self.connection:
+                self.connection.execute(
+                    "DELETE FROM symbol_edges WHERE project = ? AND src_file = ?",
+                    (project, file_path),
+                )
+                self.connection.execute(
+                    "DELETE FROM symbol_imports WHERE project = ? AND src_file = ?",
+                    (project, file_path),
+                )
+                self.connection.execute(
+                    "DELETE FROM edge_state WHERE project = ? AND file_path = ?",
+                    (project, file_path),
+                )
+
+    def edges_for_name(
+        self,
+        project: str,
+        name: str,
+        edge_type: str | None = None,
+        limit: int = 50,
+    ) -> list[dict]:
+        """Call, reference and import edges that point at ``name``.
+
+        Results are unified into one shape:
+        ``{edge_type, src_file, src_line, detail}`` where ``detail`` is the
+        import path for import edges and ``src_line`` is None for imports.
+        """
+        limit = max(1, min(limit, 1000))
+        call_sql = (
+            "SELECT src_file, src_line, dst_name FROM symbol_edges "
+            "WHERE project = ? AND dst_name = ? AND edge_type = 'call'"
+        )
+        ref_sql = (
+            "SELECT src_file, src_line, dst_name FROM symbol_edges "
+            "WHERE project = ? AND dst_name = ? AND edge_type = 'reference'"
+        )
+        imp_sql = (
+            "SELECT src_file, import_path, import_name FROM symbol_imports "
+            "WHERE project = ? AND (import_name = ? OR import_path = ?)"
+        )
+
+        results: list[dict] = []
+
+        if edge_type in (None, "call"):
+            for row in self.fetchall(call_sql, (project, name)):
+                results.append({
+                    "edge_type": "call",
+                    "src_file": row["src_file"],
+                    "src_line": row["src_line"],
+                    "detail": None,
+                })
+        if edge_type in (None, "reference"):
+            for row in self.fetchall(ref_sql, (project, name)):
+                results.append({
+                    "edge_type": "reference",
+                    "src_file": row["src_file"],
+                    "src_line": row["src_line"],
+                    "detail": None,
+                })
+        if edge_type in (None, "import"):
+            for row in self.fetchall(imp_sql, (project, name, name)):
+                results.append({
+                    "edge_type": "import",
+                    "src_file": row["src_file"],
+                    "src_line": None,
+                    "detail": row["import_path"],
+                })
+
+        results.sort(
+            key=lambda r: (
+                0 if r["edge_type"] == "call" else 1,
+                r["src_line"] if r["src_line"] is not None else -1,
+                r["src_file"],
+            )
+        )
+        return results[:limit]
+
+    def edge_count(self, project: str) -> int:
+        with self._lock:
+            return self.connection.execute(
+                "SELECT COUNT(*) FROM symbol_edges WHERE project = ?",
+                (project,),
+            ).fetchone()[0]
+
+    def edge_file_count(self, project: str) -> int:
+        """Files for which edge extraction has run (see ``edge_state``)."""
+        with self._lock:
+            return self.connection.execute(
+                "SELECT COUNT(*) FROM edge_state WHERE project = ?",
+                (project,),
+            ).fetchone()[0]
+
+    def files_with_edge_state(self, project: str) -> set[str]:
+        return {
+            row[0]
+            for row in self.fetchall(
+                "SELECT file_path FROM edge_state WHERE project = ?",
+                (project,),
+            )
+        }
+
+    def imports_for_file(
+        self, project: str, file_path: str, limit: int = 100
+    ) -> list[dict]:
+        """Import records for one file: ``{import_path, import_name, language}``."""
+        limit = max(1, min(limit, 1000))
+        rows = self.fetchall(
+            "SELECT import_path, import_name, language FROM symbol_imports "
+            "WHERE project = ? AND src_file = ? "
+            "ORDER BY import_path, import_name",
+            (project, file_path),
+        )
+        return [dict(row) for row in rows][:limit]
+
+    def outgoing_edges(
+        self,
+        project: str,
+        file_path: str,
+        edge_type: str | None = None,
+        limit: int = 200,
+    ) -> list[dict]:
+        """Call/reference edges originating in one file, in line order."""
+        limit = max(1, min(limit, 1000))
+        sql = (
+            "SELECT edge_type, dst_name, src_line FROM symbol_edges "
+            "WHERE project = ? AND src_file = ?"
+        )
+        parameters: list = [project, file_path]
+        if edge_type:
+            sql += " AND edge_type = ?"
+            parameters.append(edge_type)
+        sql += " ORDER BY src_line, dst_name"
+        return [dict(row) for row in self.fetchall(sql, tuple(parameters))][:limit]
+
+    def symbols_in_file(self, project: str, file_path: str) -> list[dict]:
+        """Symbols defined in one file, in line order."""
+        rows = self.fetchall(
+            "SELECT symbol_name, qualified_name, symbol_kind, start_line, end_line "
+            "FROM code_chunks_fts WHERE project = ? AND file_path = ? "
+            "ORDER BY start_line, symbol_name",
+            (project, file_path),
+        )
+        return [dict(row) for row in rows]
+
+    def files_importing(
+        self, project: str, file_path: str, limit: int = 100
+    ) -> list[dict]:
+        """Files whose import paths may point at ``file_path`` (heuristic)."""
+        variants = _import_path_variants(file_path)
+        placeholders = ", ".join("?" for _ in variants)
+        rows = self.fetchall(
+            "SELECT DISTINCT src_file, import_path, import_name "
+            "FROM symbol_imports "
+            f"WHERE project = ? AND import_path IN ({placeholders}) "
+            "ORDER BY src_file, import_path",
+            [project, *variants],
+        )
+        return [dict(row) for row in rows][:limit]
 
     def delete_project(self, project: str):
         with self._lock:
@@ -195,6 +523,18 @@ class LexicalStore:
                 )
                 self.connection.execute(
                     "DELETE FROM file_state WHERE project = ?",
+                    (project,),
+                )
+                self.connection.execute(
+                    "DELETE FROM symbol_edges WHERE project = ?",
+                    (project,),
+                )
+                self.connection.execute(
+                    "DELETE FROM symbol_imports WHERE project = ?",
+                    (project,),
+                )
+                self.connection.execute(
+                    "DELETE FROM edge_state WHERE project = ?",
                     (project,),
                 )
 
