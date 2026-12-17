@@ -6,6 +6,11 @@ embedding:
   batch_size: 16
   timeout: 120
 
+retrieval:
+  # Weight of keyword matches relative to semantic matches in search_code.
+  # Compare values with: evaluate_retrieval --local --compare-weights
+  lexical_weight: 0.1
+
 # Standalone Qdrant server (see compose.yaml at the repository root).
 # Shared by all projects; each project uses its own collection named
 # code_chunks__<project>_<hash>.

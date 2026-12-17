@@ -278,6 +278,8 @@ python -m code_intelligence.evaluate_retrieval evaluation/code_intelligence.json
 python -m code_intelligence.evaluate_retrieval <cases.json> --project <project> --output results.json
 ```
 
+**Tuning hybrid search:** `--compare-weights` scores several values of `retrieval.lexical_weight` (in `config/indexing.yaml`) on your questions and on lookups by exact symbol name. Set the value you choose and restart the server.
+
 To evaluate the bundled set with embeddings, add this repository to `config/projects.yaml` and index it.
 
 ### Your own repositories
