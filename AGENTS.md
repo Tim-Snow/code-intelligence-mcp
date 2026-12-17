@@ -61,7 +61,7 @@ Each project uses its own collision-resistant Qdrant collection derived by `coll
 
 Multiple processes (the MCP server, manual indexing, migrations) may connect to the same Qdrant server concurrently; there is no embedded-storage ownership constraint.
 
-Because file replacement performs upsert-then-delete, avoid indexing the same file from two processes at the same time.
+Because file replacement performs upsert-then-delete, every index writer must hold `locking.project_lock`: exclusive for whole-project work, shared for single-file updates. The lock is not re-entrant.
 
 Do not move back to embedded storage without also changing the storage lifecycle management.
 
@@ -110,7 +110,7 @@ Project removal, disabling, renaming and path-change handling are implemented by
 
 ### Single-file indexing
 
-Use the shared `index_file` implementation for source-file indexing.
+Use the shared `index_file` and `remove_file` functions for single-file updates, and `reconcile_project` for whole-project indexing.
 
 Avoid implementing separate indexing logic in the watcher, startup initialization or other callers.
 
@@ -147,7 +147,8 @@ When changing indexing logic:
 - Preserve the existing file-level replacement APIs.
 - Add tests for changed and deleted files.
 - Ensure index status reports meaningful counts and flags vector/lexical count mismatches.
-- Startup initialization must rebuild a project index when Qdrant and SQLite chunk counts disagree.
+- Keep the order: mark the file pending in `file_state`, write Qdrant, then commit SQLite rows and hash together.
+- Reconciliation must repair files that differ between the stores, and rebuild the project if chunk counts still disagree.
 
 Do not claim that cross-store updates are transactionally atomic.
 

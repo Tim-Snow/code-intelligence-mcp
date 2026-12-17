@@ -142,6 +142,45 @@ class CodeVectorStore:
             ),
         )
 
+    def reset(self):
+        """Drop every point by recreating this project's collection."""
+        if self.client.collection_exists(self.collection_name):
+            self.client.delete_collection(self.collection_name)
+        self._ensure_collection()
+
+    def file_records(self, project: str) -> list[tuple[str, str, str]]:
+        """(file_path, symbol_id, source) of every point, for verification."""
+        query_filter = models.Filter(
+            must=[
+                models.FieldCondition(
+                    key="project",
+                    match=models.MatchValue(value=project),
+                )
+            ]
+        )
+        rows = []
+        offset = None
+
+        while True:
+            records, offset = self.client.scroll(
+                collection_name=self.collection_name,
+                scroll_filter=query_filter,
+                limit=256,
+                offset=offset,
+                with_payload=["file_path", "symbol_id", "source"],
+                with_vectors=False,
+            )
+            rows.extend(
+                (
+                    record.payload.get("file_path"),
+                    record.payload.get("symbol_id"),
+                    record.payload.get("source"),
+                )
+                for record in records
+            )
+            if offset is None:
+                return rows
+
     def upsert(self, embedded_chunks: list[EmbeddedChunk]):
         if not embedded_chunks:
             return
@@ -226,13 +265,10 @@ class CodeVectorStore:
         """Replace all index points for one file.
 
         Concurrency note: this is an upsert-then-delete sequence and is
-        not atomic. If two processes replace the same file
-        simultaneously, each one may delete the points the other just
-        wrote, leaving the file missing or stale in the index. The
-        operational rule is therefore to serialize file-level indexing:
-        do not run manual indexing of a project while the watcher is
-        indexing the same files. Cross-process coordination is provided
-        by Qdrant's own storage, not by any lock in this module.
+        not atomic. If two writers replace the same file simultaneously,
+        each may delete the points the other just wrote. This module takes
+        no locks; callers serialize through ``locking.project_lock`` and
+        the watcher's per-file locks.
         """
         new_ids = set()
 

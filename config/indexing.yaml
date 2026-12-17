@@ -8,7 +8,7 @@ embedding:
 
 # Standalone Qdrant server (see compose.yaml at the repository root).
 # Shared by all projects; each project uses its own collection named
-# code_chunks__<project>.
+# code_chunks__<project>_<hash>.
 qdrant:
   url: http://localhost:6333
   timeout: 60

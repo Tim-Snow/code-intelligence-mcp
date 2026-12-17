@@ -398,3 +398,24 @@ def test_vector_delete_project_preserves_other_projects(qdrant_available):
     finally:
         store.client.delete_collection(store.collection_name)
         store.close()
+
+
+def test_vector_file_records_and_reset(qdrant_available):
+    store = make_vector_store("records_reset")
+    try:
+        store.replace_file(
+            "test-project",
+            "src/one.py",
+            [make_embedded_chunk("one-1", "src/one.py", "one", [1.0, 0.0, 0.0])],
+        )
+        assert store.file_records("test-project") == [
+            ("src/one.py", "one-1", "def one(): pass")
+        ]
+        assert store.file_records("other-project") == []
+
+        store.reset()
+
+        assert store.count() == 0
+    finally:
+        store.client.delete_collection(store.collection_name)
+        store.close()

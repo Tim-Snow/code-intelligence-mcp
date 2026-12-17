@@ -31,9 +31,9 @@ class LexicalStore:
     """SQLite FTS5 lexical index for one project.
 
     Concurrency note: ``self._lock`` only serializes access within this
-    process. When several processes share one database file (for
-    example the MCP server and manual indexing), write coordination is
-    SQLite's own file locking: a second writer blocks until the first
+    process. Indexing processes coordinate through
+    ``locking.project_lock``; below that, SQLite's own file locking
+    applies: a second writer blocks until the first
     transaction commits, or raises ``sqlite3.OperationalError`` after
     the busy timeout set on the connection. File replacement
     (delete + insert) runs in a single transaction, so readers never
@@ -78,12 +78,63 @@ class LexicalStore:
             )
         """)
 
+        # Content hash of each indexed file. An empty hash marks an update
+        # that has not finished writing both stores.
+        self.connection.execute("""
+            CREATE TABLE IF NOT EXISTS file_state (
+                project TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                content_hash TEXT NOT NULL,
+                PRIMARY KEY (project, file_path)
+            )
+        """)
+
         self.connection.commit()
+
+    def _set_states(self, project: str, states: dict[str, str]):
+        self.connection.executemany(
+            "INSERT OR REPLACE INTO file_state VALUES (?, ?, ?)",
+            [(project, path, digest) for path, digest in states.items()],
+        )
+
+    def set_file_states(self, project: str, states: dict[str, str]):
+        with self._lock:
+            with self.connection:
+                self._set_states(project, states)
+
+    def mark_pending(self, project: str, file_path: str):
+        self.set_file_states(project, {file_path: ""})
+
+    def file_hash(self, project: str, file_path: str) -> str | None:
+        row = self.fetchone(
+            "SELECT content_hash FROM file_state "
+            "WHERE project = ? AND file_path = ?",
+            (project, file_path),
+        )
+        return row[0] if row else None
+
+    def file_states(self, project: str) -> dict[str, str]:
+        return dict(self.fetchall(
+            "SELECT file_path, content_hash FROM file_state WHERE project = ?",
+            (project,),
+        ))
+
+    def file_records(self, project: str) -> list[tuple[str, str, str]]:
+        """(file_path, symbol_id, source) of every chunk, for verification."""
+        return [
+            tuple(row)
+            for row in self.fetchall(
+                "SELECT file_path, symbol_id, source FROM code_chunks_fts "
+                "WHERE project = ?",
+                (project,),
+            )
+        ]
 
     def rebuild(self, chunks: list[CodeChunk]):
         with self._lock:
             with self.connection:
                 self.connection.execute("DELETE FROM code_chunks_fts")
+                self.connection.execute("DELETE FROM file_state")
                 rows = []
 
                 for chunk in chunks:
@@ -128,6 +179,11 @@ class LexicalStore:
                     """,
                     (project, file_path),
                 )
+                self.connection.execute(
+                    "DELETE FROM file_state "
+                    "WHERE project = ? AND file_path = ?",
+                    (project, file_path),
+                )
 
 
     def delete_project(self, project: str):
@@ -137,9 +193,19 @@ class LexicalStore:
                     "DELETE FROM code_chunks_fts WHERE project = ?",
                     (project,),
                 )
+                self.connection.execute(
+                    "DELETE FROM file_state WHERE project = ?",
+                    (project,),
+                )
 
 
-    def replace_file(self, project: str, file_path: str, chunks: list[CodeChunk]):
+    def replace_file(
+        self,
+        project: str,
+        file_path: str,
+        chunks: list[CodeChunk],
+        content_hash: str | None = None,
+    ):
         rows = [
             (
                 chunk.symbol_id,
@@ -189,7 +255,10 @@ class LexicalStore:
                     rows,
                 )
 
-   
+                if content_hash is not None:
+                    self._set_states(project, {file_path: content_hash})
+
+
     def search(self, query, project=None, limit=10):
         normalized_query = normalize_identifiers(query)
         all_terms = list(dict.fromkeys(normalized_query.split()))

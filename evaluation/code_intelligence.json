@@ -1,0 +1,182 @@
+[
+  {
+    "query": "How is a Qdrant collection name kept unique for each project?",
+    "expected": [
+      {
+        "file": "src/code_intelligence/storage/qdrant.py",
+        "symbol": "collection_name_for"
+      }
+    ]
+  },
+  {
+    "query": "Where are camelCase names split into separate search words?",
+    "expected": [
+      {
+        "file": "src/code_intelligence/storage/lexical.py",
+        "symbol": "normalize_identifiers"
+      }
+    ]
+  },
+  {
+    "query": "How are semantic and keyword results merged into one ranking?",
+    "expected": [
+      {
+        "file": "src/code_intelligence/retrieval/hybrid.py",
+        "symbol": "search"
+      }
+    ]
+  },
+  {
+    "query": "Why does each indexing thread have its own parser?",
+    "expected": [
+      {
+        "file": "src/code_intelligence/parsing.py",
+        "symbol": "get_language_parser"
+      }
+    ]
+  },
+  {
+    "query": "What happens when projects.yaml is edited while the server runs?",
+    "expected": [
+      {
+        "file": "src/code_intelligence/server.py",
+        "symbol": "reconcile_project_config"
+      }
+    ]
+  },
+  {
+    "query": "How is a removed or disabled project shut down?",
+    "expected": [
+      {
+        "file": "src/code_intelligence/server.py",
+        "symbol": "_unload_project"
+      }
+    ]
+  },
+  {
+    "query": "Which directories and file sizes are skipped during scanning?",
+    "expected": [
+      {
+        "file": "src/code_intelligence/discovery.py",
+        "symbol": "discover_files"
+      }
+    ]
+  },
+  {
+    "query": "How are failed indexing jobs retried with backoff?",
+    "expected": [
+      {
+        "file": "src/code_intelligence/watcher.py",
+        "symbol": "_schedule_retry"
+      }
+    ]
+  },
+  {
+    "query": "How are rapid file change events debounced and dispatched to workers?",
+    "expected": [
+      {
+        "file": "src/code_intelligence/watcher.py",
+        "symbol": "run"
+      }
+    ]
+  },
+  {
+    "query": "What happens when a whole folder is moved or deleted?",
+    "expected": [
+      {
+        "file": "src/code_intelligence/watcher.py",
+        "symbol": "_enqueue_tree"
+      }
+    ]
+  },
+  {
+    "query": "How does the index recover after a crash between the two databases?",
+    "expected": [
+      {
+        "file": "src/code_intelligence/reconcile.py",
+        "symbol": "reconcile_project"
+      }
+    ]
+  },
+  {
+    "query": "How do we detect that the vector and keyword stores disagree?",
+    "expected": [
+      {
+        "file": "src/code_intelligence/reconcile.py",
+        "symbol": "check_project"
+      }
+    ]
+  },
+  {
+    "query": "How is manual indexing prevented from colliding with the running server?",
+    "expected": [
+      {
+        "file": "src/code_intelligence/locking.py",
+        "symbol": "project_lock"
+      }
+    ]
+  },
+  {
+    "query": "Where are chunks sent to Ollama in batches?",
+    "expected": [
+      {
+        "file": "src/code_intelligence/embedding.py",
+        "symbol": "embed_chunks"
+      }
+    ]
+  },
+  {
+    "query": "What text is actually embedded for each code chunk?",
+    "expected": [
+      {
+        "file": "src/code_intelligence/embedding.py",
+        "symbol": "format_chunk"
+      }
+    ]
+  },
+  {
+    "query": "How are functions and classes extracted from a source file?",
+    "expected": [
+      {
+        "file": "src/code_intelligence/chunking/ast.py",
+        "symbol": "extract_chunks"
+      }
+    ]
+  },
+  {
+    "query": "How do we know which files changed since the last index?",
+    "expected": [
+      {
+        "file": "src/code_intelligence/storage/manifest.py",
+        "symbol": "compare_files"
+      }
+    ]
+  },
+  {
+    "query": "Where is the embedding model recorded next to an index?",
+    "expected": [
+      {
+        "file": "src/code_intelligence/storage/metadata.py",
+        "symbol": "save_index_metadata"
+      }
+    ]
+  },
+  {
+    "query": "Which MCP tool returns the full source of a symbol?",
+    "expected": [
+      {
+        "file": "src/code_intelligence/server.py",
+        "symbol": "get_symbol"
+      }
+    ]
+  },
+  {
+    "query": "How can a caller check whether an index is healthy?",
+    "expected": [
+      {
+        "file": "src/code_intelligence/server.py",
+        "symbol": "index_status"
+      }
+    ]
+  }
+]

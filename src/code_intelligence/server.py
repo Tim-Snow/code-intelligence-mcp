@@ -21,23 +21,15 @@ from mcp.server.mcpserver import Context
 from code_intelligence.embedding import OllamaEmbedder
 from code_intelligence.retrieval.hybrid import HybridRetriever
 from code_intelligence.storage.lexical import LexicalStore
-from code_intelligence.storage.metadata import (
-    load_index_metadata,
-    save_index_metadata,
-)
+from code_intelligence.storage.metadata import load_index_metadata
 from code_intelligence.storage.qdrant import (
     CodeVectorStore,
     collection_name_for,
 )
 from code_intelligence.storage.lexical import normalize_identifiers
 from code_intelligence.watcher import ProjectWatcher
-from code_intelligence.discovery import discover_files
-from code_intelligence.storage.manifest import (
-    compare_files,
-    load_manifest,
-    save_manifest,
-)
-from code_intelligence.indexing import index_file
+from code_intelligence.locking import project_lock
+from code_intelligence.reconcile import reconcile_project
 
 
 BASE_DIR = Path(__file__).resolve().parents[2]
@@ -95,101 +87,58 @@ def initialize_project_index(
                 f"Embedding dimensions mismatch for project '{name}'"
             )
 
-    vector_store = CodeVectorStore(
-        url=qdrant_url,
-        collection_name=collection_name_for(name),
-        dimensions=dimensions,
-        timeout=qdrant_timeout,
-    )
-
-    try:
-        lexical_store = LexicalStore(index_path / "lexical.db")
-    except Exception:
-        vector_store.close()
-        raise
-
-    runtime = ProjectRuntime(
-        name=name,
-        root=root,
-        index_path=index_path,
-        vector_store=vector_store,
-        lexical_store=lexical_store,
-        retriever=HybridRetriever(
-            embedder=embedder,
-            vector_store=vector_store,
-            lexical_store=lexical_store,
-        ),
-    )
-
-    try:
-        files = discover_files(root)
-        manifest_path = index_path / "file_manifest.json"
-        previous = load_manifest(manifest_path)
-
-        vector_count = vector_store.count()
-        lexical_count = lexical_store.count(name)
-        if vector_count != lexical_count:
-            logger.warning(
-                "Index count mismatch for %s (Qdrant=%d, SQLite=%d); rebuilding project index",
-                name,
-                vector_count,
-                lexical_count,
-            )
-            vector_store.delete_project(name)
-            lexical_store.delete_project(name)
-            previous = {}
-
-        current, changed, deleted, _unchanged = compare_files(
-            root,
-            files,
-            previous,
+    # Manual indexing may be running; wait for it before touching the index.
+    with project_lock(index_path, exclusive=True):
+        vector_store = CodeVectorStore(
+            url=qdrant_url,
+            collection_name=collection_name_for(name),
+            dimensions=dimensions,
+            timeout=qdrant_timeout,
         )
 
-        for relative_path in deleted:
-            vector_store.delete_file(name, relative_path)
-            lexical_store.delete_file(name, relative_path)
+        try:
+            lexical_store = LexicalStore(index_path / "lexical.db")
+        except Exception:
+            vector_store.close()
+            raise
 
-        for source_file in files:
-            if source_file.relative_path not in changed:
-                continue
-
-            count = index_file(
-                project=name,
-                file_path=source_file.path,
-                relative_path=source_file.relative_path,
-                language=source_file.language,
+        runtime = ProjectRuntime(
+            name=name,
+            root=root,
+            index_path=index_path,
+            vector_store=vector_store,
+            lexical_store=lexical_store,
+            retriever=HybridRetriever(
                 embedder=embedder,
                 vector_store=vector_store,
                 lexical_store=lexical_store,
-            )
+            ),
+        )
 
+        def on_indexed(relative_path: str, count: int):
             runtime.indexed_files_total += 1
             runtime.indexed_chunks_total += count
             runtime.last_indexed_at = datetime.now(timezone.utc).isoformat()
-            logger.info(
-                "Indexed %s:%s (%d chunks)",
+            logger.info("Indexed %s:%s (%d chunks)", name, relative_path, count)
+
+        try:
+            reconcile_project(
                 name,
-                source_file.relative_path,
-                count,
+                root,
+                index_path,
+                vector_store,
+                lexical_store,
+                embedder,
+                dimensions,
+                on_indexed=on_indexed,
             )
-
-        count = vector_store.count()
-
-        save_index_metadata(
-            index_path,
-            embedder.model,
-            dimensions,
-            name,
-            count,
-        )
-        save_manifest(manifest_path, current)
+        except Exception:
+            lexical_store.close()
+            vector_store.close()
+            raise
 
         return runtime
 
-    except Exception:
-        lexical_store.close()
-        vector_store.close()
-        raise
 
 @dataclass
 class AppContext:
@@ -866,6 +815,13 @@ def index_status(
                 metadata = load_index_metadata(runtime.index_path)
                 vector_count = runtime.vector_store.count()
                 lexical_count = runtime.lexical_store.count(runtime.name)
+                unsynced_files = sum(
+                    1
+                    for digest in runtime.lexical_store.file_states(
+                        runtime.name
+                    ).values()
+                    if not digest
+                )
             with runtime.metrics_lock:
                 metrics = {
                     "last_indexed_at": runtime.last_indexed_at,
@@ -879,6 +835,7 @@ def index_status(
             )
             degraded = (
                 vector_count != lexical_count
+                or unsynced_files > 0
                 or metrics["last_error"] is not None
                 or bool(watcher_status and watcher_status["retrying_files"])
             )
@@ -890,6 +847,7 @@ def index_status(
                 "vector_count": vector_count,
                 "lexical_count": lexical_count,
                 "counts_match": vector_count == lexical_count,
+                "unsynced_files": unsynced_files,
                 "health": "degraded" if degraded else "healthy",
                 "metadata": metadata,
                 "indexing": metrics,

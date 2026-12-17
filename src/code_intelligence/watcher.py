@@ -11,8 +11,15 @@ from pathlib import Path
 from watchdog.events import FileSystemEvent, FileSystemEventHandler
 from watchdog.observers import Observer
 
-from code_intelligence.discovery import EXCLUDED_DIRS, LANGUAGES, discover_file
-from code_intelligence.indexing import index_file
+from code_intelligence.discovery import (
+    EXCLUDED_DIRS,
+    LANGUAGES,
+    discover_file,
+    discover_files,
+)
+from code_intelligence.indexing import index_file, remove_file
+from code_intelligence.locking import IndexBusy, project_lock
+from code_intelligence.storage.manifest import file_hash
 
 
 logger = logging.getLogger("code-intelligence.watcher")
@@ -27,22 +34,21 @@ class ProjectEventHandler(FileSystemEventHandler):
         self.project_name = project_name
         self.enqueue = enqueue
 
+    # Directory events are enqueued too: moving or deleting a directory
+    # does not necessarily produce an event for each file inside it.
     def on_created(self, event: FileSystemEvent):
-        if not event.is_directory:
-            self.enqueue(self.project_name, Path(event.src_path))
+        self.enqueue(self.project_name, Path(event.src_path))
 
     def on_modified(self, event: FileSystemEvent):
+        # Directory modifications only reflect changes to their entries,
+        # which arrive as their own events.
         if not event.is_directory:
             self.enqueue(self.project_name, Path(event.src_path))
 
     def on_deleted(self, event: FileSystemEvent):
-        if not event.is_directory:
-            self.enqueue(self.project_name, Path(event.src_path))
+        self.enqueue(self.project_name, Path(event.src_path))
 
     def on_moved(self, event):
-        if event.is_directory:
-            return
-
         self.enqueue(self.project_name, Path(event.src_path))
         self.enqueue(self.project_name, Path(event.dest_path))
 
@@ -115,6 +121,9 @@ class ProjectWatcher:
             project_name,
             project.root,
         )
+
+        # Catch changes made between startup reconciliation and this watch.
+        self.enqueue(project_name, project.root)
 
     async def remove_project(self, project_name: str):
         with self.lock:
@@ -230,6 +239,12 @@ class ProjectWatcher:
             )
             with self.lock:
                 self.retry_attempts.pop(key, None)
+        except IndexBusy:
+            # Another process is indexing this project. Try again later
+            # without using up the retry budget or blocking a worker.
+            with self.lock:
+                if key[0] in self.watched_projects:
+                    self.pending.setdefault(key, time.monotonic())
         except Exception as exc:
             logger.exception(
                 "Automatic indexing failed for %s:%s",
@@ -284,48 +299,99 @@ class ProjectWatcher:
             path = project.root / relative_path
             relative = Path(relative_path)
 
-            if relative.suffix.lower() not in LANGUAGES:
-                return
-
             if any(part in EXCLUDED_DIRS for part in relative.parts[:-1]):
                 return
 
-            source_file = discover_file(project.root, path)
-
-            if source_file is None:
-                if path.exists() and not path.is_symlink():
-                    # Unsupported or oversized files are not indexed.
-                    return
-
-                with project.index_lock:
-                    project.vector_store.delete_file(project_name, relative_path)
-                    project.lexical_store.delete_file(project_name, relative_path)
-                logger.info(
-                    "Removed deleted file from index: %s:%s",
-                    project_name,
-                    relative_path,
-                )
-                self._record_success(project_name, 0)
+            if path.is_dir() and not path.is_symlink():
+                if relative.name not in EXCLUDED_DIRS:
+                    self._enqueue_tree(project_name, project, relative_path)
                 return
 
-            count = index_file(
-                project=project_name,
-                file_path=source_file.path,
-                relative_path=source_file.relative_path,
-                language=source_file.language,
-                embedder=self.state.embedder,
-                vector_store=project.vector_store,
-                lexical_store=project.lexical_store,
-                commit_lock=project.index_lock,
-            )
+            if not path.exists():
+                # This may have been a directory with indexed files.
+                self._enqueue_tree(project_name, project, relative_path)
 
-            logger.info(
-                "Automatically indexed %s:%s (%d chunks)",
+            if relative.suffix.lower() not in LANGUAGES:
+                return
+
+            with project_lock(
+                project.index_path, exclusive=False, blocking=False
+            ):
+                self._update_file(project_name, project, relative_path)
+
+    def _enqueue_tree(self, project_name: str, project, directory: str):
+        """Queue files under a directory whose index may be out of date."""
+        prefix = "" if directory == "." else f"{directory}/"
+        states = project.lexical_store.file_states(project_name)
+        on_disk = {}
+        path = project.root / directory
+        if path.is_dir():
+            for source_file in discover_files(path):
+                on_disk[prefix + source_file.relative_path] = source_file.path
+
+        candidates = {
+            indexed for indexed in states
+            if indexed.startswith(prefix) and indexed not in on_disk
+        }
+        for relative_path, file_path in on_disk.items():
+            try:
+                if states.get(relative_path) != file_hash(file_path):
+                    candidates.add(relative_path)
+            except OSError:
+                candidates.add(relative_path)
+
+        for relative_path in candidates:
+            self.enqueue(project_name, project.root / relative_path)
+
+    def _update_file(self, project_name: str, project, relative_path: str):
+        path = project.root / relative_path
+        source_file = discover_file(project.root, path)
+        known_hash = project.lexical_store.file_hash(
+            project_name, relative_path
+        )
+
+        if source_file is None:
+            # Deleted, or no longer indexable (oversized, now a symlink).
+            if known_hash is None and path.exists():
+                return
+
+            remove_file(
                 project_name,
                 relative_path,
-                count,
+                project.vector_store,
+                project.lexical_store,
+                commit_lock=project.index_lock,
             )
-            self._record_success(project_name, count)
+            logger.info(
+                "Removed file from index: %s:%s",
+                project_name,
+                relative_path,
+            )
+            self._record_success(project_name, 0)
+            return
+
+        # Touch events, or another process already indexed this content.
+        if known_hash and known_hash == file_hash(source_file.path):
+            return
+
+        count = index_file(
+            project=project_name,
+            file_path=source_file.path,
+            relative_path=source_file.relative_path,
+            language=source_file.language,
+            embedder=self.state.embedder,
+            vector_store=project.vector_store,
+            lexical_store=project.lexical_store,
+            commit_lock=project.index_lock,
+        )
+
+        logger.info(
+            "Automatically indexed %s:%s (%d chunks)",
+            project_name,
+            relative_path,
+            count,
+        )
+        self._record_success(project_name, count)
 
     def status(self, project_name: str | None = None) -> dict:
         with self.lock:

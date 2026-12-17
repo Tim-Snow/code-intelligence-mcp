@@ -208,9 +208,19 @@ After startup, the filesystem watcher monitors project source files and updates 
 
 The indexer supports incremental updates, avoiding a full repository reindex when only a small number of files have changed.
 
-A manual indexing command is also available for maintenance and rebuilding indexes. See the project's CLI help for the current command syntax.
+## Manual indexing and consistency checks
 
-Manual indexing uses the same standalone Qdrant server as the MCP server, so it can run while the server is running. Avoid reindexing a project at the same time the watcher is indexing the same files.
+```bash
+python -m code_intelligence.index_project <project>           # index changes and repair
+python -m code_intelligence.index_project <project> --verify  # report only; exit 1 if anything differs
+python -m code_intelligence.index_project <project> --full    # rebuild from scratch
+```
+
+Run these from the same working directory as the server if `index_path` is relative; absolute paths are safer.
+
+It is safe to run them while the server is running: a per-project file lock makes the watcher defer its updates until the command finishes. Searches still work, but may return partial results during `--full`. After upgrading, restart the server first, because older versions do not take the lock.
+
+Startup and manual indexing compare Qdrant, SQLite and the source files, and repair only the files that differ. `index_status` reports `unsynced_files`: updates that started but have not reached both stores.
 
 ## Running as a systemd user service
 
@@ -256,6 +266,20 @@ Check service logs:
 journalctl --user -u code-intelligence.service -f
 ```
 
+## Retrieval evaluation
+
+A question set lists queries with the files and symbols that should answer them (see `evaluation/code_intelligence.json`, which covers this repository). The tool reports recall@1/5/10 and MRR.
+
+```bash
+# Lexical search only; needs no services
+python -m code_intelligence.evaluate_retrieval evaluation/code_intelligence.json --root . --mode lexical
+
+# Lexical, semantic and hybrid against an existing project index (Ollama and Qdrant)
+python -m code_intelligence.evaluate_retrieval <cases.json> --project <project> --output results.json
+```
+
+To evaluate the bundled set with embeddings, add this repository to `config/projects.yaml` and index it.
+
 ## Project structure
 
 ```text
@@ -269,11 +293,14 @@ code-intelligence/
 │   └── qdrant/
 ├── docs/
 │   └── architecture.md
+├── evaluation/
 ├── src/
 │   └── code_intelligence/
 │       ├── chunking/
 │       ├── storage/
 │       ├── indexing.py
+│       ├── reconcile.py
+│       ├── locking.py
 │       ├── parsing.py
 │       ├── watcher.py
 │       └── server.py
@@ -288,9 +315,7 @@ The actual source tree may contain additional modules.
 
 ### Infrastructure and indexing
 
-- Expand index consistency checks and recovery for failures spanning Qdrant and SQLite.
-- Add cross-process coordination for manual indexing and watcher updates if concurrent use becomes necessary.
-- Extend retrieval evaluation with representative questions from the actual indexed repositories and measured embedding-model results.
+- Record embedding-model results (semantic and hybrid) with questions from the actual indexed repositories.
 
 ### Code navigation
 
