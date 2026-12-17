@@ -12,3 +12,8 @@ embedding:
 qdrant:
   url: http://localhost:6333
   timeout: 60
+
+question_generation:
+  model: qwen2.5-coder:7b
+  count: 25
+  quiet_minutes: 30

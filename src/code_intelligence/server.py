@@ -29,6 +29,7 @@ from code_intelligence.storage.qdrant import (
 from code_intelligence.storage.lexical import normalize_identifiers
 from code_intelligence.watcher import ProjectWatcher
 from code_intelligence.locking import project_lock
+from code_intelligence.question_maintainer import QuestionMaintainer
 from code_intelligence.reconcile import reconcile_project
 
 
@@ -474,6 +475,7 @@ async def app_lifespan(
     watcher = None
     watcher_task = None
     config_task = None
+    questions = None
     config_stop_event = asyncio.Event()
 
     try:
@@ -524,9 +526,19 @@ async def app_lifespan(
             )
         )
 
+        question_settings = indexing.get("question_generation") or {}
+        if question_settings.get("model"):
+            questions = QuestionMaintainer(
+                state, question_settings, indexing_config["base_url"]
+            )
+            questions.start()
+
         yield state
 
     finally:
+        if questions is not None:
+            questions.stop()
+
         if config_task is not None:
             config_stop_event.set()
             await config_task

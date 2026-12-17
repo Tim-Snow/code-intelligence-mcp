@@ -3,11 +3,17 @@
 ``--mode lexical`` needs only the source tree. ``semantic`` and ``hybrid``
 query a configured project's existing index with the configured embedding
 model, so they need Ollama and Qdrant.
+
+Question sets about your own repositories belong in ``evaluation/local/``,
+which is not tracked by Git. ``--local`` runs all of them and records the
+results there.
 """
 
 import argparse
+import hashlib
 import json
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
@@ -22,6 +28,8 @@ from code_intelligence.storage.qdrant import CodeVectorStore, collection_name_fo
 
 
 BASE_DIR = Path(__file__).resolve().parents[2]
+# Git-ignored: question sets and results describe private repositories.
+LOCAL_DIR = BASE_DIR / "evaluation" / "local"
 CUTOFFS = (1, 5, 10)
 
 
@@ -62,6 +70,68 @@ def evaluate(cases: list[dict], search) -> dict:
     }
 
 
+def load_cases(path: Path) -> list[dict]:
+    cases = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(cases, list) or not cases:
+        raise SystemExit(f"{path}: expected a non-empty list of cases")
+    for number, case in enumerate(cases, start=1):
+        if not (
+            isinstance(case, dict)
+            and str(case.get("query", "")).strip()
+            and case.get("expected")
+            and all("file" in answer for answer in case["expected"])
+        ):
+            raise SystemExit(
+                f"{path}: case {number} needs a query and expected files"
+            )
+    return cases
+
+
+def symbol_hashes(store: LexicalStore, project: str) -> dict[tuple[str, str], str]:
+    """Fingerprint of the code behind each indexed (file, symbol).
+
+    Whitespace is ignored, so reformatting does not count as a change.
+    """
+    sources: dict[tuple[str, str], list[str]] = {}
+    for path, symbol, source in store.fetchall(
+        "SELECT file_path, symbol_name, source FROM code_chunks_fts "
+        "WHERE project = ?",
+        (project,),
+    ):
+        sources.setdefault((path, symbol), []).append(" ".join(source.split()))
+    return {
+        key: hashlib.sha256("\0".join(sorted(parts)).encode()).hexdigest()[:16]
+        for key, parts in sources.items()
+    }
+
+
+def stale_reason(case: dict, hashes: dict[tuple[str, str], str]) -> str | None:
+    """Why a case can no longer be scored, or None if it can.
+
+    A typo or a moved symbol would otherwise look like a retrieval miss.
+    Generated cases also expire when the code they were written from changes.
+    """
+    files = {path for path, _symbol in hashes}
+    found = [
+        (answer["file"], answer["symbol"]) in hashes
+        if "symbol" in answer
+        else answer["file"] in files
+        for answer in case["expected"]
+    ]
+    if not any(found):
+        names = ", ".join(
+            f"{a['file']} {a.get('symbol', '')}".strip() for a in case["expected"]
+        )
+        return f"not indexed: {names}"
+
+    if "source_hash" in case:
+        answer = case["expected"][0]
+        current = hashes.get((answer["file"], answer.get("symbol")))
+        if current != case["source_hash"]:
+            return "code changed since the question was generated"
+    return None
+
+
 def build_lexical_index(project: str, root: Path, database: Path) -> LexicalStore:
     store = LexicalStore(database)
     for source_file in discover_files(root):
@@ -91,8 +161,23 @@ def _print(mode: str, result: dict):
 
 def main():
     parser = argparse.ArgumentParser(description="Evaluate code retrieval")
-    parser.add_argument("cases", type=Path, help="JSON list of {query, expected}")
+    parser.add_argument(
+        "cases",
+        type=Path,
+        nargs="?",
+        help="JSON list of {query, expected}; omit with --local",
+    )
     parser.add_argument("--project", help="Project name from config/projects.yaml")
+    parser.add_argument(
+        "--local",
+        action="store_true",
+        help="Run every evaluation/local/<project>.json and record the results",
+    )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Only verify that expected answers are indexed (no services needed)",
+    )
     parser.add_argument(
         "--root", type=Path, help="Source tree (lexical mode, no configured index)"
     )
@@ -104,39 +189,78 @@ def main():
     parser.add_argument("--output", type=Path, help="Also write results as JSON")
     args = parser.parse_args()
 
-    cases = json.loads(args.cases.read_text(encoding="utf-8"))
-    if not cases:
-        raise SystemExit("No evaluation cases")
-    report = {}
+    if args.local:
+        if args.cases or args.project or args.root or args.output:
+            parser.error("--local takes no cases, --project, --root or --output")
+        _run_local(args.mode, args.check)
+        return
+
+    if not args.cases:
+        parser.error("Specify a cases file or --local")
+    cases = load_cases(args.cases)
 
     if args.root:
-        if args.mode != "lexical":
-            raise SystemExit("--root only supports --mode lexical")
+        if args.mode != "lexical" or args.check:
+            parser.error("--root only supports --mode lexical")
         with tempfile.TemporaryDirectory() as directory:
             store = build_lexical_index(
                 "evaluation", args.root, Path(directory) / "lexical.db"
             )
             try:
-                report["lexical"] = evaluate(
+                report = {"lexical": evaluate(
                     cases,
                     lambda query: store.search(query, "evaluation", limit=40),
-                )
+                )}
             finally:
                 store.close()
     else:
         if not args.project:
-            raise SystemExit("Specify --project, or --root with --mode lexical")
-        report = _evaluate_project(cases, args.project, args.mode)
+            parser.error("Specify --project, or --root with --mode lexical")
+        report = _evaluate_project(cases, args.project, args.mode, args.check)
 
+    _finish(report, args.output)
+
+
+def _run_local(mode: str, check: bool):
+    paths = sorted(LOCAL_DIR.glob("*.json"))
+    if not paths:
+        raise SystemExit(f"No question sets. Create {LOCAL_DIR}/<project>.json")
+
+    failed = []
+    for path in paths:
+        project = path.stem
+        print(f"\n=== {project} ===")
+        try:
+            report = _evaluate_project(load_cases(path), project, mode, check)
+        except SystemExit as error:
+            print(error)
+            failed.append(project)
+            continue
+        output = None
+        if not check:
+            # A new file per run keeps earlier results for comparison.
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            output = LOCAL_DIR / "results" / f"{project}-{stamp}.json"
+        _finish(report, output)
+
+    if failed:
+        raise SystemExit(f"\nNot evaluated: {', '.join(failed)}")
+
+
+def _finish(report: dict, output: Path | None):
     for mode, result in report.items():
         if mode != "configuration":
             _print(mode, result)
 
-    if args.output:
-        args.output.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    if output:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        print(f"\nRecorded: {output}")
 
 
-def _evaluate_project(cases: list[dict], project: str, mode: str) -> dict:
+def _evaluate_project(
+    cases: list[dict], project: str, mode: str, check: bool = False
+) -> dict:
     projects = yaml.safe_load(
         (BASE_DIR / "config" / "projects.yaml").read_text(encoding="utf-8")
     )["projects"]
@@ -147,6 +271,7 @@ def _evaluate_project(cases: list[dict], project: str, mode: str) -> dict:
         raise SystemExit(f"Unknown project: {project}")
 
     index_path = Path(projects[project]["index_path"])
+    database = index_path / "lexical.db"
     settings = indexing["embedding"]
     qdrant = indexing.get("qdrant") or {}
 
@@ -158,17 +283,49 @@ def _evaluate_project(cases: list[dict], project: str, mode: str) -> dict:
         or metadata.get("embedding_dimensions") != settings["dimensions"]
     ):
         raise SystemExit("Index was built with a different embedding model")
+    if not database.is_file():
+        raise SystemExit(f"No lexical index at {database}")
 
-    lexical = LexicalStore(index_path / "lexical.db")
+    lexical = LexicalStore(database)
     vector = None
     embedder = None
     try:
+        hashes = symbol_hashes(lexical, project)
+        usable = []
+        stale = []
+        for case in cases:
+            reason = stale_reason(case, hashes)
+            if reason:
+                stale.append(f"{case['query']!r}: {reason}")
+            else:
+                usable.append(case)
+        if stale:
+            print(f"Skipping {len(stale)} stale case(s):\n  " + "\n  ".join(stale))
+        if check:
+            if stale:
+                raise SystemExit(f"{len(stale)} of {len(cases)} cases are stale")
+            print(f"{len(cases)} cases OK")
+            return {}
+        if not usable:
+            raise SystemExit("No usable cases left")
+        cases = usable
+        # Runs are only comparable when they scored the same questions.
+        question_set = hashlib.sha256(
+            json.dumps(cases, sort_keys=True).encode()
+        ).hexdigest()[:12]
+
         vector = CodeVectorStore(
             url=qdrant.get("url", "http://localhost:6333"),
             collection_name=collection_name_for(project),
             dimensions=settings["dimensions"],
             timeout=int(qdrant.get("timeout", 60)),
         )
+        chunks = lexical.count(project)
+        if mode != "lexical" and vector.count() != chunks:
+            raise SystemExit(
+                "Qdrant and SQLite chunk counts differ; run "
+                f"index_project {project} first"
+            )
         embedder = OllamaEmbedder(
             **{
                 key: settings[key]
@@ -191,9 +348,12 @@ def _evaluate_project(cases: list[dict], project: str, mode: str) -> dict:
         report = {
             "configuration": {
                 "project": project,
+                "recorded_at": datetime.now(timezone.utc).isoformat(),
                 "model": settings["model"],
                 "dimensions": settings["dimensions"],
-                "chunks": lexical.count(project),
+                "chunks": chunks,
+                "question_set": question_set,
+                "skipped_stale": len(stale),
             }
         }
         for name, search in searches.items():
