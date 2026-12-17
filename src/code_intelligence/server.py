@@ -1016,6 +1016,138 @@ def trace_symbol(
 
 
 @mcp.tool()
+def impact(
+    symbol_name: str,
+    ctx: Context[AppContext],
+    project: str | None = None,
+    max_depth: int = 3,
+    limit: int = 200,
+) -> str:
+    """Find the symbols whose behavior could change if ``symbol_name`` changes.
+
+    Follows the precomputed call edges away from ``symbol_name`` for up to
+    ``max_depth`` hops (1 to 10) and returns every symbol reached, with the
+    depth of first visit and the files where it is defined. The opposite
+    direction of :func:`trace_symbol`: "who uses this, transitively".
+    """
+    state = ctx.request_context.lifespan_context
+
+    if max_depth < 1:
+        return json_result({"error": "max_depth must be at least 1."})
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+        result = nav.impact(
+            runtime.lexical_store,
+            runtime.name,
+            symbol_name,
+            max_depth=max_depth,
+            limit=limit,
+        )
+
+    return json_result({
+        "project": runtime.name,
+        "symbol_name": symbol_name,
+        "count": result["count"],
+        "truncated": result["truncated"],
+        "nodes": result["nodes"],
+    })
+
+
+@mcp.tool()
+def entry_points(
+    ctx: Context[AppContext],
+    project: str | None = None,
+    limit: int = 50,
+) -> str:
+    """List the entry points of the project's call graph.
+
+    Symbols (or files) that have outgoing call edges but no incoming ones:
+    code only reachable from outside the index, such as CLI entry points,
+    ``main``-style functions and test modules.
+    """
+    state = ctx.request_context.lifespan_context
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+        result = nav.entry_points(runtime.lexical_store, runtime.name, limit)
+
+    return json_result({
+        "project": runtime.name,
+        "granularity": result["granularity"],
+        "count": result["count"],
+        "truncated": result["truncated"],
+        "entries": result["entries"],
+    })
+
+
+@mcp.tool()
+def hotspots(
+    ctx: Context[AppContext],
+    project: str | None = None,
+    limit: int = 20,
+) -> str:
+    """List the most-referenced symbols in the project.
+
+    Ranks symbols by their incoming call and reference edges: the names the
+    codebase leans on most. Falls back to file-level edge involvement when
+    the index carries no symbol attribution.
+    """
+    state = ctx.request_context.lifespan_context
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+        result = nav.hotspots(runtime.lexical_store, runtime.name, limit)
+
+    return json_result({
+        "project": runtime.name,
+        "granularity": result["granularity"],
+        "count": result["count"],
+        "hotspots": result["hotspots"],
+    })
+
+
+@mcp.tool()
+def call_cycles(
+    ctx: Context[AppContext],
+    project: str | None = None,
+    limit: int = 20,
+) -> str:
+    """Find call cycles: sets of symbols that (transitively) call each other.
+
+    Mutual recursion and circular dependencies show up as strongly connected
+    sets of two or more symbols; a symbol calling itself is a one-element
+    cycle. Falls back to file-level cycles when the index carries no symbol
+    attribution.
+    """
+    state = ctx.request_context.lifespan_context
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+        result = nav.call_cycles(runtime.lexical_store, runtime.name, limit)
+
+    return json_result({
+        "project": runtime.name,
+        "granularity": result["granularity"],
+        "count": result["count"],
+        "truncated": result["truncated"],
+        "cycles": result["cycles"],
+    })
+
+
+@mcp.tool()
 def explain_module(
     file_path: str,
     ctx: Context[AppContext],

@@ -11,11 +11,12 @@ PROJECT = "navigation-project"
 
 
 class EdgeStub:
-    def __init__(self, file, line, name, kind):
+    def __init__(self, file, line, name, kind, symbol=None):
         self.src_file = file
         self.src_line = line
         self.dst_name = name
         self.edge_type = kind
+        self.src_symbol = symbol
 
 
 class ImportStub:
@@ -106,7 +107,13 @@ def test_callers_returns_call_sites(store):
 def test_references_in_returns_reference_sites(store):
     rows = nav.references_in(store, PROJECT, "x")
     assert rows == [
-        {"edge_type": "reference", "src_file": "a.py", "src_line": 3, "detail": None}
+        {
+            "edge_type": "reference",
+            "src_file": "a.py",
+            "src_line": 3,
+            "src_symbol": None,
+            "detail": None,
+        }
     ]
     # `Path` is a call, not a reference.
     assert nav.references_in(store, PROJECT, "Path") == []
@@ -267,3 +274,124 @@ def test_explain_module_unknown_file(store):
     assert result["importers"] == []
     assert result["callees"] == []
     assert result["truncated"] is False
+
+
+@pytest.fixture
+def graph_store(tmp_path):
+    """Symbol-attributed call graph.
+
+    main -> worker -> run -> {helper, base};  helper -> base
+    cyc1 <-> cyc2 (mutual cycle);  rec -> rec (self-cycle)
+    """
+    db = LexicalStore(tmp_path / "lexical.db")
+    db.replace_file_edges(
+        PROJECT, "util.py", [EdgeStub("util.py", 2, "base", "call", "helper")], []
+    )
+    db.replace_file(PROJECT, "util.py", [
+        _chunk("util.py", "helper", "function", 1, 3),
+        _chunk("util.py", "base", "function", 5, 7),
+    ])
+    db.replace_file_edges(PROJECT, "app.py", [
+        EdgeStub("app.py", 2, "helper", "call", "run"),
+        EdgeStub("app.py", 3, "base", "call", "run"),
+        EdgeStub("app.py", 8, "run", "call", "worker"),
+    ], [])
+    db.replace_file(PROJECT, "app.py", [
+        _chunk("app.py", "run", "function", 1, 5),
+        _chunk("app.py", "worker", "function", 7, 9),
+    ])
+    db.replace_file_edges(
+        PROJECT, "main.py", [EdgeStub("main.py", 1, "worker", "call", "main")], []
+    )
+    db.replace_file(PROJECT, "main.py", [_chunk("main.py", "main", "function", 1, 2)])
+    db.replace_file_edges(PROJECT, "cyc.py", [
+        EdgeStub("cyc.py", 2, "cyc2", "call", "cyc1"),
+        EdgeStub("cyc.py", 6, "cyc1", "call", "cyc2"),
+        EdgeStub("cyc.py", 9, "rec", "call", "rec"),
+    ], [])
+    db.replace_file(PROJECT, "cyc.py", [
+        _chunk("cyc.py", "cyc1", "function", 1, 3),
+        _chunk("cyc.py", "cyc2", "function", 5, 7),
+        _chunk("cyc.py", "rec", "function", 9, 11),
+    ])
+    yield db
+    db.close()
+
+
+def test_impact_follows_dependents(graph_store):
+    result = nav.impact(graph_store, PROJECT, "base", max_depth=2)
+    nodes = {n["symbol_name"]: n for n in result["nodes"]}
+    assert nodes["helper"]["depth"] == 1
+    assert nodes["run"]["depth"] == 1
+    assert nodes["worker"]["depth"] == 2
+    # `main` is 3 hops away; max_depth=2 must stop before it.
+    assert "main" not in nodes
+    assert result["count"] == 3
+    assert result["truncated"] is False
+    # Files where each reached symbol is defined.
+    assert nodes["helper"]["files"] == ["util.py"]
+    assert nodes["run"]["files"] == ["app.py"]
+
+
+def test_impact_full_depth_and_unknown_symbol(graph_store):
+    result = nav.impact(graph_store, PROJECT, "base", max_depth=10)
+    assert {n["symbol_name"] for n in result["nodes"]} == {
+        "helper", "run", "worker", "main"
+    }
+    assert result["nodes"][3]["symbol_name"] == "main"
+    assert result["nodes"][3]["depth"] == 3
+    assert result["nodes"][3]["files"] == ["main.py"]
+    assert nav.impact(graph_store, PROJECT, "nope")["nodes"] == []
+
+
+def test_entry_points_lists_unreferenced_symbols(graph_store):
+    result = nav.entry_points(graph_store, PROJECT)
+    assert result["granularity"] == "symbol"
+    assert [e["symbol_name"] for e in result["entries"]] == ["main"]
+
+
+def test_hotspots_ranks_by_incoming_calls(graph_store):
+    result = nav.hotspots(graph_store, PROJECT)
+    assert result["granularity"] == "symbol"
+    assert result["hotspots"][0]["symbol_name"] == "base"
+    assert result["hotspots"][0]["incoming_calls"] == 2
+    assert result["count"] == 7  # every symbol has at least one incoming edge
+
+
+def test_call_cycles_finds_strongly_connected_sets(graph_store):
+    result = nav.call_cycles(graph_store, PROJECT)
+    assert result["granularity"] == "symbol"
+    assert result["cycles"] == [["rec"], ["cyc1", "cyc2"]]
+
+
+def test_graph_queries_fall_back_to_file_level(tmp_path):
+    db = LexicalStore(tmp_path / "lexical.db")
+    # Edges without symbol attribution, no definitions at all.
+    db.replace_file_edges(PROJECT, "x.py", [EdgeStub("x.py", 1, "helper", "call")], [])
+    # A file-level cycle for the call_cycles fallback.
+    db.replace_file_edges(PROJECT, "f1.py", [EdgeStub("f1.py", 1, "f2.py", "call")], [])
+    db.replace_file_edges(PROJECT, "f2.py", [EdgeStub("f2.py", 1, "f1.py", "call")], [])
+
+    entries = nav.entry_points(db, PROJECT)
+    assert entries["granularity"] == "file"
+    assert [e["file_path"] for e in entries["entries"]] == ["x.py"]
+
+    hot = nav.hotspots(db, PROJECT)
+    assert hot["granularity"] == "file"
+    assert hot["hotspots"][0]["file_path"] in ("f1.py", "f2.py")
+
+    cycles = nav.call_cycles(db, PROJECT)
+    assert cycles["granularity"] == "file"
+    assert cycles["cycles"] == [["f1.py", "f2.py"]]
+    db.close()
+
+
+def test_graph_queries_empty_project(tmp_path):
+    db = LexicalStore(tmp_path / "lexical.db")
+    assert nav.impact(db, PROJECT, "nope")["nodes"] == []
+    assert nav.entry_points(db, PROJECT)["entries"] == []
+    assert nav.hotspots(db, PROJECT)["hotspots"] == []
+    result = nav.call_cycles(db, PROJECT)
+    assert result["cycles"] == []
+    assert result["truncated"] is False
+    db.close()

@@ -213,6 +213,10 @@ Read-only navigation over the precomputed symbol-edge index (best-effort; treat 
 | `importees` | Modules that a given file imports. |
 | `trace_symbol` | Multi-hop caller trace: who calls a symbol, and who calls those callers, with enclosing-symbol attribution. |
 | `explain_module` | Bounded summary of a module: its symbols, imports, importers and outgoing calls. |
+| `impact` | Transitive dependents of a symbol: what code could break if it changes. |
+| `entry_points` | Symbols or files with no incoming calls: graph entry points (CLI, `main`, tests). |
+| `hotspots` | Most-referenced symbols by incoming call and reference edges. |
+| `call_cycles` | Groups of symbols that call each other (mutual recursion). |
 
 Search results are references to source code, not a replacement for reading the actual source files. Agents should inspect relevant code before making changes.
 
@@ -391,7 +395,7 @@ The actual source tree may contain additional modules.
 
 ### Code navigation
 
-Symbol-edge navigation is available: `callers`, `callees`, `references_in`, `references_out`, `importers`, `importees`, `trace_symbol` and `explain_module`. Remaining:
+Symbol-edge navigation is available: `callers`, `callees`, `references_in`, `references_out`, `importers`, `importees`, `trace_symbol`, `explain_module`, `impact`, `entry_points`, `hotspots` and `call_cycles`. Remaining:
 
 - Deeper call-graph and data-flow analysis
 

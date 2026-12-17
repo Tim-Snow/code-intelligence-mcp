@@ -1,8 +1,8 @@
 """Read-only navigation queries over the precomputed symbol-edge index.
 
 This is a thin query layer on top of :class:`~code_intelligence.storage.lexical.LexicalStore`.
-It answers eight navigation questions using the edge and import records that
-indexing writes (see :mod:`code_intelligence.chunking.edges`):
+It answers twelve navigation questions using the edge and import records
+that indexing writes (see :mod:`code_intelligence.chunking.edges`):
 
 * :func:`callers` -- which files and lines call a symbol (by name).
 * :func:`references_in` -- which files and lines reference a symbol (by name).
@@ -12,6 +12,10 @@ indexing writes (see :mod:`code_intelligence.chunking.edges`):
 * :func:`importees` -- which modules a given file imports.
 * :func:`trace_symbol` -- the multi-hop caller chain above a symbol.
 * :func:`explain_module` -- a bounded summary of one module.
+* :func:`impact` -- the transitive dependents below a symbol (change impact).
+* :func:`entry_points` -- call-graph entry points (nothing calls them).
+* :func:`hotspots` -- the most-referenced symbols or files.
+* :func:`call_cycles` -- strongly connected symbol sets (mutual recursion).
 
 Every function takes the lexical store and project name explicitly so it is
 independent of the MCP server and easy to test against an in-memory store.
@@ -36,9 +40,10 @@ def callers(
 ) -> list[dict]:
     """Files and lines that *call* the symbol ``symbol_name``.
 
-    Each row: ``{"edge_type": "call", "src_file", "src_line", "detail"}``
-    where ``detail`` is the callee name. Results are bounded by ``limit`` and
-    ordered by source file and line.
+    Each row: ``{"edge_type": "call", "src_file", "src_line", "src_symbol",
+    "detail"}``; ``src_symbol`` attributes the call site to its enclosing
+    symbol when known. Results are bounded by ``limit`` and ordered by
+    source file and line.
     """
     return store.edges_for_name(
         project, symbol_name, edge_type="call", limit=limit
@@ -53,7 +58,8 @@ def references_in(
 ) -> list[dict]:
     """Files and lines that *reference* the symbol ``symbol_name``.
 
-    Each row: ``{"edge_type": "reference", "src_file", "src_line", "detail"}``.
+    Each row: ``{"edge_type": "reference", "src_file", "src_line",
+    "src_symbol", "detail"}``.
     """
     return store.edges_for_name(
         project, symbol_name, edge_type="reference", limit=limit
@@ -255,4 +261,253 @@ def explain_module(
         "truncated": (
             len(imports) >= limit or len(importers) >= limit or len(callees) >= limit
         ),
+    }
+
+
+def impact(
+    store: LexicalStore,
+    project: str,
+    symbol_name: str,
+    max_depth: int = 3,
+    limit: int = DEFAULT_LIMIT,
+) -> dict:
+    """Follow incoming call edges to ``symbol_name``: its transitive dependents.
+
+    Answers "if I change this symbol, what else could break". Walks up to
+    ``max_depth`` hops (1 to 10) over attributed call edges, one hop per
+    level of caller, and returns every symbol reached, with the depth of
+    first visit and the files where it is defined. Stops early on cycles or
+    when no new caller symbols are reachable.
+    Returns ``{"symbol_name", "max_depth", "count", "truncated", "nodes"}``.
+    """
+
+    max_depth = max(1, min(int(max_depth), 10))
+    limit = max(1, min(limit, 1000))
+
+    nodes: list[dict] = []
+    seen = {symbol_name}
+    frontier = {symbol_name}
+    truncated = False
+
+    for depth in range(1, max_depth + 1):
+        if not frontier:
+            break
+        placeholders = ", ".join("?" for _ in frontier)
+        rows = store.fetchall(
+            "SELECT DISTINCT src_symbol FROM symbol_edges "
+            "WHERE project = ? AND edge_type = 'call' AND src_symbol IS NOT NULL "
+            f"AND dst_name IN ({placeholders})",
+            (project, *sorted(frontier)),
+        )
+        next_frontier = {row[0] for row in rows} - seen
+        if not next_frontier:
+            break
+
+        for name in sorted(next_frontier):
+            if len(nodes) >= limit:
+                truncated = True
+                break
+            rows = store.fetchall(
+                "SELECT DISTINCT file_path FROM code_chunks_fts "
+                "WHERE project = ? AND symbol_name = ?",
+                (project, name),
+            )
+            nodes.append(
+                {
+                    "symbol_name": name,
+                    "depth": depth,
+                    "files": sorted(row[0] for row in rows),
+                }
+            )
+
+        seen |= next_frontier
+        frontier = next_frontier
+        if truncated:
+            break
+
+    return {
+        "symbol_name": symbol_name,
+        "max_depth": max_depth,
+        "count": len(nodes),
+        "truncated": truncated,
+        "nodes": nodes,
+    }
+
+
+def entry_points(store: LexicalStore, project: str, limit: int = 50) -> dict:
+    """Symbols (or files) that are entry points of the call graph.
+
+    Entry points are code that is only reachable from outside the index:
+    CLI entry, ``main``-style functions, tests. Symbol-level where the index
+    carries definitions and attributed edges; file-level otherwise. Returns
+    ``{"granularity", "count", "truncated", "entries"}``.
+    """
+
+    limit = max(1, min(limit, 1000))
+    symbols = store.entry_point_symbols(project, limit=limit)
+    if symbols:
+        return {
+            "granularity": "symbol",
+            "count": len(symbols),
+            "truncated": len(symbols) >= limit,
+            "entries": symbols,
+        }
+
+    # File-level fallback: files that make calls but are never the target.
+    out_files = {
+        row[0]
+        for row in store.fetchall(
+            "SELECT DISTINCT src_file FROM symbol_edges "
+            "WHERE project = ? AND edge_type = 'call'",
+            (project,),
+        )
+    }
+    in_files = {
+        row[0]
+        for row in store.fetchall(
+            "SELECT DISTINCT dst_name FROM symbol_edges "
+            "WHERE project = ? AND edge_type = 'call' AND src_file != dst_name",
+            (project,),
+        )
+    }
+    files = sorted(out_files - in_files)
+    return {
+        "granularity": "file",
+        "count": min(len(files), limit),
+        "truncated": len(files) > limit,
+        "entries": [{"file_path": path} for path in files[:limit]],
+    }
+
+
+def hotspots(store: LexicalStore, project: str, limit: int = 20) -> dict:
+    """Most-referenced symbols, by incoming call and reference edges.
+
+    Answers "where does the code lean on": the names most of the project's
+    edges point at. Symbol-level where the index carries definitions;
+    file-level otherwise. Returns ``{"granularity", "count", "hotspots"}``.
+    """
+
+    limit = max(1, min(limit, 1000))
+    has_definitions = bool(
+        store.fetchall(
+            "SELECT 1 FROM code_chunks_fts WHERE project = ? LIMIT 1", (project,)
+        )
+    )
+    if has_definitions:
+        symbols = store.symbol_fan_in(project, limit=limit)
+        return {
+            "granularity": "symbol",
+            "count": len(symbols),
+            "hotspots": symbols,
+        }
+
+    files = store.file_edge_totals(project, limit=limit)
+    return {"granularity": "file", "count": len(files), "hotspots": files}
+
+
+def _strongly_connected_components(nodes, adj) -> list[list[str]]:
+    """Iterative Tarjan: all strongly connected components of ``adj``."""
+    index: dict[str, int] = {}
+    low: dict[str, int] = {}
+    on_stack: set[str] = set()
+    stack: list[str] = []
+    components: list[list[str]] = []
+    counter = 0
+
+    for root in sorted(nodes):
+        if root in index:
+            continue
+        index[root] = low[root] = counter
+        counter += 1
+        stack.append(root)
+        on_stack.add(root)
+        work = [(root, iter(sorted(adj.get(root, ()))))]
+
+        while work:
+            node, neighbours = work[-1]
+            advanced = False
+            for neighbour in neighbours:
+                if neighbour not in index:
+                    index[neighbour] = low[neighbour] = counter
+                    counter += 1
+                    stack.append(neighbour)
+                    on_stack.add(neighbour)
+                    work.append((neighbour, iter(sorted(adj.get(neighbour, ())))))
+                    advanced = True
+                    break
+                if neighbour in on_stack:
+                    low[node] = min(low[node], index[neighbour])
+
+            if advanced:
+                continue
+
+            work.pop()
+            if work:
+                low[work[-1][0]] = min(low[work[-1][0]], low[node])
+
+            if low[node] == index[node]:
+                component = []
+                while True:
+                    member = stack.pop()
+                    on_stack.discard(member)
+                    component.append(member)
+                    if member == node:
+                        break
+                components.append(component)
+
+    return components
+
+
+def call_cycles(store: LexicalStore, project: str, limit: int = 20) -> dict:
+    """Call cycles: strongly connected sets of symbols that call each other.
+
+    Multi-member components are reported with their members sorted; a symbol
+    calling itself is a one-element cycle. Falls back to file-level cycles
+    when the index carries no attributed edges. Returns
+    ``{"granularity", "count", "truncated", "cycles"}``.
+    """
+
+    limit = max(1, min(limit, 1000))
+
+    pairs = store.symbol_call_pairs(project)
+    if pairs:
+        granularity = "symbol"
+    else:
+        # File-level fallback: file -> target-file call edges.
+        rows = store.fetchall(
+            "SELECT DISTINCT src_file, dst_name FROM symbol_edges "
+            "WHERE project = ? AND edge_type = 'call'",
+            (project,),
+        )
+        pairs = [(row[0], row[1]) for row in rows]
+        granularity = "file"
+
+    if not pairs:
+        return {
+            "granularity": granularity,
+            "count": 0,
+            "truncated": False,
+            "cycles": [],
+        }
+
+    nodes: set[str] = set()
+    adj: dict[str, set[str]] = {}
+    for src, dst in pairs:
+        adj.setdefault(src, set()).add(dst)
+        nodes.add(src)
+        nodes.add(dst)
+
+    cycles = [
+        sorted(component)
+        for component in _strongly_connected_components(nodes, adj)
+        if len(component) > 1
+        or (len(component) == 1 and component[0] in adj.get(component[0], ()))
+    ]
+    cycles.sort(key=lambda c: (len(c), c[0]))
+
+    return {
+        "granularity": granularity,
+        "count": min(len(cycles), limit),
+        "truncated": len(cycles) > limit,
+        "cycles": cycles[:limit],
     }

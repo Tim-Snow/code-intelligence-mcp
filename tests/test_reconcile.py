@@ -171,6 +171,32 @@ def test_missing_edges_are_backfilled_without_reembedding(env):
     assert is_consistent(env)
 
 
+def test_stale_extraction_version_is_reextracted_without_reembedding(env):
+    from code_intelligence.storage.lexical import EXTRACTION_VERSION
+
+    reconcile(env)
+    # Simulate an index written before symbol attribution existed.
+    env.lexical.connection.execute(
+        "UPDATE edge_state SET extraction_version = 1 WHERE project = ?",
+        (PROJECT,),
+    )
+    env.lexical.connection.commit()
+
+    report = check_project(
+        PROJECT, env.root, env.index_path, env.vector, env.lexical
+    )[0]
+    assert report.stale_edges == {"a.py"}
+    assert not report.consistent
+
+    reconcile(env)  # edge-only re-extraction; no re-embedding
+
+    assert env.embedder.files == []
+    assert "a.py" not in env.lexical.files_below_extraction_version(
+        PROJECT, EXTRACTION_VERSION
+    )
+    assert is_consistent(env)
+
+
 def test_manifest_only_index_is_adopted_without_reembedding(env):
     reconcile(env)
     env.lexical.connection.execute("DELETE FROM file_state")
