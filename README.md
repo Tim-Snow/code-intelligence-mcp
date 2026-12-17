@@ -211,6 +211,8 @@ Read-only navigation over the precomputed symbol-edge index (best-effort; treat 
 | `references_out` | Symbols that a given file references. |
 | `importers` | Files whose imports point at a module. |
 | `importees` | Modules that a given file imports. |
+| `trace_symbol` | Multi-hop caller trace: who calls a symbol, and who calls those callers, with enclosing-symbol attribution. |
+| `explain_module` | Bounded summary of a module: its symbols, imports, importers and outgoing calls. |
 
 Search results are references to source code, not a replacement for reading the actual source files. Agents should inspect relevant code before making changes.
 
@@ -389,10 +391,8 @@ The actual source tree may contain additional modules.
 
 ### Code navigation
 
-Basic symbol-edge navigation is available: `callers`, `callees`, `references_in`, `references_out`, `importers` and `importees`. Remaining:
+Symbol-edge navigation is available: `callers`, `callees`, `references_in`, `references_out`, `importers`, `importees`, `trace_symbol` and `explain_module`. Remaining:
 
-- `trace_symbol`
-- `explain_module`
 - Deeper call-graph and data-flow analysis
 
 ### Test and build intelligence
@@ -438,6 +438,10 @@ Basic symbol-edge navigation is available: `callers`, `callees`, `references_in`
 - Search SQL queries.
 - Run read-only queries.
 - Inspect query plans.
+
+### ComfyUI MCP
+
+- Generate assets
 
 ## Design direction
 

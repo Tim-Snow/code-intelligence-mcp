@@ -973,6 +973,91 @@ def importees(
 
 
 @mcp.tool()
+def trace_symbol(
+    symbol_name: str,
+    ctx: Context[AppContext],
+    project: str | None = None,
+    max_depth: int = 3,
+    limit: int = 50,
+) -> str:
+    """Trace who calls ``symbol_name``, and who calls those callers.
+
+    Follows the precomputed call edges for up to ``max_depth`` hops (1 to 10).
+    Each hop lists the calling file and line, plus the enclosing symbol when
+    the call site lies inside a defined function or method. The trace stops
+    early on cycles or when a symbol has no callers, so a non-truncated
+    result is the complete caller chain up to ``max_depth``.
+    """
+    state = ctx.request_context.lifespan_context
+
+    if max_depth < 1:
+        return json_result({"error": "max_depth must be at least 1."})
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+        result = nav.trace_symbol(
+            runtime.lexical_store,
+            runtime.name,
+            symbol_name,
+            max_depth=max_depth,
+            limit=limit,
+        )
+
+    return json_result({
+        "project": runtime.name,
+        "symbol_name": symbol_name,
+        "count": result["count"],
+        "truncated": result["truncated"],
+        "hops": result["hops"],
+    })
+
+
+@mcp.tool()
+def explain_module(
+    file_path: str,
+    ctx: Context[AppContext],
+    project: str | None = None,
+    limit: int = 50,
+) -> str:
+    """Summarize a module (source file) for quick understanding.
+
+    Returns the symbols defined in ``file_path``, the modules it imports, the
+    files that import it, and the symbols it calls. ``file_path`` must be
+    relative to the project root. All sections are bounded by ``limit``.
+    """
+    state = ctx.request_context.lifespan_context
+
+    relative = Path(file_path.replace("\\", "/"))
+    if relative.is_absolute() or ".." in relative.parts:
+        return json_result({
+            "error": "File path must be relative to the project root."
+        })
+    relative_path = relative.as_posix()
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+        result = nav.explain_module(
+            runtime.lexical_store, runtime.name, relative_path, limit
+        )
+
+    return json_result({
+        "project": runtime.name,
+        "file_path": relative_path,
+        "symbols": result["symbols"],
+        "imports": result["imports"],
+        "importers": result["importers"],
+        "callees": result["callees"],
+        "truncated": result["truncated"],
+    })
+
+
+@mcp.tool()
 def get_symbol(
     symbol_id: str,
     ctx: Context[AppContext],
