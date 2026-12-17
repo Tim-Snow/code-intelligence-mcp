@@ -259,6 +259,8 @@ For watcher changes, verify as applicable:
 
 Do not report a test as passing unless it was actually run.
 
+Never add `evaluation/local/` to version control, or copy its questions, file names or results into tracked files.
+
 ## Documentation
 
 Keep `README.md` focused on user-facing information:

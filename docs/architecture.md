@@ -351,7 +351,11 @@ An offline retrieval regression test now exercises a representative mini-corpus 
 
 `evaluate_retrieval` measures recall@1/5/10 and MRR for a question set, in lexical, semantic or hybrid mode. `evaluation/code_intelligence.json` holds 20 natural-language questions about this repository; a test checks that the expected symbols still exist.
 
-Lexical-only baseline on this repository (December 2026): recall@1 0.20, recall@5 0.45, recall@10 0.60, MRR@10 0.29. Semantic and hybrid results with the configured embedding model have not been recorded yet. The questions were written with knowledge of the code, so add questions that real use produces, especially from the other indexed repositories.
+Lexical-only baseline on this repository (December 2026): recall@1 0.20, recall@5 0.45, recall@10 0.60, MRR@10 0.29. Semantic and hybrid results with the configured embedding model have not been recorded yet. Questions and results for other indexed repositories stay in the untracked `evaluation/local/`; do not copy them into tracked files. The questions were written with knowledge of the code, so treat these numbers as a rough baseline.
+
+`generate_questions` drafts per-project sets from the lexical index with a local Ollama chat model; the sampled symbol is the expected answer.
+
+When `question_generation` is configured, `question_maintainer` runs `update_question_set` on a daemon thread with its own SQLite connection, so indexing, search and shutdown do not wait for it. Generated cases carry a hash of their symbol's source, which is how expiry is detected.
 
 Re-run it when changing chunking, embedding models, search parameters, identifier normalization, ranking or filtering.
 

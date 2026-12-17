@@ -77,7 +77,7 @@ Development dependencies:
 Clone the repository:
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/Tim-Snow/code-intelligence-mcp.git code-intelligence
 cd code-intelligence
 ```
 
@@ -280,6 +280,51 @@ python -m code_intelligence.evaluate_retrieval <cases.json> --project <project> 
 
 To evaluate the bundled set with embeddings, add this repository to `config/projects.yaml` and index it.
 
+### Your own repositories
+
+Question sets can be generated for every enabled project in `config/projects.yaml`. With the projects indexed and Ollama and Qdrant running:
+
+```bash
+python -m code_intelligence.generate_questions --model <chat-model>   # see: ollama list
+python -m code_intelligence.evaluate_retrieval --local                # run and record
+```
+
+The generator samples symbols from each index, spread across files and skipping tests, and asks the local model for a question each one answers. `--project` and `--count` narrow or resize a run.
+
+**Automatically:** uncomment `question_generation` in `config/indexing.yaml` and restart the server. It then writes a missing question set once a project is indexed, and checks an existing one after the index has been unchanged for `quiet_minutes`. Failures are logged and retried later.
+
+**Staleness:** a generated question expires when its symbol is moved, renamed, removed or edited (whitespace aside). Only expired questions are replaced, whether by the server or by rerunning the command. Questions you delete are not topped up. Questions without `generated_by` are yours and are never modified; evaluation skips and lists any whose answer is no longer indexed. To keep a generated question permanently, remove its `generated_by` and `source_hash`.
+
+The set does not grow to cover new code; use `--force` to resample. Switching to a long-lived branch can retire many questions. Each result file records a `question_set` ID: **compare scores only between runs with the same ID.**
+
+Generated questions are a proxy. They are written from the code that answers them, only that symbol counts as correct, and some may be vague. Use the scores to compare configurations, not as a measure of real-world quality.
+
+You can edit the files or write your own, in `evaluation/local/<project>.json`. Git ignores `evaluation/local/`.
+
+```json
+[
+  {
+    "query": "Where do we validate an incoming order?",
+    "expected": [{"file": "src/orders/validate.ts", "symbol": "validateOrder"}]
+  }
+]
+```
+
+`file` is relative to the project root. `symbol` is optional. List several answers if any of them would do.
+
+```bash
+python -m code_intelligence.evaluate_retrieval --local --check  # are the expected answers indexed?
+python -m code_intelligence.evaluate_retrieval --local          # run and record all question sets
+```
+
+Results go to `evaluation/local/results/`, one file per project and run. Because Git ignores these files, back them up yourself if you want to keep them; `git clean -x` deletes them.
+
+For useful numbers:
+
+- Use about 20 or more questions per project, worded the way you would ask an agent, without copying identifier names.
+- Add questions from real work when you have them. Do not choose or reword questions based on what search already returns.
+- Compare runs only when the questions are unchanged and the indexed source is close to the same.
+
 ## Project structure
 
 ```text
@@ -294,6 +339,7 @@ code-intelligence/
 ├── docs/
 │   └── architecture.md
 ├── evaluation/
+│   └── local/        (not tracked)
 ├── src/
 │   └── code_intelligence/
 │       ├── chunking/
@@ -313,9 +359,17 @@ The actual source tree may contain additional modules.
 
 ## Roadmap
 
-### Infrastructure and indexing
+### Languages
 
-- Record embedding-model results (semantic and hybrid) with questions from the actual indexed repositories.
+- C(pp)
+- JavaScript
+- shell
+- swift
+- groovy
+- objective-c(pp)
+- ruby
+- scala
+- c#
 
 ### Code navigation
 
