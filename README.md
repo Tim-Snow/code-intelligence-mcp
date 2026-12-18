@@ -13,6 +13,7 @@ Designed for local development with Ollama, Qdrant and SQLite. No cloud embeddin
 - **Multiple languages** — TypeScript, TSX, Rust, Go, Java, Kotlin and Python.
 - **Local embeddings** — uses Ollama for embedding generation.
 - **Persistent indexes** — stores vector and lexical indexes locally.
+- **Test and build execution** — runs the project's own tests and builds, with structured failure entries and per-file coverage.
 - **MCP integration** — exposes code intelligence tools to compatible coding agents, including Cline.
 
 ## Architecture overview
@@ -181,6 +182,8 @@ qdrant:
 | `git.timeout` | Timeout in seconds per git tool invocation (default 30). |
 | `git.max_output_chars` | Maximum git output captured per tool call (default 20000). |
 | `filesystem.max_output_chars` | Maximum content returned by `read_file`/`read_files` per call (default 20000). |
+| `execution.timeout` | Timeout in seconds per test/build tool invocation (default 600). |
+| `execution.max_output_chars` | Maximum command output captured per execution tool call (default 100000). |
 
 The Qdrant server is shared by all projects; each project uses its own collision-resistant collection derived from its project name (a sanitized name plus a deterministic hash).
 
@@ -246,6 +249,20 @@ Read-only inspection of the project's git repository (requires git on `PATH` and
 | `git_branch_context` | Current branch, upstream and ahead/behind, all branches, recent commits. |
 
 All refs and paths are validated, output is bounded, and each invocation runs under a fixed timeout (configurable via the `git:` section of `indexing.yaml`).
+
+### Test and build execution
+
+Runs the project's own test and build tooling (requires the relevant toolchain on `PATH`; Python projects use the project's `.venv/bin/python` when present):
+
+| Tool | Purpose |
+| --- | --- |
+| `run_tests` | Run the project's test suite, optionally scoped to one test file. |
+| `run_test_for_file` | Run only the tests for one test file (path relative to the project root). |
+| `run_build` | Compile/build the project without running its tests. |
+| `get_test_failures` | Run the tests and return failing tests as structured entries (name, file, line, type, message). |
+| `get_coverage` | Run the Python test suite under coverage and report per-file line coverage (Python projects only; requires the `coverage` package). |
+
+The runner is detected from the project-root manifest (Cargo.toml, go.mod, Python project files, package.json, pom.xml or build.gradle). Commands run in the project root, are killed after the timeout, and output is bounded (configurable via the `execution:` section of `indexing.yaml`).
 
 ### Filesystem
 
@@ -441,14 +458,6 @@ The actual source tree may contain additional modules.
 - ruby
 - scala
 - c#
-
-### Test and build intelligence
-
-- `run_tests`
-- `run_test_for_file`
-- `run_build`
-- `get_test_failures`
-- `get_coverage`
 
 ### Documentation intelligence
 
