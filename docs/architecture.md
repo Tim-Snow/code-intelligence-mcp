@@ -309,6 +309,7 @@ Across processes, `locking.project_lock` takes an `flock` on `<index_path>/index
 
 - Reconciliation, `--full` and `--verify` hold it exclusively for the whole run, including embedding.
 - Each watcher file update holds it shared. If it is busy, the event is requeued without consuming a retry or blocking a worker.
+- In addition, `CodeVectorStore` holds an exclusive per-file `flock` under `<index_path>/locks/` for its `replace_file` and `delete_file` sequences (via `locking.file_lock`). Since shared project-lock holders (for example a watcher update and a manual incremental run) can overlap on the same file, the store itself serializes concurrent replacement of the *same* file across processes. The per-file lock lives in its own file, so it never conflicts with a shared `index.lock` hold, and writers of different files do not block each other.
 
 The lock coordinates writers only. Searches in the server can see a manual run's intermediate state. It does not cover configuration-driven removal of a project's collection, so do not remove, rename or repoint a project while indexing it manually. `flock` requires Linux and a local filesystem, and does not prioritize a waiting exclusive holder over new shared ones.
 

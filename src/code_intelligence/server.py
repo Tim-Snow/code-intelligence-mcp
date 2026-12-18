@@ -98,6 +98,7 @@ def initialize_project_index(
             collection_name=collection_name_for(name),
             dimensions=dimensions,
             timeout=qdrant_timeout,
+            index_path=index_path,
         )
 
         try:
