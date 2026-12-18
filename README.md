@@ -181,6 +181,10 @@ qdrant:
 | `qdrant.timeout` | Qdrant request timeout in seconds. |
 | `git.timeout` | Timeout in seconds per git tool invocation (default 30). |
 | `git.max_output_chars` | Maximum git output captured per tool call (default 20000). |
+| `commit_message.model` | Ollama chat model that reads the diff and writes the Conventional Commits message for `generate_conventional_commit_message`; unset or unreachable falls back to the built-in heuristic (named in `fallback_reason`). |
+| `commit_message.base_url` | Ollama endpoint for commit message drafting (default `http://localhost:11434`). |
+| `commit_message.timeout` | Request timeout in seconds for commit message drafting (default 60). |
+| `commit_message.max_diff_chars` | Maximum diff characters included in the commit message prompt (default 8000). |
 | `filesystem.max_output_chars` | Maximum content returned by `read_file`/`read_files` per call (default 20000). |
 | `execution.timeout` | Timeout in seconds per test/build tool invocation (default 600). |
 | `execution.max_output_chars` | Maximum command output captured per execution tool call (default 100000). |
@@ -247,6 +251,7 @@ Read-only inspection of the project's git repository (requires git on `PATH` and
 | `git_changed_files` | Files changed between two revisions, or a revision and the worktree (rename-aware). |
 | `git_commit_summary` | One commit: subject, body, author, date and file-level change statistics. |
 | `git_branch_context` | Current branch, upstream and ahead/behind, all branches, recent commits. |
+| `generate_conventional_commit_message` | Draft a Conventional Commits message from staged, unstaged or base changes (LLM-drafted, heuristic fallback); nothing is committed. |
 
 All refs and paths are validated, output is bounded, and each invocation runs under a fixed timeout (configurable via the `git:` section of `indexing.yaml`).
 
@@ -484,10 +489,6 @@ The actual source tree may contain additional modules.
 - Search SQL queries.
 - Run read-only queries.
 - Inspect query plans.
-
-### Git
-
-- `generate_conventional_commit_message`
 
 ### ComfyUI MCP
 

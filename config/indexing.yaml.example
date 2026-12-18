@@ -30,6 +30,16 @@ qdrant:
 #   timeout: 30            # seconds per git invocation
 #   max_output_chars: 20000 # bound on git output captured per tool call
 
+# Optional: chat model for the generate_conventional_commit_message tool. It reads the diff
+# and writes the Conventional Commits message. Without a model, with an
+# unreachable model, or with an unusable reply, the tool falls back to a
+# deterministic heuristic over the changeset (result.fallback_reason is
+# set; it is null when the model drafted the message).
+# commit_message:
+#   model: qwen2.5-coder:7b
+#   timeout: 60
+#   max_diff_chars: 8000
+
 # Optional
 # filesystem:
 #   max_output_chars: 20000 # Maximum content returned by `read_file`/`read_files` per call (default 20000). 
