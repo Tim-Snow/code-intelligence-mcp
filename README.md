@@ -226,6 +226,7 @@ Read-only navigation over the precomputed symbol-edge index (best-effort; treat 
 | `call_cycles` | Groups of symbols that call each other (mutual recursion). |
 | `graph_summary` | Bounded call/reference subgraph around a symbol, in both directions: the reached symbols and the edges between them. |
 | `data_flow` | Parameter and local-variable data flow inside one function: where each is used, passed as a call argument or returned. |
+| `dataflow_trace` | Trace a parameter or local variable forward through call boundaries: where it is passed as an argument, how it maps onto the callee's parameter (keyword, then position), and where it is used or returned inside the callee. |
 
 Search results are references to source code, not a replacement for reading the actual source files. Agents should inspect relevant code before making changes.
 
@@ -404,10 +405,6 @@ The actual source tree may contain additional modules.
 - scala
 - c#
 
-### Code navigation MCP
-
-- Cross-function data-flow analysis
-
 ### Test and build intelligence
 
 - `run_tests`
@@ -459,6 +456,7 @@ The actual source tree may contain additional modules.
 ### Orchestrator Agent Delegation
 
 - Task with goal, it creates plan, hands off to top candidate agents (code/asset/thinking)
+- Delegate to use free limits of claude/chatgpt/etc
 
 ### Containerise
 

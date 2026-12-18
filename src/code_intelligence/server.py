@@ -31,6 +31,7 @@ from code_intelligence.watcher import ProjectWatcher
 from code_intelligence.locking import project_lock
 from code_intelligence import navigation as nav
 from code_intelligence.chunking.flow import function_flows
+from code_intelligence import dataflow
 from code_intelligence.question_maintainer import QuestionMaintainer
 from code_intelligence.reconcile import reconcile_project
 
@@ -1250,6 +1251,61 @@ def data_flow(
         "truncated": truncated,
         "flows": flows,
     })
+
+
+@mcp.tool()
+def dataflow_trace(
+    symbol_id: str,
+    ctx: Context[AppContext],
+    variable: str | None = None,
+    max_depth: int = 3,
+    limit: int = 100,
+    project: str | None = None,
+) -> str:
+    """Trace a parameter or local variable forward through call boundaries.
+
+    Follows the variable where it is passed as a call argument, maps it onto
+    the callee's parameter (positionally or by keyword) and continues inside
+    the callee until the value is used, returned, or the callee cannot be
+    resolved or mapped.
+
+    ``symbol_id`` is a symbol ID from search or symbol tools (project-scoped
+    when a project is given); ``variable`` is the parameter or local name to
+    follow. ``max_depth`` bounds how many call hops to follow (1-10, default
+    3); ``limit`` bounds the number of trace steps (default 100, cap 500).
+    ``project`` is required only when multiple projects are registered.
+
+    Read-only and best-effort: callee resolution is name-based (same-file
+    definitions preferred, alternates flagged ``ambiguous``) and variables in
+    composite expressions are reported ``unmapped``. The result carries a
+    ``truncated`` flag when a bound cut off the trace.
+    """
+    state = ctx.request_context.lifespan_context
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+        try:
+            result = dataflow.trace_data_flow(
+                runtime.lexical_store,
+                runtime.name,
+                runtime.root,
+                symbol_id,
+                variable,
+                max_depth,
+                limit,
+            )
+        except ValueError as exc:
+            return json_result(
+                {
+                    "project": runtime.name,
+                    "symbol_id": symbol_id,
+                    "variable": variable,
+                    "error": str(exc),
+                }
+            )
+    return json_result({"project": runtime.name, **result})
 
 
 @mcp.tool()
