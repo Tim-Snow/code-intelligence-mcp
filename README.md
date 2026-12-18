@@ -94,6 +94,13 @@ Install the project and development dependencies:
 pip install -e ".[dev]"
 ```
 
+Copy the example configuration files and edit them to match your setup:
+
+```bash
+cp config/projects.yaml.example config/projects.yaml
+cp config/indexing.yaml.example config/indexing.yaml
+```
+
 Pull the embedding model:
 
 ```bash
@@ -143,9 +150,9 @@ The server periodically reconciles project configuration changes. Newly enabled 
 
 ### Indexing configuration
 
-Embedding settings are configured in `config/indexing.yaml`.
+Embedding settings are configured in `config/indexing.yaml` (copy from `config/indexing.yaml.example` and edit).
 
-Current configuration:
+Example configuration:
 
 ```yaml
 embedding:
@@ -353,8 +360,10 @@ For useful numbers:
 code-intelligence/
 ├── compose.yaml
 ├── config/
-│   ├── projects.yaml
-│   └── indexing.yaml
+│   ├── projects.yaml.example
+│   ├── projects.yaml       (local, gitignored)
+│   ├── indexing.yaml.example
+│   └── indexing.yaml       (local, gitignored)
 ├── data/
 │   ├── indexes/
 │   └── qdrant/
