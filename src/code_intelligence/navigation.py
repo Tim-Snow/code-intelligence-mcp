@@ -16,6 +16,7 @@ that indexing writes (see :mod:`code_intelligence.chunking.edges`):
 * :func:`entry_points` -- call-graph entry points (nothing calls them).
 * :func:`hotspots` -- the most-referenced symbols or files.
 * :func:`call_cycles` -- strongly connected symbol sets (mutual recursion).
+* :func:`graph_summary` -- a bounded call/reference subgraph around a symbol.
 
 Every function takes the lexical store and project name explicitly so it is
 independent of the MCP server and easy to test against an in-memory store.
@@ -510,4 +511,117 @@ def call_cycles(store: LexicalStore, project: str, limit: int = 20) -> dict:
         "count": min(len(cycles), limit),
         "truncated": len(cycles) > limit,
         "cycles": cycles[:limit],
+    }
+
+
+def graph_summary(
+    store: LexicalStore,
+    project: str,
+    symbol_name: str,
+    max_depth: int = 2,
+    limit: int = 100,
+) -> dict:
+    """Export a bounded call/reference subgraph centered on ``symbol_name``.
+
+    Walks attributed call and reference edges in both directions (what calls
+    the symbol and what it calls) for up to ``max_depth`` hops (1 to 10) and
+    returns the reached symbol names plus the directed edges between them.
+    Node growth is capped at ``limit`` (bounded by 1000); ``truncated`` is
+    true when the cap or the hop bound cut the walk short.
+
+    Returns ``{"symbol_name", "max_depth", "node_count", "edge_count",
+    "truncated", "nodes", "edges"}`` where each node is
+    ``{"name", "files", "kind"}`` (definitions, when indexed) and each edge
+    is ``{"src", "dst", "edge_type"}``.
+    """
+
+    max_depth = max(1, min(int(max_depth), 10))
+    limit = max(1, min(limit, 1000))
+
+    nodes: set[str] = {symbol_name}
+    seen = {symbol_name}
+    frontier = {symbol_name}
+    edges: dict[tuple[str, str, str], dict] = {}
+    truncated = False
+
+    for depth in range(max_depth):
+        if not frontier:
+            break
+        is_last_hop = depth == max_depth - 1
+        placeholders = ", ".join("?" for _ in frontier)
+        outbound = store.fetchall(
+            "SELECT DISTINCT src_symbol, dst_name, edge_type FROM symbol_edges "
+            "WHERE project = ? AND src_symbol IS NOT NULL "
+            f"AND src_symbol IN ({placeholders}) AND edge_type IN ('call', 'reference')",
+            (project, *sorted(frontier)),
+        )
+        inbound = store.fetchall(
+            "SELECT DISTINCT src_symbol, dst_name, edge_type FROM symbol_edges "
+            "WHERE project = ? AND src_symbol IS NOT NULL "
+            f"AND dst_name IN ({placeholders}) AND edge_type IN ('call', 'reference')",
+            (project, *sorted(frontier)),
+        )
+
+        fresh: set[str] = set()
+        for src, dst, edge_type in [*outbound, *inbound]:
+            key = (src, dst, edge_type)
+            if key in edges:
+                continue
+            edges[key] = {"src": src, "dst": dst, "edge_type": edge_type}
+            fresh.update((src, dst))
+
+        fresh -= seen
+        if fresh:
+            room = limit - len(nodes)
+            if room <= 0:
+                truncated = True
+                break
+            admit = set(sorted(fresh)[:room])
+            if len(fresh) > room:
+                truncated = True
+            if is_last_hop and admit:
+                # New nodes appeared on the final hop, so further symbols
+                # are reachable beyond the bound.
+                truncated = True
+            nodes |= admit
+            seen |= admit
+            frontier = admit
+        else:
+            frontier = set()
+
+    node_rows = store.fetchall(
+        "SELECT DISTINCT symbol_name, file_path, symbol_kind FROM code_chunks_fts "
+        "WHERE project = ? AND symbol_name IN ({})".format(
+            ", ".join("?" for _ in nodes)
+        ),
+        (project, *sorted(nodes)),
+    )
+    definitions: dict[str, dict] = {}
+    for name, file_path, kind in node_rows:
+        entry = definitions.setdefault(
+            name, {"name": name, "files": set(), "kind": kind}
+        )
+        entry["files"].add(file_path)
+        if not entry["kind"]:
+            entry["kind"] = kind
+
+    node_list = []
+    for name in sorted(nodes, key=lambda n: (n != symbol_name, n)):
+        entry = definitions.get(name, {"name": name, "files": set(), "kind": None})
+        node_list.append(
+            {
+                "name": name,
+                "files": sorted(entry["files"]),
+                "kind": entry["kind"],
+            }
+        )
+
+    return {
+        "symbol_name": symbol_name,
+        "max_depth": max_depth,
+        "node_count": len(node_list),
+        "edge_count": len(edges),
+        "truncated": truncated,
+        "nodes": node_list,
+        "edges": list(edges.values()),
     }

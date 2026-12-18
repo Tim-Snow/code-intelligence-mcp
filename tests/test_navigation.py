@@ -395,3 +395,79 @@ def test_graph_queries_empty_project(tmp_path):
     assert result["cycles"] == []
     assert result["truncated"] is False
     db.close()
+
+
+@pytest.fixture
+def subgraph_store(tmp_path):
+    """Attributed call chain: main -> run -> helper -> base, worker -> helper."""
+    db = LexicalStore(tmp_path / "lexical.db")
+    db.replace_file(PROJECT, "core.py", [
+        _chunk("core.py", "base", "function", 1, 2),
+        _chunk("core.py", "helper", "function", 3, 6),
+    ])
+    db.replace_file(PROJECT, "app.py", [
+        _chunk("app.py", "run", "function", 1, 3),
+        _chunk("app.py", "main", "function", 4, 6),
+    ])
+    db.replace_file(PROJECT, "worker.py", [_chunk("worker.py", "worker", "function", 1, 3)])
+    db.replace_file_edges(
+        PROJECT, "core.py",
+        [EdgeStub("core.py", 5, "base", "call", symbol="helper")],
+        [],
+    )
+    db.replace_file_edges(
+        PROJECT, "app.py",
+        [
+            EdgeStub("app.py", 2, "helper", "call", symbol="run"),
+            EdgeStub("app.py", 5, "run", "call", symbol="main"),
+        ],
+        [],
+    )
+    db.replace_file_edges(
+        PROJECT, "worker.py",
+        [EdgeStub("worker.py", 2, "helper", "call", symbol="worker")],
+        [],
+    )
+    yield db
+    db.close()
+
+
+def test_graph_summary_bidirectional(subgraph_store):
+    result = nav.graph_summary(subgraph_store, PROJECT, "helper", max_depth=4)
+    names = {n["name"] for n in result["nodes"]}
+    assert names == {"helper", "base", "run", "worker", "main"}
+    pairs = {(e["src"], e["dst"]) for e in result["edges"]}
+    assert {
+        ("helper", "base"),
+        ("run", "helper"),
+        ("main", "run"),
+        ("worker", "helper"),
+    } <= pairs
+    # The graph was fully explored before the hop bound, so nothing cut off.
+    assert result["truncated"] is False
+    helper = next(n for n in result["nodes"] if n["name"] == "helper")
+    assert helper["files"] == ["core.py"]
+    assert helper["kind"] == "function"
+    assert result["nodes"][0]["name"] == "helper"
+
+
+def test_graph_summary_depth_cutoff_is_truncated(subgraph_store):
+    result = nav.graph_summary(subgraph_store, PROJECT, "helper", max_depth=2)
+    # ``main`` is one hop beyond the bound: the walk was still growing.
+    assert result["truncated"] is True
+    assert "main" in {n["name"] for n in result["nodes"]}
+
+
+def test_graph_summary_node_limit(subgraph_store):
+    result = nav.graph_summary(subgraph_store, PROJECT, "helper", max_depth=3, limit=2)
+    names = {n["name"] for n in result["nodes"]}
+    assert "helper" in names
+    assert len(names) == 2
+    assert result["truncated"] is True
+
+
+def test_graph_summary_unknown_symbol(subgraph_store):
+    result = nav.graph_summary(subgraph_store, PROJECT, "ghost", max_depth=3)
+    assert [n["name"] for n in result["nodes"]] == ["ghost"]
+    assert result["edges"] == []
+    assert result["truncated"] is False

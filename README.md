@@ -224,6 +224,8 @@ Read-only navigation over the precomputed symbol-edge index (best-effort; treat 
 | `entry_points` | Symbols or files with no incoming calls: graph entry points (CLI, `main`, tests). |
 | `hotspots` | Most-referenced symbols by incoming call and reference edges. |
 | `call_cycles` | Groups of symbols that call each other (mutual recursion). |
+| `graph_summary` | Bounded call/reference subgraph around a symbol, in both directions: the reached symbols and the edges between them. |
+| `data_flow` | Parameter and local-variable data flow inside one function: where each is used, passed as a call argument or returned. |
 
 Search results are references to source code, not a replacement for reading the actual source files. Agents should inspect relevant code before making changes.
 
@@ -402,11 +404,9 @@ The actual source tree may contain additional modules.
 - scala
 - c#
 
-### Code navigation
+### Code navigation MCP
 
-Symbol-edge navigation is available: `callers`, `callees`, `references_in`, `references_out`, `importers`, `importees`, `trace_symbol`, `explain_module`, `impact`, `entry_points`, `hotspots` and `call_cycles`. Remaining:
-
-- Deeper call-graph and data-flow analysis
+- Cross-function data-flow analysis
 
 ### Test and build intelligence
 
@@ -455,6 +455,21 @@ Symbol-edge navigation is available: `callers`, `callees`, `references_in`, `ref
 ### ComfyUI MCP
 
 - Generate assets
+
+### Orchestrator Agent Delegation
+
+- Task with goal, it creates plan, hands off to top candidate agents (code/asset/thinking)
+
+### Containerise
+
+- replicate host
+- safe command execution
+- command safety evaluation
+
+### Tech debt
+
+- languages array in projects.yaml should not be required
+- index_path in projects.yaml should not be required
 
 ## Design direction
 
