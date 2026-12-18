@@ -178,6 +178,8 @@ qdrant:
 | `timeout` | Embedding request timeout in seconds. |
 | `qdrant.url` | Standalone Qdrant server endpoint (see `compose.yaml`). |
 | `qdrant.timeout` | Qdrant request timeout in seconds. |
+| `git.timeout` | Timeout in seconds per git tool invocation (default 30). |
+| `git.max_output_chars` | Maximum git output captured per tool call (default 20000). |
 
 The Qdrant server is shared by all projects; each project uses its own collision-resistant collection derived from its project name (a sanitized name plus a deterministic hash).
 
@@ -227,6 +229,22 @@ Read-only navigation over the precomputed symbol-edge index (best-effort; treat 
 | `graph_summary` | Bounded call/reference subgraph around a symbol, in both directions: the reached symbols and the edges between them. |
 | `data_flow` | Parameter and local-variable data flow inside one function: where each is used, passed as a call argument or returned. |
 | `dataflow_trace` | Trace a parameter or local variable forward through call boundaries: where it is passed as an argument, how it maps onto the callee's parameter (keyword, then position), and where it is used or returned inside the callee. |
+
+### Git intelligence
+
+Read-only inspection of the project's git repository (requires git on `PATH` and a repository at the project root):
+
+| Tool | Purpose |
+| --- | --- |
+| `git_status` | Current branch and changed files: staged, unstaged and untracked. |
+| `git_diff` | Unified diff of the worktree or index, or between two revisions. |
+| `git_log` | Recent commits with author and date; optionally scoped to a file. |
+| `git_blame` | Per-line commit attribution for a file, collapsed into runs. |
+| `git_changed_files` | Files changed between two revisions, or a revision and the worktree (rename-aware). |
+| `git_commit_summary` | One commit: subject, body, author, date and file-level change statistics. |
+| `git_branch_context` | Current branch, upstream and ahead/behind, all branches, recent commits. |
+
+All refs and paths are validated, output is bounded, and each invocation runs under a fixed timeout (configurable via the `git:` section of `indexing.yaml`).
 
 Search results are references to source code, not a replacement for reading the actual source files. Agents should inspect relevant code before making changes.
 
@@ -413,16 +431,6 @@ The actual source tree may contain additional modules.
 - `get_test_failures`
 - `get_coverage`
 
-### Git intelligence
-
-- `git_status`
-- `git_diff`
-- `git_log`
-- `git_blame`
-- `git_changed_files`
-- `git_commit_summary`
-- `git_branch_context`
-
 ### Documentation intelligence
 
 - Index README files, Markdown, ADRs, API specifications and design notes.
@@ -448,6 +456,21 @@ The actual source tree may contain additional modules.
 - Search SQL queries.
 - Run read-only queries.
 - Inspect query plans.
+
+### Filesystem MCP
+
+- `list_directory`: List directory contents, with optional recursion
+- `read_file`: Read a file, with line ranges
+- `read_files`: Read multiple files in one request
+- `get_file_info`: Size, timestamps, type
+- `find_files`: Glob-based file discovery
+- `search_text`: Exact text/regex search
+- `get_directory_tree`: Bounded directory tree
+- `file_exists`: Check paths
+- `get_project_roots`: List registered projects and their roots
+
+
+- `generate_conventional_commit_message`
 
 ### ComfyUI MCP
 

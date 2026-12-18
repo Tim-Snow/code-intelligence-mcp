@@ -1,0 +1,262 @@
+"""Unit tests for the read-only git intelligence queries. Runs without Qdrant/Ollama."""
+
+import subprocess
+
+import pytest
+
+from code_intelligence import git as gitops
+from code_intelligence.git import GitError
+
+
+def _run(root, *args):
+    subprocess.run(
+        ["git", *args], cwd=str(root), check=True, capture_output=True
+    )
+
+
+@pytest.fixture
+def repo(tmp_path):
+    """A three-commit repo with a dirty worktree.
+
+    commit 1 (HEAD~2): a.py created (2 lines).
+    commit 2 (HEAD~1): a.py line 2 changed, b.py added.
+    commit 3 (HEAD):   b.py renamed to c.py and tweaked.
+
+    Worktree vs HEAD: a.py modified (unstaged), c.py deleted (unstaged),
+    d.py added (staged), u.py untracked.
+    """
+    root = tmp_path / "repo"
+    root.mkdir()
+    _run(root, "init", "-q", "-b", "main")
+    _run(root, "config", "user.name", "Test User")
+    _run(root, "config", "user.email", "test@example.com")
+
+    (root / "a.py").write_text("def one():\n    return 1\n")
+    _run(root, "add", "-A")
+    _run(root, "commit", "-q", "-m", "initial commit")
+
+    (root / "a.py").write_text("def one():\n    return 2\n")
+    (root / "b.py").write_text("def two():\n    value = 2\n    return value\n")
+    _run(root, "add", "-A")
+    _run(root, "commit", "-q", "-m", "second commit")
+
+    (root / "b.py").rename(root / "c.py")
+    (root / "c.py").write_text("def two():\n    value = 3\n    return value\n")
+    _run(root, "add", "-A")
+    _run(root, "commit", "-q", "-m", "rename and tweak")
+
+    (root / "a.py").write_text("def one():\n    return 99\n")
+    (root / "c.py").unlink()
+    (root / "d.py").write_text("def four():\n    return 4\n")
+    _run(root, "add", "d.py")
+    (root / "u.py").write_text("def five():\n    return 5\n")
+    return root
+
+
+def test_status(repo):
+    result = gitops.status(repo)
+    assert result["branch"] == "main"
+    by_path = {f["path"]: f["status"] for f in result["files"]}
+    assert by_path["a.py"] == " M"
+    assert by_path["d.py"] == "A "
+    assert by_path["c.py"] == " D"
+    assert by_path["u.py"] == "??"
+    assert result["counts"] == {"staged": 1, "unstaged": 2, "untracked": 1}
+    assert result["truncated"] is False
+
+
+def test_status_excludes_untracked(repo):
+    result = gitops.status(repo, untracked=False)
+    assert all(f["status"] != "??" for f in result["files"])
+    assert result["counts"]["untracked"] == 0
+
+
+def test_diff_worktree(repo):
+    result = gitops.diff(repo)
+    assert "return 99" in result["diff"]
+    assert result["staged"] is False
+
+
+def test_diff_staged(repo):
+    result = gitops.diff(repo, staged=True)
+    assert "def four" in result["diff"]
+    assert "return 99" not in result["diff"]
+    assert result["staged"] is True
+
+
+def test_diff_base(repo):
+    result = gitops.diff(repo, base="HEAD~1", file_path="a.py")
+    assert "return 2" in result["diff"]
+    assert "return 99" in result["diff"]
+    assert result["staged"] is False
+
+
+def test_diff_staged_and_base_rejected(repo):
+    with pytest.raises(GitError, match="mutually exclusive"):
+        gitops.diff(repo, staged=True, base="HEAD")
+
+
+def test_diff_truncation(repo):
+    result = gitops.diff(repo, max_output_chars=10)
+    assert result["truncated"] is True
+    assert len(result["diff"]) <= 10
+
+
+def test_log(repo):
+    result = gitops.log(repo)
+    subjects = [c["subject"] for c in result["commits"]]
+    assert subjects == ["rename and tweak", "second commit", "initial commit"]
+    assert result["commits"][0]["author"] == "Test User"
+    assert result["commits"][0]["email"] == "test@example.com"
+    assert len(result["commits"][0]["parents"]) == 1
+    assert result["commits"][-1]["parents"] == []
+    assert result["count"] == 3
+
+
+def test_log_file_filter(repo):
+    result = gitops.log(repo, file_path="a.py")
+    assert [c["subject"] for c in result["commits"]] == [
+        "second commit",
+        "initial commit",
+    ]
+
+
+def test_log_limit(repo):
+    result = gitops.log(repo, n=1)
+    assert result["count"] == 1
+    assert result["requested"] == 1
+
+
+def test_blame(repo):
+    result = gitops.blame(repo, file_path="a.py")
+    runs = result["runs"]
+    assert [r["start_line"] for r in runs] == [1, 2]
+    assert [r["end_line"] for r in runs] == [1, 2]
+    assert runs[0]["summary"] == "initial commit"
+    assert runs[1]["summary"] == "second commit"
+    assert runs[0]["author"] == "Test User"
+
+
+def test_blame_range(repo):
+    result = gitops.blame(repo, file_path="a.py", start_line=2, end_line=2)
+    assert len(result["runs"]) == 1
+    assert result["runs"][0]["start_line"] == 2
+
+
+def test_blame_invalid_range(repo):
+    with pytest.raises(GitError, match="start_line and end_line"):
+        gitops.blame(repo, file_path="a.py", start_line=1)
+
+
+def test_blame_missing_file(repo):
+    with pytest.raises(GitError):
+        gitops.blame(repo, file_path="nope.py")
+
+
+def test_changed_files_worktree(repo):
+    result = gitops.changed_files(repo, base="HEAD")
+    codes = {f["path"]: f["status"] for f in result["files"]}
+    assert codes == {"a.py": "M", "c.py": "D", "d.py": "A"}
+    # u.py is untracked, so it is not part of the index comparison.
+    assert "u.py" not in codes
+
+
+def test_changed_files_between(repo):
+    result = gitops.changed_files(repo, base="HEAD~1", head="HEAD")
+    files = {f["path"]: f for f in result["files"]}
+    assert set(files) == {"c.py"}
+    assert files["c.py"]["status"] == "R"
+    assert files["c.py"]["old_path"] == "b.py"
+
+
+def test_changed_files_bad_ref(repo):
+    with pytest.raises(GitError, match="Unknown git revision"):
+        gitops.changed_files(repo, base="no-such-branch")
+
+
+def test_commit_summary(repo):
+    result = gitops.commit_summary(repo, revision="HEAD~1")
+    assert result["subject"] == "second commit"
+    assert result["author"] == "Test User"
+    assert result["files_changed"] == 2
+    assert result["insertions"] == 4
+    assert result["deletions"] == 1
+    by_path = {f["path"]: f for f in result["files"]}
+    assert by_path["a.py"] == {"path": "a.py", "insertions": 1, "deletions": 1}
+    assert by_path["b.py"] == {"path": "b.py", "insertions": 3, "deletions": 0}
+
+
+def test_commit_summary_root(repo):
+    result = gitops.commit_summary(repo, revision="HEAD~2")
+    assert result["subject"] == "initial commit"
+    assert result["files_changed"] == 1
+    assert result["insertions"] == 2
+
+
+def test_commit_summary_body(repo):
+    (repo / "note.txt").write_text("note\n")
+    _run(repo, "add", "note.txt")
+    _run(repo, "commit", "-q", "-m", "add note", "-m", "second paragraph")
+    result = gitops.commit_summary(repo, revision="HEAD")
+    assert result["subject"] == "add note"
+    assert result["body"].strip() == "second paragraph"
+
+
+def test_branch_context(repo):
+    result = gitops.branch_context(repo)
+    assert result["branch"] == "main"
+    assert result["upstream"] is None
+    assert "main" in [b["name"] for b in result["branches"]]
+    assert result["recent_commits"][0]["subject"] == "rename and tweak"
+    assert result["truncated"] is False
+
+
+def test_branch_context_upstream(repo):
+    _run(repo, "branch", "tracking", "HEAD~2")
+    _run(repo, "remote", "add", "origin", "/tmp/nonexistent-origin")
+    _run(repo, "symbolic-ref", "refs/remotes/origin/tracking", "refs/heads/tracking")
+    _run(repo, "config", "branch.main.remote", "origin")
+    _run(repo, "config", "branch.main.merge", "refs/heads/tracking")
+    result = gitops.branch_context(repo)
+    assert result["upstream"] == "origin/tracking"
+    assert result["ahead"] == 2
+    assert result["behind"] == 0
+    main = next(b for b in result["branches"] if b["name"] == "main")
+    assert main["upstream"] == "origin/tracking"
+    assert main["ahead"] == 2
+
+
+def test_path_traversal_rejected(repo):
+    with pytest.raises(GitError, match="relative"):
+        gitops.diff(repo, file_path="../outside")
+
+
+def test_absolute_path_rejected(repo):
+    with pytest.raises(GitError):
+        gitops.blame(repo, file_path="/etc/passwd")
+
+
+def test_dashed_ref_rejected(repo):
+    with pytest.raises(GitError, match="Invalid git revision"):
+        gitops.diff(repo, base="-u")
+
+
+def test_unknown_ref_rejected(repo):
+    with pytest.raises(GitError, match="Unknown git revision"):
+        gitops.commit_summary(repo, revision="does-not-exist")
+
+
+def test_non_repository(tmp_path):
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    with pytest.raises(GitError, match="not a git repository"):
+        gitops.status(plain)
+
+
+def test_timeout_maps_to_git_error(repo, monkeypatch):
+    def boom(*args, **kwargs):
+        raise subprocess.TimeoutExpired(cmd="git", timeout=1)
+
+    monkeypatch.setattr(gitops.subprocess, "run", boom)
+    with pytest.raises(GitError, match="timed out"):
+        gitops.status(repo, timeout=1)
