@@ -1,3 +1,5 @@
+import threading
+
 import pytest
 
 from code_intelligence.chunking.ast import CodeChunk
@@ -418,4 +420,81 @@ def test_vector_file_records_and_reset(qdrant_available):
         assert store.count() == 0
     finally:
         store.client.delete_collection(store.collection_name)
+        store.close()
+
+
+def test_vector_replace_file_serializes_concurrent_writers(qdrant_available, tmp_path):
+    """Two threads replacing the same file must leave exactly one version.
+
+    The upsert-then-delete sequence in ``replace_file`` can interleave and
+    leave mixed or duplicated points unless writers of the same file are
+    serialized. The store's per-file write lock must guarantee that.
+    """
+    import uuid
+
+    collection_name = f"test_concurrent_{uuid.uuid4().hex[:8]}"
+    store = CodeVectorStore(
+        url=QDRANT_URL,
+        collection_name=collection_name,
+        dimensions=3,
+        index_path=tmp_path / "index",
+    )
+
+    try:
+        def writer_chunks(writer: int):
+            return [
+                make_embedded_chunk(
+                    f"writer-{writer}-{i}",
+                    "src/example.py",
+                    f"writer{writer}_chunk_{i}",
+                    [float(i), float(writer), 0.0],
+                )
+                for i in range(10)
+            ]
+
+        versions = {
+            writer: {
+                chunk.chunk.symbol_id for chunk in writer_chunks(writer)
+            }
+            for writer in (1, 2)
+        }
+
+        rounds = 8
+
+        for _ in range(rounds):
+            barrier = threading.Barrier(2)
+
+            def worker(writer: int) -> None:
+                barrier.wait()
+                store.replace_file(
+                    "test-project",
+                    "src/example.py",
+                    writer_chunks(writer),
+                )
+
+            threads = [
+                threading.Thread(target=worker, args=(writer,))
+                for writer in (1, 2)
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+
+            assert store.count() == len(next(iter(versions.values())))
+
+            records, _ = store.client.scroll(
+                collection_name=collection_name,
+                scroll_filter=None,
+                limit=20,
+                with_payload=True,
+                with_vectors=False,
+            )
+            symbols = {record.payload["symbol_id"] for record in records}
+
+            # Exactly one writer's complete chunk set survives: no mixed
+            # versions, no leftover points from the other writer.
+            assert symbols in versions.values(), symbols
+    finally:
+        store.client.delete_collection(collection_name)
         store.close()

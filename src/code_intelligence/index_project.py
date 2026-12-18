@@ -108,6 +108,7 @@ def main():
                 collection_name=collection_name_for(project_name),
                 dimensions=dimensions,
                 timeout=qdrant_timeout,
+                index_path=storage_path,
             )
 
             if args.verify:

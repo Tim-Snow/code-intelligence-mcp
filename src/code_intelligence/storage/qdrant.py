@@ -1,13 +1,16 @@
+from contextlib import nullcontext
 from dataclasses import replace
 import hashlib
 import re
 import uuid
+from pathlib import Path
 
 import httpx
 from qdrant_client import QdrantClient, models
 from qdrant_client.http.exceptions import ApiException, ResponseHandlingException
 
 from code_intelligence.embedding import EmbeddedChunk
+from code_intelligence.locking import file_lock
 
 DEFAULT_COLLECTION_NAME = "code_chunks"
 COLLECTION_NAME_HASH_LENGTH = 12
@@ -96,11 +99,18 @@ class CodeVectorStore:
         collection_name: str = DEFAULT_COLLECTION_NAME,
         dimensions: int = 2560,
         timeout: int = 60,
+        index_path: Path | None = None,
     ):
         self.url = url
         self.collection_name = collection_name
         self.dimensions = dimensions
         self.timeout = timeout
+
+        # Directory holding the per-file writer locks. Set so the store
+        # serializes concurrent replace/delete of the same file itself
+        # (see ``locking.file_lock``). Without it, callers must keep
+        # serializing file writes through ``locking.project_lock``.
+        self.index_path = Path(index_path) if index_path is not None else None
 
         self.client = QdrantClient(
             url=url,
@@ -222,25 +232,43 @@ class CodeVectorStore:
         )
         
         
+    def _file_write_lock(self, project: str, file_path: str):
+        """Serialize writers of one (project, file) pair.
+
+        Uses ``locking.file_lock`` when the store was constructed with an
+        ``index_path``; otherwise a no-op, keeping the store usable by
+        callers that serialize file writes themselves.
+        """
+        if self.index_path is None:
+            return nullcontext()
+        return file_lock(self.index_path, f"{project}\x1f{file_path}")
+
     def delete_file(self, project: str, file_path: str):
-        self.client.delete(
-            collection_name=self.collection_name,
-            points_selector=models.FilterSelector(
-                filter=models.Filter(
-                    must=[
-                        models.FieldCondition(
-                            key="project",
-                            match=models.MatchValue(value=project),
-                        ),
-                        models.FieldCondition(
-                            key="file_path",
-                            match=models.MatchValue(value=file_path),
-                        ),
-                    ]
-                )
-            ),
-            wait=True,
-        )
+        """Remove all points for one file.
+
+        Held under the per-file write lock, so a concurrent
+        ``replace_file`` for the same file cannot re-add points behind
+        this delete.
+        """
+        with self._file_write_lock(project, file_path):
+            self.client.delete(
+                collection_name=self.collection_name,
+                points_selector=models.FilterSelector(
+                    filter=models.Filter(
+                        must=[
+                            models.FieldCondition(
+                                key="project",
+                                match=models.MatchValue(value=project),
+                            ),
+                            models.FieldCondition(
+                                key="file_path",
+                                match=models.MatchValue(value=file_path),
+                            ),
+                        ]
+                    )
+                ),
+                wait=True,
+            )
 
 
     def delete_project(self, project: str):
@@ -264,12 +292,18 @@ class CodeVectorStore:
     def replace_file(self, project: str, file_path: str, embedded_chunks: list[EmbeddedChunk]):
         """Replace all index points for one file.
 
-        Concurrency note: this is an upsert-then-delete sequence and is
-        not atomic. If two writers replace the same file simultaneously,
-        each may delete the points the other just wrote. This module takes
-        no locks; callers serialize through ``locking.project_lock`` and
-        the watcher's per-file locks.
+        The upsert-then-delete sequence is not atomic in Qdrant, so the
+        store holds its per-file write lock (``locking.file_lock``) for
+        the whole sequence when it was constructed with an ``index_path``:
+        two writers of the same file are serialized and can no longer
+        delete each other's points. Writers of different files still
+        overlap. Without an ``index_path``, callers must serialize file
+        writes themselves (e.g. through ``locking.project_lock``).
         """
+        with self._file_write_lock(project, file_path):
+            self._replace_file(project, file_path, embedded_chunks)
+
+    def _replace_file(self, project: str, file_path: str, embedded_chunks: list[EmbeddedChunk]):
         new_ids = set()
 
         for item in embedded_chunks:
