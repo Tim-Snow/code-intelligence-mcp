@@ -32,6 +32,8 @@ from code_intelligence.locking import project_lock
 from code_intelligence import navigation as nav
 from code_intelligence.chunking.flow import function_flows
 from code_intelligence import dataflow
+from code_intelligence import git as gitops
+from code_intelligence.git import GitError
 from code_intelligence.question_maintainer import QuestionMaintainer
 from code_intelligence.reconcile import reconcile_project
 
@@ -153,6 +155,8 @@ class AppContext:
     configured_projects: dict[str, dict] = field(default_factory=dict)
     watcher: ProjectWatcher | None = None
     lexical_weight: float = 1.0
+    git_timeout: int = gitops.DEFAULT_TIMEOUT
+    git_max_output_chars: int = gitops.DEFAULT_MAX_OUTPUT_CHARS
 
 
 def json_result(data: Any) -> str:
@@ -468,6 +472,12 @@ async def app_lifespan(
     qdrant_url = qdrant_config.get("url", "http://localhost:6333")
     qdrant_timeout = int(qdrant_config.get("timeout", 60))
 
+    git_settings = indexing.get("git") or {}
+    git_timeout = int(git_settings.get("timeout", gitops.DEFAULT_TIMEOUT))
+    git_max_output_chars = int(
+        git_settings.get("max_output_chars", gitops.DEFAULT_MAX_OUTPUT_CHARS)
+    )
+
     embedding = OllamaEmbedder(
         base_url=indexing_config["base_url"],
         model=indexing_config["model"],
@@ -516,6 +526,8 @@ async def app_lifespan(
             lexical_weight=float(
                 (indexing.get("retrieval") or {}).get("lexical_weight", 1.0)
             ),
+            git_timeout=git_timeout,
+            git_max_output_chars=git_max_output_chars,
         )
 
         watcher = ProjectWatcher(state)
@@ -1548,6 +1560,236 @@ def index_status(
         "projects": output,
     })
 
+
+@mcp.tool()
+async def git_status(
+    ctx: Context[AppContext],
+    untracked: bool = True,
+    limit: int = 200,
+    project: str | None = None,
+) -> str:
+    """Show working-tree status: branch, upstream tracking and changed files."""
+
+    state = ctx.request_context.lifespan_context
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+        try:
+            result = await asyncio.to_thread(
+                gitops.status,
+                runtime.root,
+                untracked=untracked,
+                limit=limit,
+                timeout=state.git_timeout,
+                max_output_chars=state.git_max_output_chars,
+            )
+        except GitError as exc:
+            return json_result({"error": str(exc), "project": runtime.name})
+
+    return json_result({"project": runtime.name, **result})
+
+
+@mcp.tool()
+async def git_diff(
+    ctx: Context[AppContext],
+    file_path: str | None = None,
+    staged: bool = False,
+    base: str | None = None,
+    project: str | None = None,
+) -> str:
+    """Show a unified diff of the worktree, the index, or against a revision."""
+
+    state = ctx.request_context.lifespan_context
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+        try:
+            result = await asyncio.to_thread(
+                gitops.diff,
+                runtime.root,
+                file_path=file_path,
+                staged=staged,
+                base=base,
+                timeout=state.git_timeout,
+                max_output_chars=state.git_max_output_chars,
+            )
+        except GitError as exc:
+            return json_result({"error": str(exc), "project": runtime.name})
+
+    return json_result({"project": runtime.name, **result})
+
+
+@mcp.tool()
+async def git_log(
+    ctx: Context[AppContext],
+    n: int = 20,
+    file_path: str | None = None,
+    since: str | None = None,
+    project: str | None = None,
+) -> str:
+    """List recent commits, optionally restricted to one file path."""
+
+    state = ctx.request_context.lifespan_context
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+        try:
+            result = await asyncio.to_thread(
+                gitops.log,
+                runtime.root,
+                n=n,
+                file_path=file_path,
+                since=since,
+                timeout=state.git_timeout,
+                max_output_chars=state.git_max_output_chars,
+            )
+        except GitError as exc:
+            return json_result({"error": str(exc), "project": runtime.name})
+
+    return json_result({"project": runtime.name, **result})
+
+
+
+@mcp.tool()
+async def git_blame(
+    ctx: Context[AppContext],
+    file_path: str,
+    revision: str = "HEAD",
+    start_line: int | None = None,
+    end_line: int | None = None,
+    limit: int = 200,
+    project: str | None = None,
+) -> str:
+    """Show per-line commit attribution for a file, collapsed into runs."""
+
+    state = ctx.request_context.lifespan_context
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+        try:
+            result = await asyncio.to_thread(
+                gitops.blame,
+                runtime.root,
+                file_path=file_path,
+                revision=revision,
+                start_line=start_line,
+                end_line=end_line,
+                limit=limit,
+                timeout=state.git_timeout,
+                max_output_chars=state.git_max_output_chars,
+            )
+        except GitError as exc:
+            return json_result({"error": str(exc), "project": runtime.name})
+
+    return json_result({"project": runtime.name, **result})
+
+
+@mcp.tool()
+async def git_changed_files(
+    ctx: Context[AppContext],
+    base: str,
+    head: str | None = None,
+    limit: int = 500,
+    project: str | None = None,
+) -> str:
+    """List files changed between two revisions, or a revision and the worktree."""
+
+    state = ctx.request_context.lifespan_context
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+        try:
+            result = await asyncio.to_thread(
+                gitops.changed_files,
+                runtime.root,
+                base=base,
+                head=head,
+                limit=limit,
+                timeout=state.git_timeout,
+                max_output_chars=state.git_max_output_chars,
+            )
+        except GitError as exc:
+            return json_result({"error": str(exc), "project": runtime.name})
+
+    return json_result({"project": runtime.name, **result})
+
+
+    return json_result({"project": runtime.name, **result})
+
+
+@mcp.tool()
+async def git_commit_summary(
+    ctx: Context[AppContext],
+    revision: str = "HEAD",
+    max_files: int = 100,
+    project: str | None = None,
+) -> str:
+    """Summarize a commit: author, date, message and per-file change statistics."""
+
+    state = ctx.request_context.lifespan_context
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+        try:
+            result = await asyncio.to_thread(
+                gitops.commit_summary,
+                runtime.root,
+                revision=revision,
+                max_files=max_files,
+                timeout=state.git_timeout,
+                max_output_chars=state.git_max_output_chars,
+            )
+        except GitError as exc:
+            return json_result({"error": str(exc), "project": runtime.name})
+
+    return json_result({"project": runtime.name, **result})
+
+
+@mcp.tool()
+async def git_branch_context(
+    ctx: Context[AppContext],
+    limit: int = 20,
+    project: str | None = None,
+) -> str:
+    """Show current branch, upstream tracking, all branches and recent commits."""
+
+    state = ctx.request_context.lifespan_context
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+        try:
+            result = await asyncio.to_thread(
+                gitops.branch_context,
+                runtime.root,
+                limit=limit,
+                timeout=state.git_timeout,
+                max_output_chars=state.git_max_output_chars,
+            )
+        except GitError as exc:
+            return json_result({"error": str(exc), "project": runtime.name})
+
+    return json_result({"project": runtime.name, **result})
 
 
 def main() -> None:

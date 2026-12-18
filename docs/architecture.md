@@ -256,6 +256,15 @@ These are best-effort heuristics: import-path matching and symbol resolution are
 
 `dataflow_trace` extends that across call boundaries in `dataflow.py`: a bounded breadth-first search over `(symbol, variable)` states. For each call argument of the tracked variable the callee is resolved from the lexical index definitions (same-file definitions win; unchosen candidates are reported `ambiguous`), the argument is mapped onto the callee's parameters by keyword label first and argument position second, and the trace continues inside the callee. Variables embedded in composite expressions stop the trace as `unmapped`; unresolvable callees stop it as `unresolved`. `max_depth` (1–10) and the step `limit` (bounded to 500) bound the search, a seen-set of `(symbol_id, variable)` states prevents infinite mutual recursion, and the result carries a `truncated` flag when a bound cut off the trace. As with `data_flow`, everything is computed on demand and never stored in the index.
 
+## Git intelligence
+
+`git.py` implements the seven git tools (`git_status`, `git_diff`, `git_log`, `git_blame`, `git_changed_files`, `git_commit_summary`, `git_branch_context`) as read-only subprocess calls to the system `git` binary, one function per tool taking the project root.
+
+- Argument lists only — never a shell — and only a fixed allowlist of read-only subcommands (`status`, `diff`, `log`, `blame`, `branch`, `for-each-ref`, `show`, `rev-parse`). There is no free-form git invocation path.
+- Refs are validated with `git rev-parse --verify --quiet <ref>^{commit}` and file paths must be relative without `..`, keeping every invocation constrained to the project root.
+- Every run is bounded by a timeout (default 30 s, configurable via the optional `git:` section of `indexing.yaml`) and output is capped at `max_output_chars` (default 20 000); exceeding either raises `GitError` rather than returning partial data, and result payloads carry `truncated` flags where bounded lists are sliced.
+- The MCP handlers run the blocking calls via `asyncio.to_thread` while holding the application lock, matching the other tool conventions.
+
 ## Incremental indexing
 
 Incremental indexing avoids reprocessing unchanged files. The reconciliation steps are described under cross-store consistency. The shared `index_file` and `remove_file` functions perform all single-file updates.

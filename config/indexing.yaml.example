@@ -24,3 +24,8 @@ qdrant:
 #   model: qwen2.5-coder:7b
 #   count: 25
 #   quiet_minutes: 30
+
+# Optional: git tool limits (git_status, git_diff, ...).
+# git:
+#   timeout: 30            # seconds per git invocation
+#   max_output_chars: 20000 # bound on git output captured per tool call
