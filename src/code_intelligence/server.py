@@ -34,6 +34,7 @@ from code_intelligence.chunking.flow import function_flows
 from code_intelligence import dataflow
 from code_intelligence import git as gitops
 from code_intelligence.git import GitError
+from code_intelligence import commit_message as commitmsg
 from code_intelligence import filesystem_tools as fstools
 from code_intelligence import execution as execops
 from code_intelligence.execution import ExecutionError
@@ -163,6 +164,10 @@ class AppContext:
     filesystem_max_output_chars: int = fstools.DEFAULT_MAX_OUTPUT_CHARS
     execution_timeout: int = execops.DEFAULT_TIMEOUT
     execution_max_output_chars: int = execops.DEFAULT_MAX_OUTPUT_CHARS
+    commit_message_model: str | None = None
+    commit_message_base_url: str = "http://localhost:11434"
+    commit_message_timeout: float = 60
+    commit_message_max_diff_chars: int = 8000
 
 
 def json_result(data: Any) -> str:
@@ -501,6 +506,21 @@ async def app_lifespan(
         )
     )
 
+    commit_message_settings = indexing.get("commit_message") or {}
+    commit_message_model = commit_message_settings.get("model")
+    commit_message_model = (
+        str(commit_message_model) if commit_message_model else None
+    )
+    commit_message_base_url = str(
+        commit_message_settings.get(
+            "base_url", indexing_config.get("base_url", "http://localhost:11434")
+        )
+    )
+    commit_message_timeout = float(commit_message_settings.get("timeout", 60))
+    commit_message_max_diff_chars = int(
+        commit_message_settings.get("max_diff_chars", 8000)
+    )
+
     embedding = OllamaEmbedder(
         base_url=indexing_config["base_url"],
         model=indexing_config["model"],
@@ -554,6 +574,10 @@ async def app_lifespan(
             filesystem_max_output_chars=filesystem_max_output_chars,
             execution_timeout=execution_timeout,
             execution_max_output_chars=execution_max_output_chars,
+            commit_message_model=commit_message_model,
+            commit_message_base_url=commit_message_base_url,
+            commit_message_timeout=commit_message_timeout,
+            commit_message_max_diff_chars=commit_message_max_diff_chars,
         )
 
         watcher = ProjectWatcher(state)
@@ -1808,6 +1832,49 @@ async def git_branch_context(
                 limit=limit,
                 timeout=state.git_timeout,
                 max_output_chars=state.git_max_output_chars,
+            )
+        except GitError as exc:
+            return json_result({"error": str(exc), "project": runtime.name})
+
+    return json_result({"project": runtime.name, **result})
+
+
+@mcp.tool()
+async def generate_conventional_commit_message(
+    ctx: Context[AppContext],
+    staged: bool = True,
+    base: str | None = None,
+    project: str | None = None,
+) -> str:
+    """Draft a Conventional Commits message from the pending changes.
+
+    Asks the Ollama chat model configured under ``commit_message:`` in
+    ``indexing.yaml`` to read the diff and write the message; when no
+    model is configured, the model is unreachable, or its reply fails
+    validation, falls back to a deterministic heuristic over the
+    changeset (type from what changed, scope from the common directory,
+    description from the per-file actions). ``fallback_reason`` is null
+    when the model drafted the message. Summarizes staged changes by
+    default; pass staged=False for the worktree or base for a revision.
+    Nothing is committed.
+    """
+    state = ctx.request_context.lifespan_context
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+        try:
+            result = await asyncio.to_thread(
+                commitmsg.draft,
+                runtime.root,
+                staged=staged,
+                base=base,
+                model=state.commit_message_model,
+                base_url=state.commit_message_base_url,
+                timeout=state.commit_message_timeout,
+                max_diff_chars=state.commit_message_max_diff_chars,
+                git_timeout=state.git_timeout,
             )
         except GitError as exc:
             return json_result({"error": str(exc), "project": runtime.name})

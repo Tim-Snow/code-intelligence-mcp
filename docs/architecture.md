@@ -258,12 +258,14 @@ These are best-effort heuristics: import-path matching and symbol resolution are
 
 ## Git intelligence
 
-`git.py` implements the seven git tools (`git_status`, `git_diff`, `git_log`, `git_blame`, `git_changed_files`, `git_commit_summary`, `git_branch_context`) as read-only subprocess calls to the system `git` binary, one function per tool taking the project root.
+`git.py` implements the seven read-only git tools (`git_status`, `git_diff`, `git_log`, `git_blame`, `git_changed_files`, `git_commit_summary`, `git_branch_context`) as subprocess calls to the system `git` binary, one function per tool taking the project root.
 
 - Argument lists only — never a shell — and only a fixed allowlist of read-only subcommands (`status`, `diff`, `log`, `blame`, `branch`, `for-each-ref`, `show`, `rev-parse`). There is no free-form git invocation path.
 - Refs are validated with `git rev-parse --verify --quiet <ref>^{commit}` and file paths must be relative without `..`, keeping every invocation constrained to the project root.
 - Every run is bounded by a timeout (default 30 s, configurable via the optional `git:` section of `indexing.yaml`) and output is capped at `max_output_chars` (default 20 000); exceeding either raises `GitError` rather than returning partial data, and result payloads carry `truncated` flags where bounded lists are sliced.
 - The MCP handlers run the blocking calls via `asyncio.to_thread` while holding the application lock, matching the other tool conventions.
+
+`generate_conventional_commit_message` is a separate drafting tool (still read-only; it never commits) implemented in `commit_message.py`. It asks the Ollama chat model configured under the optional `commit_message:` section of `indexing.yaml` to read the diff and write a Conventional Commits message. When no model is configured, the model is unreachable, or the reply fails validation (allowed type, scope charset and subject length), it falls back to the deterministic heuristic in `git.commit_message` (type from what changed, scope from the common directory, description from the per-file actions). The result carries the `files` summary plus `fallback_reason` (null when the model drafted the message) and `model` (null when the heuristic ran). The prompt is bounded to `max_diff_chars` of diff (default 8000) and the HTTP request to `timeout` (default 60 s); it is a chat completion over the Ollama API, independent of the embedding service.
 
 ## Test and build execution
 
