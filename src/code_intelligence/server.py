@@ -34,6 +34,7 @@ from code_intelligence.chunking.flow import function_flows
 from code_intelligence import dataflow
 from code_intelligence import git as gitops
 from code_intelligence.git import GitError
+from code_intelligence import filesystem_tools as fstools
 from code_intelligence.question_maintainer import QuestionMaintainer
 from code_intelligence.reconcile import reconcile_project
 
@@ -157,6 +158,7 @@ class AppContext:
     lexical_weight: float = 1.0
     git_timeout: int = gitops.DEFAULT_TIMEOUT
     git_max_output_chars: int = gitops.DEFAULT_MAX_OUTPUT_CHARS
+    filesystem_max_output_chars: int = fstools.DEFAULT_MAX_OUTPUT_CHARS
 
 
 def json_result(data: Any) -> str:
@@ -478,6 +480,13 @@ async def app_lifespan(
         git_settings.get("max_output_chars", gitops.DEFAULT_MAX_OUTPUT_CHARS)
     )
 
+    filesystem_settings = indexing.get("filesystem") or {}
+    filesystem_max_output_chars = int(
+        filesystem_settings.get(
+            "max_output_chars", fstools.DEFAULT_MAX_OUTPUT_CHARS
+        )
+    )
+
     embedding = OllamaEmbedder(
         base_url=indexing_config["base_url"],
         model=indexing_config["model"],
@@ -528,6 +537,7 @@ async def app_lifespan(
             ),
             git_timeout=git_timeout,
             git_max_output_chars=git_max_output_chars,
+            filesystem_max_output_chars=filesystem_max_output_chars,
         )
 
         watcher = ProjectWatcher(state)
@@ -1729,9 +1739,6 @@ async def git_changed_files(
     return json_result({"project": runtime.name, **result})
 
 
-    return json_result({"project": runtime.name, **result})
-
-
 @mcp.tool()
 async def git_commit_summary(
     ctx: Context[AppContext],
@@ -1790,6 +1797,192 @@ async def git_branch_context(
             return json_result({"error": str(exc), "project": runtime.name})
 
     return json_result({"project": runtime.name, **result})
+
+
+async def _filesystem_call(state: AppContext, project: str | None, fn, **kwargs) -> str:
+    """Resolve the project, run a read-only filesystem tool in a worker thread."""
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+        root = runtime.root
+        name = runtime.name
+
+    try:
+        result = await asyncio.to_thread(fn, root, **kwargs)
+    except fstools.FilesystemError as exc:
+        return json_result({"error": str(exc), "project": name})
+
+    return json_result({"project": name, **result})
+
+
+@mcp.tool()
+async def list_directory(
+    ctx: Context[AppContext],
+    path: str = ".",
+    recursive: bool = False,
+    max_depth: int = 3,
+    limit: int = 500,
+    project: str | None = None,
+) -> str:
+    """List directory contents, optionally recursive with a depth bound."""
+
+    state = ctx.request_context.lifespan_context
+    return await _filesystem_call(
+        state,
+        project,
+        fstools.list_directory,
+        path=path,
+        recursive=recursive,
+        max_depth=max_depth,
+        limit=limit,
+    )
+
+
+@mcp.tool()
+async def read_file(
+    ctx: Context[AppContext],
+    path: str,
+    start_line: int | None = None,
+    end_line: int | None = None,
+    project: str | None = None,
+) -> str:
+    """Read a text file, optionally a 1-based inclusive line range."""
+
+    state = ctx.request_context.lifespan_context
+    max_output_chars = state.filesystem_max_output_chars
+    return await _filesystem_call(
+        state,
+        project,
+        fstools.read_file,
+        path=path,
+        start_line=start_line,
+        end_line=end_line,
+        max_output_chars=max_output_chars,
+    )
+
+
+@mcp.tool()
+async def read_files(
+    ctx: Context[AppContext],
+    files: list,
+    project: str | None = None,
+) -> str:
+    """Read several files in one request; each entry is {path, start_line?, end_line?}."""
+
+    state = ctx.request_context.lifespan_context
+    max_output_chars = state.filesystem_max_output_chars
+    return await _filesystem_call(
+        state,
+        project,
+        fstools.read_files,
+        files=files,
+        max_output_chars=max_output_chars,
+    )
+
+
+@mcp.tool()
+async def get_file_info(
+    ctx: Context[AppContext],
+    path: str,
+    project: str | None = None,
+) -> str:
+    """Size, type, timestamps and word/line/character counts for a file."""
+
+    state = ctx.request_context.lifespan_context
+    return await _filesystem_call(state, project, fstools.get_file_info, path=path)
+
+
+@mcp.tool()
+async def find_files(
+    ctx: Context[AppContext],
+    pattern: str,
+    limit: int = 200,
+    project: str | None = None,
+) -> str:
+    """Find files matching a glob pattern, skipping excluded directories."""
+
+    state = ctx.request_context.lifespan_context
+    return await _filesystem_call(
+        state, project, fstools.find_files, pattern=pattern, limit=limit
+    )
+
+
+@mcp.tool()
+async def search_text(
+    ctx: Context[AppContext],
+    query: str,
+    regex: bool = False,
+    case_sensitive: bool = False,
+    path: str | None = None,
+    limit: int = 100,
+    project: str | None = None,
+) -> str:
+    """Search file lines for a literal string or a validated regular expression."""
+
+    state = ctx.request_context.lifespan_context
+    return await _filesystem_call(
+        state,
+        project,
+        fstools.search_text,
+        query=query,
+        regex=regex,
+        case_sensitive=case_sensitive,
+        path=path,
+        limit=limit,
+    )
+
+
+@mcp.tool()
+async def get_directory_tree(
+    ctx: Context[AppContext],
+    path: str = ".",
+    max_depth: int = 3,
+    max_entries: int = 500,
+    project: str | None = None,
+) -> str:
+    """A bounded nested directory tree, skipping excluded directories."""
+
+    state = ctx.request_context.lifespan_context
+    return await _filesystem_call(
+        state,
+        project,
+        fstools.get_directory_tree,
+        path=path,
+        max_depth=max_depth,
+        max_entries=max_entries,
+    )
+
+
+@mcp.tool()
+async def file_exists(
+    ctx: Context[AppContext],
+    path: str,
+    project: str | None = None,
+) -> str:
+    """Check whether a path exists inside the project root."""
+
+    state = ctx.request_context.lifespan_context
+    return await _filesystem_call(state, project, fstools.file_exists, path=path)
+
+
+@mcp.tool()
+async def get_project_roots(
+    ctx: Context[AppContext],
+) -> str:
+    """List configured projects with their source roots and load state."""
+
+    state = ctx.request_context.lifespan_context
+
+    with state.lock:
+        configured = {
+            name: dict(config or {}) for name, config in state.configured_projects.items()
+        }
+        loaded = set(state.projects)
+
+    roots = fstools.project_roots(configured, loaded)
+    return json_result({"project_count": len(roots), "projects": roots})
 
 
 def main() -> None:

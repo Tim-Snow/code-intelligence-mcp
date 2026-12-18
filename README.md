@@ -180,6 +180,7 @@ qdrant:
 | `qdrant.timeout` | Qdrant request timeout in seconds. |
 | `git.timeout` | Timeout in seconds per git tool invocation (default 30). |
 | `git.max_output_chars` | Maximum git output captured per tool call (default 20000). |
+| `filesystem.max_output_chars` | Maximum content returned by `read_file`/`read_files` per call (default 20000). |
 
 The Qdrant server is shared by all projects; each project uses its own collision-resistant collection derived from its project name (a sanitized name plus a deterministic hash).
 
@@ -245,6 +246,24 @@ Read-only inspection of the project's git repository (requires git on `PATH` and
 | `git_branch_context` | Current branch, upstream and ahead/behind, all branches, recent commits. |
 
 All refs and paths are validated, output is bounded, and each invocation runs under a fixed timeout (configurable via the `git:` section of `indexing.yaml`).
+
+### Filesystem
+
+Read-only inspection of the project source tree, constrained to the project root (paths that escape the root, including symlinks, are rejected):
+
+| Tool | Purpose |
+| --- | --- |
+| `list_directory` | Directory contents, optionally recursive with a depth bound. |
+| `read_file` | File content, optionally a 1-based inclusive line range. |
+| `read_files` | Read several files in one request; per-file errors do not abort the batch. |
+| `get_file_info` | Size, type, timestamps and word/line/character counts. |
+| `find_files` | Glob-based file discovery. |
+| `search_text` | Line-based literal or regular expression search. |
+| `get_directory_tree` | Bounded nested directory tree. |
+| `file_exists` | Check whether a path exists (paths outside the root report `exists: false`). |
+| `get_project_roots` | Configured projects, their source roots, index paths and load state. |
+
+Paths are relative to the project root (an optional `project` argument selects it when several are loaded). Indexer-excluded directories (`.git`, `node_modules`, `venv`, …) are skipped, binary files are rejected, and every output is bounded with an explicit `truncated` flag.
 
 Search results are references to source code, not a replacement for reading the actual source files. Agents should inspect relevant code before making changes.
 
@@ -457,18 +476,7 @@ The actual source tree may contain additional modules.
 - Run read-only queries.
 - Inspect query plans.
 
-### Filesystem MCP
-
-- `list_directory`: List directory contents, with optional recursion
-- `read_file`: Read a file, with line ranges
-- `read_files`: Read multiple files in one request
-- `get_file_info`: Size, timestamps, type
-- `find_files`: Glob-based file discovery
-- `search_text`: Exact text/regex search
-- `get_directory_tree`: Bounded directory tree
-- `file_exists`: Check paths
-- `get_project_roots`: List registered projects and their roots
-
+### Git
 
 - `generate_conventional_commit_message`
 
