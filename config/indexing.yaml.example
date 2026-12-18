@@ -18,7 +18,9 @@ qdrant:
   url: http://localhost:6333
   timeout: 60
 
-question_generation:
-  model: qwen2.5-coder:7b
-  count: 25
-  quiet_minutes: 30
+# Optional: automatically generate and maintain evaluation question sets.
+# Uncomment and set a local chat model to enable.
+# question_generation:
+#   model: qwen2.5-coder:7b
+#   count: 25
+#   quiet_minutes: 30

@@ -139,7 +139,7 @@ The goal is to return useful code units rather than arbitrary fixed-size text fr
 
 Embedding generation is performed locally through Ollama.
 
-The current configuration is stored in `config/indexing.yaml`:
+The configuration is stored in `config/indexing.yaml` (see `config/indexing.yaml.example`):
 
 ```yaml
 embedding:
