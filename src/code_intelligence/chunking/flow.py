@@ -1,0 +1,292 @@
+"""Best-effort intra-function data-flow extraction.
+
+Walks the tree-sitter AST of a single function's source and follows how
+parameters and locally assigned variables are read (plain uses), passed as
+call arguments, or returned. Scoping is approximate: nested function bodies
+are skipped, and name collisions across scopes are not resolved. The result
+is always bounded by ``limit``.
+"""
+
+from dataclasses import dataclass
+
+from code_intelligence.parsing import get_language_parser
+
+
+@dataclass(frozen=True)
+class _LangSpec:
+    """Per-language AST node types driving the flow walk."""
+
+    #: node types that hold a function's parameters
+    param_containers: frozenset[str]
+    #: node types whose text is a local/parameter name (excludes type refs)
+    name_identifiers: frozenset[str]
+    #: node types that introduce a local variable
+    def_nodes: frozenset[str]
+    #: field names tried in order to find the assigned-name subtree
+    def_fields: tuple[str, ...]
+    #: node types that are reads; skipped while extracting definition names
+    def_readers: frozenset[str]
+    #: node types holding call arguments
+    arg_containers: frozenset[str]
+    #: (parent_type, field_name) pairs naming the callee; field_name None = parent itself
+    callee_rules: tuple[tuple[str, str | None], ...]
+    #: node types that are return statements
+    return_nodes: frozenset[str]
+    #: node types treated as identifier occurrences
+    identifiers: frozenset[str]
+    #: node types that start a nested scope; their bodies are skipped
+    scope_breakers: frozenset[str]
+
+
+_SPECS = {
+    "python": _LangSpec(
+        param_containers=frozenset({"parameters"}),
+        name_identifiers=frozenset({"identifier"}),
+        def_nodes=frozenset({"assignment", "augmented_assignment", "for_in_loop", "named_expression"}),
+        def_fields=("left", "target"),
+        def_readers=frozenset({"subscript_expression", "attribute", "call"}),
+        arg_containers=frozenset({"argument_list"}),
+        callee_rules=(("call", "function"),),
+        return_nodes=frozenset({"return_statement"}),
+        identifiers=frozenset({"identifier"}),
+        scope_breakers=frozenset({"function_definition", "class_definition"}),
+    ),
+    "typescript": _LangSpec(
+        param_containers=frozenset({"formal_parameters"}),
+        name_identifiers=frozenset({"identifier"}),
+        def_nodes=frozenset({"lexical_declaration", "variable_declaration", "assignment_expression"}),
+        def_fields=("left",),
+        def_readers=frozenset({"element_access_expression", "member_expression", "call_expression"}),
+        arg_containers=frozenset({"arguments"}),
+        callee_rules=(("call_expression", "function"),),
+        return_nodes=frozenset({"return_statement"}),
+        identifiers=frozenset({"identifier"}),
+        scope_breakers=frozenset({
+            "function_declaration",
+            "generator_function_declaration",
+            "arrow_function",
+            "method_definition",
+            "class_declaration",
+        }),
+    ),
+    "rust": _LangSpec(
+        param_containers=frozenset({"parameters"}),
+        name_identifiers=frozenset({"identifier"}),
+        def_nodes=frozenset({"let_declaration", "assignment_expression"}),
+        def_fields=("pattern", "left"),
+        def_readers=frozenset({"field_expression", "call_expression", "type_path"}),
+        arg_containers=frozenset({"arguments"}),
+        callee_rules=(("call_expression", "function"),),
+        return_nodes=frozenset({"return_expression"}),
+        identifiers=frozenset({"identifier"}),
+        scope_breakers=frozenset({"closure_expression", "function_item"}),
+    ),
+    "go": _LangSpec(
+        param_containers=frozenset({"parameter_list"}),
+        name_identifiers=frozenset({"identifier"}),
+        def_nodes=frozenset({"short_var_declaration", "variable_declaration"}),
+        def_fields=("left",),
+        def_readers=frozenset({"selector_expression", "call_expression"}),
+        arg_containers=frozenset({"argument_list"}),
+        callee_rules=(("call_expression", "function"),),
+        return_nodes=frozenset({"return_statement"}),
+        identifiers=frozenset({"identifier"}),
+        scope_breakers=frozenset({"func_literal"}),
+    ),
+    "java": _LangSpec(
+        param_containers=frozenset({"formal_parameters"}),
+        name_identifiers=frozenset({"identifier"}),
+        def_nodes=frozenset({"local_variable_declaration", "assignment_expression"}),
+        def_fields=("declarator", "left"),
+        def_readers=frozenset({"field_access", "method_invocation", "array_access"}),
+        arg_containers=frozenset({"argument_list"}),
+        callee_rules=(("method_invocation", "name"),),
+        return_nodes=frozenset({"return_statement"}),
+        identifiers=frozenset({"identifier"}),
+        scope_breakers=frozenset({"class_declaration", "interface_declaration", "enum_declaration"}),
+    ),
+    "kotlin": _LangSpec(
+        param_containers=frozenset({"function_value_parameters"}),
+        name_identifiers=frozenset({"simple_identifier"}),
+        def_nodes=frozenset({"property_declaration", "variable_declaration"}),
+        def_fields=(),
+        def_readers=frozenset({"postfix_unary_expression", "navigation_expression", "call_expression"}),
+        arg_containers=frozenset({"value_arguments"}),
+        callee_rules=(("call_expression", None),),
+        return_nodes=frozenset({"jump_expression"}),
+        identifiers=frozenset({"simple_identifier", "type_identifier"}),
+        scope_breakers=frozenset({"class_declaration", "object_declaration", "function_literal"}),
+    ),
+}
+
+
+def _iter_nodes(root):
+    """Yield every node in the tree, depth-first from ``root``."""
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        yield node
+        for child in reversed(node.named_children):
+            stack.append(child)
+
+
+def _in_scope(spec: _LangSpec, node) -> bool:
+    """Return True when ``node`` is not inside a *nested* scope.
+
+    The function whose body is being analysed is itself a scope breaker, so
+    exactly one breaker ancestor is allowed; more means a nested function.
+    """
+    breakers = 0
+    ancestor = node.parent
+    while ancestor is not None:
+        if ancestor.type in spec.scope_breakers:
+            breakers += 1
+        ancestor = ancestor.parent
+    return breakers <= 1
+
+
+def _names_in(spec: _LangSpec, root):
+    """Yield name identifiers under ``root``, skipping read sub-expressions."""
+
+    def walk(node):
+        if node.type in spec.name_identifiers:
+            yield node
+            return
+        if node.type in spec.def_readers:
+            return
+        for child in node.named_children:
+            yield from walk(child)
+
+    yield from walk(root)
+
+
+def _definition_names(spec: _LangSpec, node) -> list:
+    """Extract the assigned-name identifier node(s) from a definition node."""
+    source = node
+    for field_name in spec.def_fields:
+        candidate = node.child_by_field_name(field_name)
+        if candidate is not None:
+            source = candidate
+            break
+    return list(_names_in(spec, source))
+
+
+def _callee_name(spec: _LangSpec, args_node) -> str | None:
+    """Resolve the called name from an argument-container node, if possible."""
+    parent = args_node.parent
+    if parent is None:
+        return None
+    if parent.type == "call_suffix":  # kotlin: value_arguments -> call_suffix -> call_expression
+        parent = parent.parent
+        if parent is None:
+            return None
+    for parent_type, field_name in spec.callee_rules:
+        if parent.type != parent_type:
+            continue
+        target = parent.child_by_field_name(field_name) if field_name else parent
+        if target is None:
+            return None
+        names = list(_names_in(spec, target))
+        if not names:
+            for child in target.named_children:
+                if child.type in spec.name_identifiers:
+                    return child.text.decode()
+        return next(iter(names)).text.decode()
+    return None
+
+
+def _classify(spec: _LangSpec, occurrence) -> tuple[str, str | None]:
+    """Classify an occurrence as call-argument, return or plain use."""
+    node = occurrence.parent
+    while node is not None:
+        if node.type in spec.arg_containers:
+            return "call-argument", _callee_name(spec, node)
+        node = node.parent
+
+    node = occurrence.parent
+    while node is not None:
+        if node.type in spec.return_nodes:
+            return "return", "return"
+        node = node.parent
+
+    return "use", "use"
+
+
+def function_flows(
+    language: str,
+    source: str,
+    variable: str | None = None,
+    limit: int = 100,
+) -> tuple[list[dict], bool]:
+    """Follow parameters and local assignments in one function body.
+
+    Returns ``(flows, truncated)`` where each flow is
+    ``{"src", "src_kind", "dst", "dst_kind", "line"}``. ``src_kind`` is
+    ``"param"`` or ``"assign"``; ``dst_kind`` is ``"use"``, ``"call-argument"``
+    (``dst`` is the callee name) or ``"return"``.
+
+    Raises ``KeyError`` when the language has no flow spec.
+    """
+    spec = _SPECS[language]
+    tree = get_language_parser(language).parse(source.encode())
+    root = tree.root_node
+
+    def collect(names: dict[str, object], container_types: frozenset[str]) -> None:
+        for node in _iter_nodes(root):
+            if node.type not in container_types:
+                continue
+            if not _in_scope(spec, node):
+                continue
+            for name_node in _definition_names(spec, node):
+                names.setdefault(name_node.text.decode(), name_node)
+
+    param_names: dict[str, object] = {}
+    collect(param_names, spec.param_containers)
+    assign_names: dict[str, object] = {}
+    collect(assign_names, spec.def_nodes)
+    known: dict[str, tuple[str, object]] = {
+        name: ("param", node) for name, node in param_names.items()
+    }
+    known.update({name: ("assign", node) for name, node in assign_names.items() if name not in known})
+
+    if variable is not None:
+        if variable not in known:
+            return [], False
+        known = {variable: known[variable]}
+
+    edges: list[dict] = []
+    seen: set[tuple] = set()
+
+    for node in _iter_nodes(root):
+        if node.type not in spec.identifiers:
+            continue
+        name = node.text.decode()
+        if name not in known:
+            continue
+        src_kind, def_node = known[name]
+        if node.id == def_node.id:
+            continue
+        if not _in_scope(spec, node):
+            continue
+
+        dst_kind, dst = _classify(spec, node)
+        if dst_kind == "call-argument" and dst is None:
+            dst = "<unknown>"
+
+        key = (name, dst_kind, dst, node.start_point[0])
+        if key in seen:
+            continue
+        seen.add(key)
+        edges.append({
+            "src": name,
+            "src_kind": src_kind,
+            "dst": dst,
+            "dst_kind": dst_kind,
+            "line": node.start_point[0] + 1,
+        })
+
+    edges.sort(key=lambda e: (e["line"], e["src"], e["dst"]))
+    truncated = len(edges) > limit
+    return edges[:limit], truncated
+
+

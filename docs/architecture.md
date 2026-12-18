@@ -237,7 +237,7 @@ During indexing, `chunking/edges.py` extracts call, reference and import edges f
 
 Edge records carry a `src_symbol` column that attributes each call and reference site to its enclosing symbol (the smallest `code_chunks_fts` definition containing the line). Edits that invalidate the index mark the file for re-extraction alongside re-embedding. The extraction version constant lives in `storage/lexical.py`; bumping it and re-running reconciliation re-attributes every file's edges.
 
-The `navigation` module exposes twelve thin queries over these records:
+The `navigation` module exposes thirteen thin queries over these records:
 
 - `callers` / `references_in` — files and lines that call or reference a symbol, each attributed to the enclosing `src_symbol` when known.
 - `callees` / `references_out` — the symbols a given file calls or references.
@@ -248,8 +248,11 @@ The `navigation` module exposes twelve thin queries over these records:
 - `entry_points` — symbols (or files, when the index has no definitions) with no incoming call edges: code reachable only from outside the index.
 - `hotspots` — symbols ranked by incoming call and reference edge counts (file-level edge totals when the index has no definitions).
 - `call_cycles` — strongly connected components (iterative Tarjan) of the attributed call-edge graph: multi-member cycles plus self-recursion. File-level fallback when edges are unattributed.
+- `graph_summary` — a bounded breadth-first expansion around one symbol over both incoming and outgoing call/reference/import edges: the nodes and the edges between them, deduplicated and ordered deterministically. Node growth is capped at `limit` (bounded to 1000) and the walk at `max_depth` (bounded to 10); `truncated` is true when a bound cut off reachable symbols.
 
 These are best-effort heuristics: import-path matching and symbol resolution are approximate, so results are candidates for navigation rather than a proof of a call or reference relationship.
+
+`data_flow` is not an edge query: `chunking/flow.py` re-parses the function's source with Tree-sitter and tracks parameter and local assignments to their uses, call-argument positions and returns, with a Python/JavaScript/TypeScript/C++/C#/Go spec table. It is a best-effort intra-function approximation (dynamic scoping, aliasing and cross-function propagation are not resolved) and is computed on demand by the MCP tool, never stored in the index.
 
 ## Incremental indexing
 

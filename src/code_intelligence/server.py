@@ -30,6 +30,7 @@ from code_intelligence.storage.lexical import normalize_identifiers
 from code_intelligence.watcher import ProjectWatcher
 from code_intelligence.locking import project_lock
 from code_intelligence import navigation as nav
+from code_intelligence.chunking.flow import function_flows
 from code_intelligence.question_maintainer import QuestionMaintainer
 from code_intelligence.reconcile import reconcile_project
 
@@ -1144,6 +1145,149 @@ def call_cycles(
         "count": result["count"],
         "truncated": result["truncated"],
         "cycles": result["cycles"],
+    })
+
+
+@mcp.tool()
+def data_flow(
+    symbol_id: str,
+    ctx: Context[AppContext],
+    project: str | None = None,
+    variable: str | None = None,
+    limit: int = 100,
+) -> str:
+    """Parameter and local-variable data flow within one function.
+
+    Parses the indexed symbol's source and reports, as an ordered edge list,
+    where each parameter and local assignment is used: plain ``use``,
+    passed as a ``call-argument`` (``dst`` is the callee name) or ``return``ed.
+    ``variable`` restricts the result to one variable. Line numbers are
+    absolute (relative to the file start). The symbol must come from
+    :func:`get_file_structure` or :func:`find_symbol`.
+    """
+    state = ctx.request_context.lifespan_context
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+        row = runtime.lexical_store.fetchone(
+            """
+            SELECT symbol_id, symbol_name, file_path, language, start_line, end_line
+            FROM code_chunks_fts
+            WHERE project = ? AND symbol_id = ?
+            LIMIT 1
+            """,
+            (runtime.name, symbol_id),
+        )
+
+    if row is None:
+        return json_result({
+            "error": "Symbol not found.",
+            "symbol_id": symbol_id,
+            "project": runtime.name,
+        })
+
+    file_rel = Path(row["file_path"].replace("\\", "/"))
+    if file_rel.is_absolute() or ".." in file_rel.parts:
+        return json_result({
+            "error": "Indexed file path is not relative to the project root.",
+            "symbol_id": symbol_id,
+            "file_path": row["file_path"],
+        })
+
+    file_abs = runtime.root / file_rel
+    if not file_abs.is_file():
+        return json_result({
+            "error": "Source file is missing; re-index to pick it up.",
+            "symbol_id": symbol_id,
+            "file_path": file_rel.as_posix(),
+        })
+
+    try:
+        lines = file_abs.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError as exc:
+        return json_result({
+            "error": f"Cannot read source file: {exc}",
+            "symbol_id": symbol_id,
+            "file_path": file_rel.as_posix(),
+        })
+
+    start = int(row["start_line"]) - 1
+    end = int(row["end_line"])
+    source = "\n".join(lines[start:end])
+
+    try:
+        flows, truncated = function_flows(
+            row["language"], source, variable, max(1, min(limit, 500))
+        )
+    except KeyError:
+        return json_result({
+            "error": f"Data flow is not supported for language: {row['language']}",
+            "symbol_id": symbol_id,
+        })
+    except Exception as exc:  # pragma: no cover - parser/grammar failures
+        return json_result({
+            "error": f"Failed to parse the function source: {exc}",
+            "symbol_id": symbol_id,
+        })
+
+    offset = int(row["start_line"]) - 1
+    for flow in flows:
+        flow["line"] += offset
+
+    return json_result({
+        "project": runtime.name,
+        "symbol_id": symbol_id,
+        "symbol_name": row["symbol_name"],
+        "file_path": file_rel.as_posix(),
+        "start_line": int(row["start_line"]),
+        "end_line": int(row["end_line"]),
+        "language": row["language"],
+        "variable": variable,
+        "count": len(flows),
+        "truncated": truncated,
+        "flows": flows,
+    })
+
+
+@mcp.tool()
+def graph_summary(
+    symbol_name: str,
+    ctx: Context[AppContext],
+    project: str | None = None,
+    max_depth: int = 2,
+    limit: int = 100,
+) -> str:
+    """Export a bounded call/reference subgraph centered on a symbol.
+
+    Walks attributed call and reference edges in both directions -- what
+    calls the symbol and what it calls -- for up to ``max_depth`` hops
+    (1 to 10) and returns the reached symbol names plus the directed edges
+    between them. ``limit`` caps the total node count (bounded by 1000).
+    Nodes include their definition files and kind when indexed.
+    """
+    state = ctx.request_context.lifespan_context
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+        result = nav.graph_summary(
+            runtime.lexical_store, runtime.name, symbol_name, max_depth, limit
+        )
+
+    return json_result({
+        "project": runtime.name,
+        "symbol_name": symbol_name,
+        "max_depth": result["max_depth"],
+        "node_count": result["node_count"],
+        "edge_count": result["edge_count"],
+        "truncated": result["truncated"],
+        "nodes": result["nodes"],
+        "edges": result["edges"],
     })
 
 
