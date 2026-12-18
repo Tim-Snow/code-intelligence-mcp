@@ -160,6 +160,24 @@ def _names_in(spec: _LangSpec, root):
     yield from walk(root)
 
 
+def _parameter_names(spec: _LangSpec, container) -> list:
+    """Ordered parameter name nodes of a parameter container.
+
+    Each direct child is either the name itself or a wrapper node
+    (``default_parameter``, ``formal_parameter``, ``parameter_declaration``,
+    ...) whose first identifier child is the name.
+    """
+    names: list = []
+    for child in container.named_children:
+        if child.type in spec.name_identifiers:
+            names.append(child)
+            continue
+        first = next(_names_in(spec, child), None)
+        if first is not None:
+            names.append(first)
+    return names
+
+
 def _definition_names(spec: _LangSpec, node) -> list:
     """Extract the assigned-name identifier node(s) from a definition node."""
     source = node
@@ -169,6 +187,39 @@ def _definition_names(spec: _LangSpec, node) -> list:
             source = candidate
             break
     return list(_names_in(spec, source))
+
+
+def _argument_binding(spec: _LangSpec, container, occurrence) -> tuple[int | None, str | None]:
+    """Locate ``occurrence`` inside the argument container.
+
+    Returns ``(position, keyword)`` where ``position`` is the 0-based index
+    of a direct argument, ``keyword`` is the named-argument label when the
+    argument is labeled and its value is the occurrence (e.g. Python
+    ``f(extra=a)``, Kotlin ``f(x = a)``), and both are None when the
+    variable is part of a composite expression. A direct argument has a
+    position and no keyword; a labeled one has a keyword and no position.
+    """
+    for index, child in enumerate(container.named_children):
+        if not (child.start_byte <= occurrence.start_byte
+                and occurrence.end_byte <= child.end_byte):
+            continue
+        if child.id == occurrence.id:
+            return index, None
+        keyword = None
+        for field_name in ("name", "field"):
+            label = child.child_by_field_name(field_name)
+            if label is not None and label.type in spec.name_identifiers:
+                keyword = label.text.decode()
+                break
+        if keyword is not None:
+            value = child.child_by_field_name("value")
+            if value is None:
+                children = child.named_children
+                value = children[-1] if children else None
+            if value is not None and value.id == occurrence.id:
+                return None, keyword
+        return None, None
+    return None, None
 
 
 def _callee_name(spec: _LangSpec, args_node) -> str | None:
@@ -195,21 +246,26 @@ def _callee_name(spec: _LangSpec, args_node) -> str | None:
     return None
 
 
-def _classify(spec: _LangSpec, occurrence) -> tuple[str, str | None]:
-    """Classify an occurrence as call-argument, return or plain use."""
+def _classify(spec: _LangSpec, occurrence) -> tuple[str, str | None, object]:
+    """Classify an occurrence as call-argument, return or plain use.
+
+    Returns ``(dst_kind, dst, args_node)`` where ``args_node`` is the
+    argument container for call-arguments (enabling argument-binding
+    lookup) and None otherwise.
+    """
     node = occurrence.parent
     while node is not None:
         if node.type in spec.arg_containers:
-            return "call-argument", _callee_name(spec, node)
+            return "call-argument", _callee_name(spec, node), node
         node = node.parent
 
     node = occurrence.parent
     while node is not None:
         if node.type in spec.return_nodes:
-            return "return", "return"
+            return "return", "return", None
         node = node.parent
 
-    return "use", "use"
+    return "use", "use", None
 
 
 def function_flows(
@@ -221,9 +277,12 @@ def function_flows(
     """Follow parameters and local assignments in one function body.
 
     Returns ``(flows, truncated)`` where each flow is
-    ``{"src", "src_kind", "dst", "dst_kind", "line"}``. ``src_kind`` is
-    ``"param"`` or ``"assign"``; ``dst_kind`` is ``"use"``, ``"call-argument"``
-    (``dst`` is the callee name) or ``"return"``.
+    ``{"src", "src_kind", "dst", "dst_kind", "line", "argument_position",
+    "keyword"}``. ``src_kind`` is ``"param"`` or ``"assign"``; ``dst_kind`` is
+    ``"use"``, ``"call-argument"`` (``dst`` is the callee name) or
+    ``"return"``. ``argument_position`` is the 0-based argument index and
+    ``keyword`` the named-argument label for call-arguments (both None for
+    other kinds and for variables inside composite expressions).
 
     Raises ``KeyError`` when the language has no flow spec.
     """
@@ -269,24 +328,53 @@ def function_flows(
         if not _in_scope(spec, node):
             continue
 
-        dst_kind, dst = _classify(spec, node)
+        dst_kind, dst, args_node = _classify(spec, node)
         if dst_kind == "call-argument" and dst is None:
             dst = "<unknown>"
 
-        key = (name, dst_kind, dst, node.start_point[0])
+        argument_position = None
+        keyword = None
+        if dst_kind == "call-argument" and args_node is not None:
+            argument_position, keyword = _argument_binding(spec, args_node, node)
+
+        key = (name, dst_kind, dst, node.start_point[0], argument_position, keyword)
         if key in seen:
             continue
         seen.add(key)
+
         edges.append({
             "src": name,
             "src_kind": src_kind,
             "dst": dst,
             "dst_kind": dst_kind,
             "line": node.start_point[0] + 1,
+            "argument_position": argument_position,
+            "keyword": keyword,
         })
 
     edges.sort(key=lambda e: (e["line"], e["src"], e["dst"]))
     truncated = len(edges) > limit
     return edges[:limit], truncated
+
+
+def function_parameters(language: str, source: str) -> list[str]:
+    """Ordered parameter names of the function in ``source``.
+
+    Returns the ordered names of the first in-scope parameter container
+    (empty list when the source defines no parameters). Used to map call
+    arguments onto callee parameters for cross-function flow tracing.
+
+    Raises ``KeyError`` when the language has no flow spec.
+    """
+    spec = _SPECS[language]
+    tree = get_language_parser(language).parse(source.encode())
+    root = tree.root_node
+    for node in _iter_nodes(root):
+        if node.type not in spec.param_containers:
+            continue
+        if not _in_scope(spec, node):
+            continue
+        return [name_node.text.decode() for name_node in _parameter_names(spec, node)]
+    return []
 
 

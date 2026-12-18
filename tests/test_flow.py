@@ -6,7 +6,7 @@ line numbering and unsupported-language handling.
 
 import pytest
 
-from code_intelligence.chunking.flow import function_flows
+from code_intelligence.chunking.flow import function_flows, function_parameters
 
 PYTHON = """\
 def add(a, b, offset=0):
@@ -147,3 +147,65 @@ def test_kotlin_flows():
 def test_unsupported_language_raises():
     with pytest.raises(KeyError):
         function_flows("c", "int main() { return 0; }")
+
+
+PYTHON_CALL = """\
+def apply(value, scale):
+    result = process(value, scale, extra=scale)
+    return result
+"""
+
+
+def test_call_argument_binding():
+    flows, truncated = function_flows("python", PYTHON_CALL)
+    assert truncated is False
+    value_call = next(
+        flow
+        for flow in flows
+        if flow["src"] == "value" and flow["dst_kind"] == "call-argument"
+    )
+    assert value_call["argument_position"] == 0
+    assert value_call["keyword"] is None
+    positional = next(
+        flow
+        for flow in flows
+        if flow["src"] == "scale"
+        and flow["dst_kind"] == "call-argument"
+        and flow["argument_position"] == 1
+    )
+    assert positional["keyword"] is None
+    keyword = next(
+        flow
+        for flow in flows
+        if flow["src"] == "scale"
+        and flow["dst_kind"] == "call-argument"
+        and flow["keyword"] == "extra"
+    )
+    assert keyword["argument_position"] is None
+    result_edge = next(flow for flow in flows if flow["src"] == "result")
+    assert result_edge["argument_position"] is None
+    assert result_edge["keyword"] is None
+
+
+def test_composite_expression_argument_is_unmapped():
+    source = "def run(a, b):\n    return process(a + b)\n"
+    flows, truncated = function_flows("python", source)
+    assert truncated is False
+    assert {(flow["src"], flow["dst_kind"]) for flow in flows} == {
+        ("a", "call-argument"),
+        ("b", "call-argument"),
+    }
+    for flow in flows:
+        assert flow["argument_position"] is None
+        assert flow["keyword"] is None
+
+
+def test_function_parameters_supported_languages():
+    assert function_parameters("python", PYTHON) == ["a", "b", "offset"]
+    assert function_parameters("typescript", TYPESCRIPT) == ["name", "times"]
+    assert function_parameters("rust", RUST) == ["x", "y"]
+    assert function_parameters("go", GO) == ["vals", "base"]
+    assert function_parameters("java", JAVA) == ["value"]
+    assert function_parameters("kotlin", KOTLIN) == ["amount", "base"]
+    with pytest.raises(KeyError):
+        function_parameters("c", "int main() { return 0; }")
