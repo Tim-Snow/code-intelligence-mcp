@@ -33,3 +33,9 @@ qdrant:
 # Optional
 # filesystem:
 #   max_output_chars: 20000 # Maximum content returned by `read_file`/`read_files` per call (default 20000). 
+
+# Optional: test/build tool limits (run_tests, run_build, get_test_failures,
+# get_coverage). Commands run in the project root and are killed after timeout.
+# execution:
+#   timeout: 600            # seconds per test/build invocation (default 600)
+#   max_output_chars: 100000 # bound on command output captured per tool call (default 100000)

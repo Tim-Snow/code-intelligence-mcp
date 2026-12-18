@@ -35,6 +35,8 @@ from code_intelligence import dataflow
 from code_intelligence import git as gitops
 from code_intelligence.git import GitError
 from code_intelligence import filesystem_tools as fstools
+from code_intelligence import execution as execops
+from code_intelligence.execution import ExecutionError
 from code_intelligence.question_maintainer import QuestionMaintainer
 from code_intelligence.reconcile import reconcile_project
 
@@ -159,6 +161,8 @@ class AppContext:
     git_timeout: int = gitops.DEFAULT_TIMEOUT
     git_max_output_chars: int = gitops.DEFAULT_MAX_OUTPUT_CHARS
     filesystem_max_output_chars: int = fstools.DEFAULT_MAX_OUTPUT_CHARS
+    execution_timeout: int = execops.DEFAULT_TIMEOUT
+    execution_max_output_chars: int = execops.DEFAULT_MAX_OUTPUT_CHARS
 
 
 def json_result(data: Any) -> str:
@@ -487,6 +491,16 @@ async def app_lifespan(
         )
     )
 
+    execution_settings = indexing.get("execution") or {}
+    execution_timeout = int(
+        execution_settings.get("timeout", execops.DEFAULT_TIMEOUT)
+    )
+    execution_max_output_chars = int(
+        execution_settings.get(
+            "max_output_chars", execops.DEFAULT_MAX_OUTPUT_CHARS
+        )
+    )
+
     embedding = OllamaEmbedder(
         base_url=indexing_config["base_url"],
         model=indexing_config["model"],
@@ -538,6 +552,8 @@ async def app_lifespan(
             git_timeout=git_timeout,
             git_max_output_chars=git_max_output_chars,
             filesystem_max_output_chars=filesystem_max_output_chars,
+            execution_timeout=execution_timeout,
+            execution_max_output_chars=execution_max_output_chars,
         )
 
         watcher = ProjectWatcher(state)
@@ -1797,6 +1813,117 @@ async def git_branch_context(
             return json_result({"error": str(exc), "project": runtime.name})
 
     return json_result({"project": runtime.name, **result})
+
+
+async def _execution_call(state: AppContext, project: str | None, fn, **kwargs) -> str:
+    """Resolve the project and run a test/build command in a worker thread."""
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+        try:
+            result = await asyncio.to_thread(
+                fn,
+                runtime.root,
+                timeout=state.execution_timeout,
+                max_output_chars=state.execution_max_output_chars,
+                **kwargs,
+            )
+        except ExecutionError as exc:
+            return json_result({"error": str(exc), "project": runtime.name})
+
+    return json_result({"project": runtime.name, **result})
+
+
+@mcp.tool()
+async def run_tests(
+    ctx: Context[AppContext],
+    file_path: str | None = None,
+    project: str | None = None,
+) -> str:
+    """Run the project's test suite, optionally scoped to one test file.
+
+    Detects the runner from the project root (Cargo.toml, go.mod, Python
+    project files, package.json, pom.xml or build.gradle) and returns the
+    exit code, pass/fail status, duration and bounded stdout/stderr. The
+    command runs in the project root and is killed on timeout.
+    """
+
+    state = ctx.request_context.lifespan_context
+    return await _execution_call(
+        state, project, execops.run_tests, file_path=file_path
+    )
+
+
+@mcp.tool()
+async def run_test_for_file(
+    ctx: Context[AppContext],
+    file_path: str,
+    project: str | None = None,
+) -> str:
+    """Run only the tests for one test file (path relative to the project root)."""
+
+    state = ctx.request_context.lifespan_context
+    return await _execution_call(
+        state, project, execops.run_tests, file_path=file_path
+    )
+
+
+@mcp.tool()
+async def run_build(
+    ctx: Context[AppContext],
+    project: str | None = None,
+) -> str:
+    """Compile/build the project without running its tests.
+
+    Uses the detected runner (cargo check, go build, compileall, npm run
+    build, mvn compile or gradle assemble) and reports exit status plus
+    bounded compiler output.
+    """
+
+    state = ctx.request_context.lifespan_context
+    return await _execution_call(state, project, execops.run_build)
+
+
+@mcp.tool()
+async def get_test_failures(
+    ctx: Context[AppContext],
+    file_path: str | None = None,
+    project: str | None = None,
+) -> str:
+    """Run the tests and return failing tests as structured entries.
+
+    Each failure carries the test name, source file and line where available,
+    the failure type and a bounded message/details. pytest failures come from
+    JUnit XML, go from ``go test -json``; cargo, jest, maven and gradle are
+    parsed from text output.
+    """
+
+    state = ctx.request_context.lifespan_context
+    return await _execution_call(
+        state, project, execops.get_test_failures, file_path=file_path
+    )
+
+
+@mcp.tool()
+async def get_coverage(
+    ctx: Context[AppContext],
+    file_path: str | None = None,
+    project: str | None = None,
+) -> str:
+    """Run the Python test suite under coverage and report per-file coverage.
+
+    Python (pytest) projects only; requires the ``coverage`` package in the
+    project's Python environment. ``file_path`` optionally scopes the test
+    run to one test file. Returns total and per-file line percentages plus
+    uncovered line ranges.
+    """
+
+    state = ctx.request_context.lifespan_context
+    return await _execution_call(
+        state, project, execops.get_coverage, file_path=file_path
+    )
 
 
 async def _filesystem_call(state: AppContext, project: str | None, fn, **kwargs) -> str:

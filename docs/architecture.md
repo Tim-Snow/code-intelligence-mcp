@@ -265,6 +265,18 @@ These are best-effort heuristics: import-path matching and symbol resolution are
 - Every run is bounded by a timeout (default 30 s, configurable via the optional `git:` section of `indexing.yaml`) and output is capped at `max_output_chars` (default 20 000); exceeding either raises `GitError` rather than returning partial data, and result payloads carry `truncated` flags where bounded lists are sliced.
 - The MCP handlers run the blocking calls via `asyncio.to_thread` while holding the application lock, matching the other tool conventions.
 
+## Test and build execution
+
+`execution.py` implements five execution tools (`run_tests`, `run_test_for_file`, `run_build`, `get_test_failures`, `get_coverage`). They run the project's own toolchain as argument-list subprocesses in the project root — never a shell, and there is no free-form command path.
+
+- `detect_runner` picks the runner from project-root manifests, in order: `Cargo.toml`, `go.mod`, Python project files (`pyproject.toml`, `setup.py`, … or any `.py` files), `package.json`, `pom.xml`, gradle files. Unrecognised roots raise `ExecutionError` naming the manifests consulted.
+- Per-runner commands: `cargo test`/`cargo check`, `go test -count 1`/`go build ./...`, `python -m pytest -q`/`python -m compileall` (using the project's `.venv/bin/python` when present, else `python3`/`python` from `PATH`), `npm test`/`npm run build`, `mvn -q test`/`mvn -q compile` (preferring `mvnw`), `gradle test`/`gradle assemble` (preferring `gradlew`).
+- `_run` launches with `start_new_session=True` and kills the entire process group on timeout, so child processes (jest workers, cargo children) cannot outlive the limit. The environment is normalised (`LC_ALL=C`, `NO_COLOR=1`, `CI=1`) for deterministic output.
+- `get_test_failures` returns structured failure entries (test name, file, line, type, message). pytest failures come from `--junitxml` written to a temp file, go from `go test -json`; cargo, jest, surefire and gradle are parsed from text output (best effort). The surefire parser handles both legacy indented and modern `[ERROR]`-prefixed Maven output. Details are capped at 2 000 chars and the failure list at 100 entries.
+- `get_coverage` (pytest projects only, requires the `coverage` package) runs the suite under `coverage run` with source directories discovered from the project root, then `coverage json` to a temp file; per-file entries are bounded to 200 files and 50 uncovered line numbers.
+- Limits come from the optional `execution:` section of `indexing.yaml` (default 600 s timeout, 100 000 chars output); output is bounded with an explicit `truncated` flag.
+- The MCP handlers run the blocking calls via `asyncio.to_thread` while holding the application lock, matching the git tool conventions.
+
 ## Incremental indexing
 
 Incremental indexing avoids reprocessing unchanged files. The reconciliation steps are described under cross-store consistency. The shared `index_file` and `remove_file` functions perform all single-file updates.
@@ -375,7 +387,6 @@ Learn
 Potential additions include:
 
 - Deeper call-graph and data-flow analysis (basic symbol-edge navigation is already available).
-- Test and build execution.
 - Git history and change analysis.
 - Local documentation retrieval.
 - Runtime diagnostics.
