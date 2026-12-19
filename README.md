@@ -491,6 +491,36 @@ The actual source tree may contain additional modules.
 
 ## Roadmap
 
+### MCP tool ergonomics & observability
+
+Done:
+
+- Compact JSON results on every tool (no pretty-printing, compact separators).
+- Single-copy results: each tool returns text only, so a payload is no longer duplicated into a `structuredContent` block.
+
+Not yet done:
+
+**Ergonomics**
+
+- Trim verbose per-row fields in `search_code` and its peers — `symbol_id` (64-char hash), `rrf_score`, `semantic_rank`, `lexical_rank` — to an opt-in `verbose` / `fields` parameter, keeping the useful `symbol_name`, `file_path`, `start_line`, `end_line`, `preview` by default.
+- Multi-project ergonomics: when `project` is ambiguous, return the available projects as a hint instead of a bare error; add an `all_projects=True` mode for read-only tools.
+- Uniform pagination: a consistent `limit` cap plus `total_available` and `offset`, so callers page inside the tool instead of the harness spilling a large result to a cache file.
+- Short, stable, human-readable identifiers instead of 64-char hashes (or accept `file_path:start_line`).
+
+**Observability**
+
+- Log each tool dispatch at INFO with `tool`, `duration_ms`, `response_bytes`, `project` and `ok`. The diagnostics ring buffer already captures logs at DEBUG, so `get_recent_logs` / `search_logs` would then answer "which tools are slow or large".
+
+**Structure**
+
+- Split the single ~2800-line `server.py` (54 `@mcp.tool` handlers) into `tools/{search,filesystem,git,diagnostics,graph}.py` behind one shared decorator that applies the compact-output and logging concerns uniformly — turns those into a one-line change instead of ~54 edits (see also "Tech debt → godfiles need splitting").
+
+**Known gaps (not yet fixed)**
+
+- No server-side per-call latency or response-size logging.
+- `project` is required on multi-project setups, but the error does not list the available projects.
+- No `offset` pagination; large results are truncated by the client/harness rather than paged.
+
 ### Languages
 
 - C(pp)

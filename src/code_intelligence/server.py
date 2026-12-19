@@ -190,7 +190,7 @@ class AppContext:
 
 
 def json_result(data: Any) -> str:
-    return json.dumps(data, indent=2, ensure_ascii=False, default=str)
+    return json.dumps(data, ensure_ascii=False, default=str, separators=(",", ":"))
 
 
 def resolve_project(
@@ -731,7 +731,7 @@ mcp = MCPServer(
 )
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def search_code(
     query: str,
     ctx: Context[AppContext],
@@ -804,7 +804,7 @@ def _parse_kinds(kinds: str | None) -> set[str] | None:
     return parsed or None
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def search_docs(
     query: str,
     ctx: Context[AppContext],
@@ -868,7 +868,7 @@ def search_docs(
     })
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def get_readme(
     ctx: Context[AppContext],
     project: str | None = None,
@@ -921,7 +921,7 @@ def get_readme(
     })
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def get_config(
     ctx: Context[AppContext],
     project: str | None = None,
@@ -1002,7 +1002,7 @@ def get_config(
     })
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def search_adrs(
     query: str,
     ctx: Context[AppContext],
@@ -1053,7 +1053,7 @@ def search_adrs(
     })
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def list_docs(
     ctx: Context[AppContext],
     project: str | None = None,
@@ -1110,7 +1110,7 @@ def list_docs(
     })
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def find_symbol(
     name: str,
     ctx: Context[AppContext],
@@ -1198,7 +1198,7 @@ def find_symbol(
     })
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def query_symbol_edges(
     symbol_name: str,
     ctx: Context[AppContext],
@@ -1240,7 +1240,7 @@ def query_symbol_edges(
     })
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def callers(
     symbol_name: str,
     ctx: Context[AppContext],
@@ -1270,7 +1270,7 @@ def callers(
     })
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def references_in(
     symbol_name: str,
     ctx: Context[AppContext],
@@ -1302,7 +1302,7 @@ def references_in(
     })
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def importers(
     target: str,
     ctx: Context[AppContext],
@@ -1332,7 +1332,7 @@ def importers(
     })
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def callees(
     file_path: str,
     ctx: Context[AppContext],
@@ -1371,7 +1371,7 @@ def callees(
     })
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def references_out(
     file_path: str,
     ctx: Context[AppContext],
@@ -1410,7 +1410,7 @@ def references_out(
     })
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def importees(
     file_path: str,
     ctx: Context[AppContext],
@@ -1448,7 +1448,7 @@ def importees(
     })
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def trace_symbol(
     symbol_name: str,
     ctx: Context[AppContext],
@@ -1491,7 +1491,7 @@ def trace_symbol(
     })
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def impact(
     symbol_name: str,
     ctx: Context[AppContext],
@@ -1533,7 +1533,7 @@ def impact(
     })
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def entry_points(
     ctx: Context[AppContext],
     project: str | None = None,
@@ -1563,7 +1563,7 @@ def entry_points(
     })
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def hotspots(
     ctx: Context[AppContext],
     project: str | None = None,
@@ -1592,7 +1592,7 @@ def hotspots(
     })
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def call_cycles(
     ctx: Context[AppContext],
     project: str | None = None,
@@ -1623,7 +1623,7 @@ def call_cycles(
     })
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def data_flow(
     symbol_id: str,
     ctx: Context[AppContext],
@@ -1727,7 +1727,7 @@ def data_flow(
     })
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def dataflow_trace(
     symbol_id: str,
     ctx: Context[AppContext],
@@ -1782,7 +1782,7 @@ def dataflow_trace(
     return json_result({"project": runtime.name, **result})
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def graph_summary(
     symbol_name: str,
     ctx: Context[AppContext],
@@ -1821,7 +1821,7 @@ def graph_summary(
     })
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def explain_module(
     file_path: str,
     ctx: Context[AppContext],
@@ -1863,7 +1863,7 @@ def explain_module(
     })
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def get_symbol(
     symbol_id: str,
     ctx: Context[AppContext],
@@ -1899,7 +1899,7 @@ def get_symbol(
     return json_result(dict(row))
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def get_file_structure(
     file_path: str,
     ctx: Context[AppContext],
@@ -1949,7 +1949,7 @@ def get_file_structure(
     })
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def index_status(
     ctx: Context[AppContext],
     project: str | None = None,
@@ -2034,7 +2034,7 @@ def _diagnostics_limit(value: int | None, default: int = 100) -> int:
     return max(1, min(limit, diagops.MAX_LIMIT))
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def get_service_status(
     ctx: Context[AppContext],
     include_dependencies: bool = True,
@@ -2089,7 +2089,7 @@ def get_service_status(
     return json_result(result)
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def get_recent_logs(
     ctx: Context[AppContext],
     limit: int = 100,
@@ -2122,7 +2122,7 @@ def get_recent_logs(
     })
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def search_logs(
     ctx: Context[AppContext],
     query: str,
@@ -2157,7 +2157,7 @@ def search_logs(
     })
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def get_application_errors(
     ctx: Context[AppContext],
     limit: int = 50,
@@ -2183,7 +2183,7 @@ def get_application_errors(
     return json_result(result)
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def inspect_process(ctx: Context[AppContext]) -> str:
     """Return process statistics for the server process: memory, threads, open file descriptors and CPU time."""
 
@@ -2193,7 +2193,7 @@ def inspect_process(ctx: Context[AppContext]) -> str:
         return json_result({"error": str(exc)})
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def get_system_resources(ctx: Context[AppContext]) -> str:
     """Return system memory, load and CPU statistics, and disk usage for each project's index directory."""
 
@@ -2210,7 +2210,7 @@ def get_system_resources(ctx: Context[AppContext]) -> str:
     except DiagnosticsError as exc:
         return json_result({"error": str(exc)})
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 async def git_status(
     ctx: Context[AppContext],
     untracked: bool = True,
@@ -2241,7 +2241,7 @@ async def git_status(
     return json_result({"project": runtime.name, **result})
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 async def git_diff(
     ctx: Context[AppContext],
     file_path: str | None = None,
@@ -2274,7 +2274,7 @@ async def git_diff(
     return json_result({"project": runtime.name, **result})
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 async def git_log(
     ctx: Context[AppContext],
     n: int = 20,
@@ -2308,7 +2308,7 @@ async def git_log(
 
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 async def git_blame(
     ctx: Context[AppContext],
     file_path: str,
@@ -2345,7 +2345,7 @@ async def git_blame(
     return json_result({"project": runtime.name, **result})
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 async def git_changed_files(
     ctx: Context[AppContext],
     base: str,
@@ -2378,7 +2378,7 @@ async def git_changed_files(
     return json_result({"project": runtime.name, **result})
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 async def git_commit_summary(
     ctx: Context[AppContext],
     revision: str = "HEAD",
@@ -2409,7 +2409,7 @@ async def git_commit_summary(
     return json_result({"project": runtime.name, **result})
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 async def git_branch_context(
     ctx: Context[AppContext],
     limit: int = 20,
@@ -2438,7 +2438,7 @@ async def git_branch_context(
     return json_result({"project": runtime.name, **result})
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 async def generate_conventional_commit_message(
     ctx: Context[AppContext],
     staged: bool = True,
@@ -2502,7 +2502,7 @@ async def _execution_call(state: AppContext, project: str | None, fn, **kwargs) 
     return json_result({"project": runtime.name, **result})
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 async def run_tests(
     ctx: Context[AppContext],
     file_path: str | None = None,
@@ -2522,7 +2522,7 @@ async def run_tests(
     )
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 async def run_test_for_file(
     ctx: Context[AppContext],
     file_path: str,
@@ -2536,7 +2536,7 @@ async def run_test_for_file(
     )
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 async def run_build(
     ctx: Context[AppContext],
     project: str | None = None,
@@ -2552,7 +2552,7 @@ async def run_build(
     return await _execution_call(state, project, execops.run_build)
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 async def get_test_failures(
     ctx: Context[AppContext],
     file_path: str | None = None,
@@ -2572,7 +2572,7 @@ async def get_test_failures(
     )
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 async def get_coverage(
     ctx: Context[AppContext],
     file_path: str | None = None,
@@ -2610,7 +2610,7 @@ async def _filesystem_call(state: AppContext, project: str | None, fn, **kwargs)
     return json_result({"project": name, **result})
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 async def list_directory(
     ctx: Context[AppContext],
     path: str = ".",
@@ -2633,7 +2633,7 @@ async def list_directory(
     )
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 async def read_file(
     ctx: Context[AppContext],
     path: str,
@@ -2656,7 +2656,7 @@ async def read_file(
     )
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 async def read_files(
     ctx: Context[AppContext],
     files: list,
@@ -2675,7 +2675,7 @@ async def read_files(
     )
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 async def get_file_info(
     ctx: Context[AppContext],
     path: str,
@@ -2687,7 +2687,7 @@ async def get_file_info(
     return await _filesystem_call(state, project, fstools.get_file_info, path=path)
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 async def find_files(
     ctx: Context[AppContext],
     pattern: str,
@@ -2702,7 +2702,7 @@ async def find_files(
     )
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 async def search_text(
     ctx: Context[AppContext],
     query: str,
@@ -2727,7 +2727,7 @@ async def search_text(
     )
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 async def get_directory_tree(
     ctx: Context[AppContext],
     path: str = ".",
@@ -2748,7 +2748,7 @@ async def get_directory_tree(
     )
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 async def file_exists(
     ctx: Context[AppContext],
     path: str,
@@ -2760,7 +2760,7 @@ async def file_exists(
     return await _filesystem_call(state, project, fstools.file_exists, path=path)
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 async def get_project_roots(
     ctx: Context[AppContext],
 ) -> str:

@@ -281,6 +281,14 @@ These are best-effort heuristics: import-path matching and symbol resolution are
 - Limits come from the optional `execution:` section of `indexing.yaml` (default 600 s timeout, 100 000 chars output); output is bounded with an explicit `truncated` flag.
 - The MCP handlers run the blocking calls via `asyncio.to_thread` while holding the application lock, matching the git tool conventions.
 
+## MCP tool results
+
+Every MCP tool handler in `server.py` is annotated `-> str` and returns a JSON string built by `json_result`. All 54 tools are registered as **unstructured** tools: `@mcp.tool(structured_output=False)`.
+
+This is deliberate, and it removes a redundant double copy on the wire. The `mcp` SDK's `func_metadata` auto-detects structured output from the `-> str` return annotation: it synthesises a `{"result": str}` output model, so `convert_result` would validate the string against that model and emit it in *both* `content` (a `TextContent` holding the JSON string) and `structuredContent` (the same string nested under `result`) — plus an `outputSchema` that only ever wrapped a string. Passing `structured_output=False` makes `func_metadata` return a `FuncMetadata` with no `output_model`/`output_schema`, so `convert_result` returns `CallToolResult(content=...)` only — no `structuredContent` key and no advertised `outputSchema`. The JSON payload clients read in `content` is unchanged; only the redundant structured echo and the meaningless output schema are dropped.
+
+Note: returning a `dict`/`TypedDict` from the handlers would *not* fix the double copy — it still populates both `content` and `structuredContent`. `structured_output=False` is the SDK's intended single-copy lever for string-returning tools.
+
 ## Runtime diagnostics
 
 `diagnostics.py` implements the six service-level tools (`get_service_status`, `get_recent_logs`, `search_logs`, `get_application_errors`, `inspect_process`, `get_system_resources`). They introspect the running server rather than a project, so they take no `project` argument.
