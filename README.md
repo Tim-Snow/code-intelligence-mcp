@@ -221,8 +221,8 @@ The server is intended for use on a trusted local network. Keep its network expo
 
 | Tool | Purpose |
 | --- | --- |
-| `search_code` | Search indexed source code using hybrid retrieval. |
-| `find_symbol` | Find a symbol by name. |
+| `search_code` | Search indexed source code using hybrid retrieval; `verbose=True` adds `symbol_id`, `rrf_score`, `semantic_rank`, `lexical_rank`. |
+| `find_symbol` | Find a symbol by name; `verbose=True` adds `symbol_id`. |
 | `query_symbol_edges` | Find call, reference and import edges that point at a symbol name. |
 | `get_symbol` | Retrieve a symbol and its source. |
 | `get_file_structure` | Inspect the structure of a source file. |
@@ -234,10 +234,10 @@ Search the project's documentation and configuration content — README files, M
 
 | Tool | Purpose |
 | --- | --- |
-| `search_docs` | Search documentation and configuration content; `kind` filters to `readme`, `api-spec`, `adr`, `guide` or `note`. |
+| `search_docs` | Search documentation and configuration content; `kind` filters to `readme`, `api-spec`, `adr`, `guide` or `note`; `verbose=True` adds `symbol_id`. |
 | `get_readme` | Read the project README from the index. |
 | `get_config` | List the project's indexed YAML/JSON configuration files, or read one by path or key. |
-| `search_adrs` | Search indexed Architecture Decision Records (ADRs). |
+| `search_adrs` | Search indexed Architecture Decision Records (ADRs); `verbose=True` adds `symbol_id`. |
 | `list_docs` | List indexed documentation and configuration files, optionally by kind. |
 
 ### Code navigation
@@ -497,12 +497,12 @@ Done:
 
 - Compact JSON results on every tool (no pretty-printing, compact separators).
 - Single-copy results: each tool returns text only, so a payload is no longer duplicated into a `structuredContent` block.
+- Opt-in `verbose` parameter on `search_code`, `search_docs`, `search_adrs` and `find_symbol`: the default result keeps the useful `symbol_name`, `file_path`, `start_line`, `end_line`, `preview` (plus `qualified_name`/`symbol_kind`/`language`/`parent_context` where present) and drops the 64-char `symbol_id` and, on `search_code`, `rrf_score`, `semantic_rank`, `lexical_rank`; pass `verbose=True` to include them.
 
 Not yet done:
 
 **Ergonomics**
 
-- Trim verbose per-row fields in `search_code` and its peers — `symbol_id` (64-char hash), `rrf_score`, `semantic_rank`, `lexical_rank` — to an opt-in `verbose` / `fields` parameter, keeping the useful `symbol_name`, `file_path`, `start_line`, `end_line`, `preview` by default.
 - Multi-project ergonomics: when `project` is ambiguous, return the available projects as a hint instead of a bare error; add an `all_projects=True` mode for read-only tools.
 - Uniform pagination: a consistent `limit` cap plus `total_available` and `offset`, so callers page inside the tool instead of the harness spilling a large result to a cache file.
 - Short, stable, human-readable identifiers instead of 64-char hashes (or accept `file_path:start_line`).

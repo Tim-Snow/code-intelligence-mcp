@@ -738,12 +738,19 @@ def search_code(
     project: str | None = None,
     limit: int = 10,
     kinds: str | None = None,
+    verbose: bool = False,
 ) -> str:
     """Search indexed source code using hybrid semantic and lexical retrieval.
 
     Optionally restrict results to chunk kinds with ``kinds`` — a
     comma-separated list such as "readme,adr,api-spec" (documentation)
     or "function,class" (code symbols).
+
+    Each result returns the useful location fields: ``symbol_name``,
+    ``qualified_name``, ``symbol_kind``, ``language``, ``file_path``,
+    ``start_line``, ``end_line``, ``parent_context`` and ``preview``.
+    Pass ``verbose=True`` to also include the retrieval diagnostics
+    ``symbol_id``, ``rrf_score``, ``semantic_rank`` and ``lexical_rank``.
     """
 
     state = ctx.request_context.lifespan_context
@@ -772,8 +779,7 @@ def search_code(
     for result in results:
         source = result.get("source", "")
 
-        output.append({
-            "symbol_id": result.get("symbol_id"),
+        row = {
             "symbol_name": result.get("symbol_name"),
             "qualified_name": result.get("qualified_name"),
             "symbol_kind": result.get("symbol_kind"),
@@ -782,11 +788,16 @@ def search_code(
             "start_line": result.get("start_line"),
             "end_line": result.get("end_line"),
             "parent_context": result.get("parent_context"),
-            "rrf_score": result.get("rrf_score"),
-            "semantic_rank": result.get("semantic_rank"),
-            "lexical_rank": result.get("lexical_rank"),
             "preview": source[:1200],
-        })
+        }
+
+        if verbose:
+            row["symbol_id"] = result.get("symbol_id")
+            row["rrf_score"] = result.get("rrf_score")
+            row["semantic_rank"] = result.get("semantic_rank")
+            row["lexical_rank"] = result.get("lexical_rank")
+
+        output.append(row)
 
     return json_result({
         "query": query,
@@ -811,11 +822,17 @@ def search_docs(
     project: str | None = None,
     kind: str | None = None,
     limit: int = 10,
+    verbose: bool = False,
 ) -> str:
     """Search indexed documentation and configuration content.
 
     ``kind`` optionally restricts results to one chunk kind:
     "readme", "api-spec", "adr", "guide" or "note".
+
+    Each result returns the useful location fields: ``symbol_name``,
+    ``symbol_kind``, ``language``, ``file_path``, ``start_line``,
+    ``end_line`` and ``preview``. Pass ``verbose=True`` to also include
+    ``symbol_id``.
     """
 
     state = ctx.request_context.lifespan_context
@@ -848,8 +865,7 @@ def search_docs(
     for result in results:
         source = result.get("source", "")
 
-        output.append({
-            "symbol_id": result.get("symbol_id"),
+        row = {
             "symbol_name": result.get("symbol_name"),
             "symbol_kind": result.get("symbol_kind"),
             "language": result.get("language"),
@@ -857,7 +873,12 @@ def search_docs(
             "start_line": result.get("start_line"),
             "end_line": result.get("end_line"),
             "preview": source[:1200],
-        })
+        }
+
+        if verbose:
+            row["symbol_id"] = result.get("symbol_id")
+
+        output.append(row)
 
     return json_result({
         "query": query,
@@ -1008,8 +1029,14 @@ def search_adrs(
     ctx: Context[AppContext],
     project: str | None = None,
     limit: int = 10,
+    verbose: bool = False,
 ) -> str:
-    """Search indexed Architecture Decision Records (ADRs)."""
+    """Search indexed Architecture Decision Records (ADRs).
+
+    Each result returns the useful location fields: ``symbol_name``,
+    ``file_path``, ``start_line``, ``end_line`` and ``preview``. Pass
+    ``verbose=True`` to also include ``symbol_id``.
+    """
 
     state = ctx.request_context.lifespan_context
 
@@ -1036,14 +1063,18 @@ def search_adrs(
     for result in results:
         source = result.get("source", "")
 
-        output.append({
-            "symbol_id": result.get("symbol_id"),
+        row = {
             "symbol_name": result.get("symbol_name"),
             "file_path": result.get("file_path"),
             "start_line": result.get("start_line"),
             "end_line": result.get("end_line"),
             "preview": source[:1200],
-        })
+        }
+
+        if verbose:
+            row["symbol_id"] = result.get("symbol_id")
+
+        output.append(row)
 
     return json_result({
         "query": query,
@@ -1117,8 +1148,15 @@ def find_symbol(
     project: str | None = None,
     exact: bool = False,
     limit: int = 20,
+    verbose: bool = False,
 ) -> str:
-    """Find indexed symbols by exact or partial symbol name."""
+    """Find indexed symbols by exact or partial symbol name.
+
+    Each result returns the useful location fields: ``symbol_name``,
+    ``qualified_name``, ``symbol_kind``, ``language``, ``file_path``,
+    ``start_line`` and ``end_line``. Pass ``verbose=True`` to also
+    include the ``symbol_id``.
+    """
 
     state = ctx.request_context.lifespan_context
 
@@ -1190,11 +1228,29 @@ def find_symbol(
         parameters[0] = runtime.name
         rows = runtime.lexical_store.fetchall(sql, parameters)
 
+    results = []
+
+    for row in rows:
+        record = {
+            "symbol_name": row["symbol_name"],
+            "qualified_name": row["qualified_name"],
+            "symbol_kind": row["symbol_kind"],
+            "language": row["language"],
+            "file_path": row["file_path"],
+            "start_line": row["start_line"],
+            "end_line": row["end_line"],
+        }
+
+        if verbose:
+            record["symbol_id"] = row["symbol_id"]
+
+        results.append(record)
+
     return json_result({
         "project": runtime.name,
         "query": name,
-        "count": len(rows),
-        "results": [dict(row) for row in rows],
+        "count": len(results),
+        "results": results,
     })
 
 
@@ -1869,7 +1925,11 @@ def get_symbol(
     ctx: Context[AppContext],
     project: str | None = None,
 ) -> str:
-    """Retrieve the complete source code for an indexed symbol ID."""
+    """Retrieve the complete source code for an indexed symbol ID.
+
+    Obtain the ``symbol_id`` from ``find_symbol(verbose=True)`` or
+    ``search_code(verbose=True)``.
+    """
 
     state = ctx.request_context.lifespan_context
 
