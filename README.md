@@ -15,7 +15,7 @@ Designed for local development with Ollama, Qdrant and SQLite. No cloud embeddin
 - **Local embeddings** — uses Ollama for embedding generation.
 - **Persistent indexes** — stores vector and lexical indexes locally.
 - **Test and build execution** — runs the project's own tests and builds, with structured failure entries and per-file coverage.
-- **Runtime diagnostics** — service status, bounded in-memory log search, an error digest and process/system resource introspection.
+- **Runtime diagnostics** — service status, bounded in-memory log search (including per-call tool dispatch metrics), an error digest and process/system resource introspection.
 - **MCP integration** — exposes code intelligence tools to compatible coding agents, including Cline.
 
 ## Architecture overview
@@ -496,11 +496,6 @@ The actual source tree may contain additional modules.
 **Ergonomics**
 
 - Uniform pagination: a consistent `limit` cap plus `total_available` and `offset`, so callers page inside the tool instead of the harness spilling a large result to a cache file.
-- Short, stable, human-readable identifiers instead of 64-char hashes (or accept `file_path:start_line`).
-
-**Observability**
-
-- Log each tool dispatch at INFO with `tool`, `duration_ms`, `response_bytes`, `project` and `ok`. The diagnostics ring buffer already captures logs at DEBUG, so `get_recent_logs` / `search_logs` would then answer "which tools are slow or large".
 
 **Structure**
 
@@ -508,7 +503,6 @@ The actual source tree may contain additional modules.
 
 **Known gaps (not yet fixed)**
 
-- No server-side per-call latency or response-size logging.
 - `project` is required on multi-project setups, but the error does not list the available projects.
 - No `offset` pagination; large results are truncated by the client/harness rather than paged.
 

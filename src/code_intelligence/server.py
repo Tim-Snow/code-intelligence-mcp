@@ -47,6 +47,7 @@ from code_intelligence.question_maintainer import QuestionMaintainer
 from code_intelligence.background_indexing import BackgroundIndexer
 from code_intelligence import diagnostics as diagops
 from code_intelligence.diagnostics import DiagnosticsError
+from code_intelligence.tool_logging import ToolDispatchLogger
 
 
 BASE_DIR = Path(__file__).resolve().parents[2]
@@ -770,6 +771,7 @@ mcp = MCPServer(
         "files remain the source of truth."
     ),
     lifespan=app_lifespan,
+    middleware=[ToolDispatchLogger()],
 )
 
 
