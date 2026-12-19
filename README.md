@@ -222,7 +222,7 @@ The server is intended for use on a trusted local network. Keep its network expo
 | Tool | Purpose |
 | --- | --- |
 | `search_code` | Search indexed source code using hybrid retrieval; `verbose=True` adds `symbol_id`, `rrf_score`, `semantic_rank`, `lexical_rank`. |
-| `find_symbol` | Find a symbol by name; `verbose=True` adds `symbol_id`. |
+| `find_symbol` | Find a symbol by name; `verbose=True` adds `symbol_id` — a readable `path:line:col` / `path:line:end` locator. |
 | `query_symbol_edges` | Find call, reference and import edges that point at a symbol name. |
 | `get_symbol` | Retrieve a symbol and its source. |
 | `get_file_structure` | Inspect the structure of a source file. |
@@ -492,15 +492,6 @@ The actual source tree may contain additional modules.
 ## Roadmap
 
 ### MCP tool ergonomics & observability
-
-Done:
-
-- Compact JSON results on every tool (no pretty-printing, compact separators).
-- Single-copy results: each tool returns text only, so a payload is no longer duplicated into a `structuredContent` block.
-- Opt-in `verbose` parameter on `search_code`, `search_docs`, `search_adrs` and `find_symbol`: the default result keeps the useful `symbol_name`, `file_path`, `start_line`, `end_line`, `preview` (plus `qualified_name`/`symbol_kind`/`language`/`parent_context` where present) and drops the 64-char `symbol_id` and, on `search_code`, `rrf_score`, `semantic_rank`, `lexical_rank`; pass `verbose=True` to include them.
-- Multi-project ergonomics: when `project` is ambiguous, return the available projects as a hint instead of a bare error; add an `all_projects=True` mode for read-only tools.
-
-Not yet done:
 
 **Ergonomics**
 

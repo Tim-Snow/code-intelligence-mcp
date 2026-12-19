@@ -1,5 +1,4 @@
 
-import hashlib
 import json
 import re
 from pathlib import Path
@@ -55,11 +54,15 @@ def kind_for_file(relative_path: str, language: str) -> str:
     return "note"
 
 
-def _stable_symbol_id(
-    project: str, file_path: str, name: str, start_line: int,
-) -> str:
-    basis = f"{project}\x1f{file_path}\x1f{name}\x1f{start_line}"
-    return hashlib.sha256(basis.encode("utf-8")).hexdigest()
+def _stable_symbol_id(file_path: str, start_line: int, end_line: int) -> str:
+    """Build a short, human-readable, per-file-unique doc chunk identifier.
+
+    Encodes the chunk's span as ``file:start_line:end_line`` (1-based). For
+    documentation the chunk name is not unique (repeated headings, and coarse
+    JSON key line estimation can leave two chunks at the same start line), so
+    the span is used as the stable key.
+    """
+    return f"{file_path}:{start_line}:{end_line}"
 
 
 def _make_chunk(
@@ -74,7 +77,7 @@ def _make_chunk(
     parent_context: str,
 ) -> CodeChunk:
     return CodeChunk(
-        symbol_id=_stable_symbol_id(project, file_path, name, start_line),
+        symbol_id=_stable_symbol_id(file_path, start_line, end_line),
         symbol_name=name,
         qualified_name=name,
         symbol_kind=kind,

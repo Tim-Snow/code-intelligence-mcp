@@ -135,6 +135,13 @@ All languages are parsed with Tree-sitter grammars. Extracted structures include
 
 Chunks retain source-location and project metadata so retrieval results can point back to the original source.
 
+Every chunk has a `symbol_id` that identifies it within its file. It is a short, human-readable, 1-based source locator rather than an opaque digest:
+
+- Code chunks: `<relative_path>:<line>:<column>`.
+- Documentation and configuration chunks: `<relative_path>:<start_line>:<end_line>`.
+
+The locator is unique within a file: the column separates several symbols that sit on one line, and the end line separates repeated headings or keys that share a start line. Per-file uniqueness is a hard requirement — a chunk's Qdrant point ID is derived from its `symbol_id`, so two chunks with the same `symbol_id` in one file would collide on upsert and one would be lost.
+
 The goal is to return useful code units rather than arbitrary fixed-size text fragments.
 
 ## Embeddings
@@ -173,7 +180,7 @@ The server connects to a standalone local Qdrant server (Docker, defined in `com
 
 Because the server is a shared service, the MCP server, manual indexing and test processes can connect to the same Qdrant concurrently; there is no per-directory storage ownership constraint. Collection isolation and per-file replacement semantics remain the consistency boundaries.
 
-Vector records use deterministic UUID5 identifiers so a chunk can be replaced predictably.
+Vector records use deterministic UUID5 identifiers derived from each chunk's `symbol_id`, so a chunk can be replaced predictably.
 
 File replacement:
 

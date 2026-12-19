@@ -16,7 +16,7 @@ from code_intelligence import server
 # A single result row carrying every field a handler might emit, so the
 # handlers' per-field selection (not our fixture) is what under test.
 _SAMPLE_ROW = {
-    "symbol_id": "abc123def456",
+    "symbol_id": "a.py:1:1",
     "rrf_score": 0.5,
     "semantic_rank": 1,
     "lexical_rank": 2,

@@ -1,6 +1,5 @@
 
 from dataclasses import dataclass
-from hashlib import sha256
 from pathlib import Path
 
 from code_intelligence.parsing import get_language_parser
@@ -312,19 +311,16 @@ def qualified_name(name, parent_context, parent_symbol):
     return "::".join(parts)
 
 
-def make_symbol_id(
-    project,
-    file_path,
-    kind,
-    qualified,
-    start_byte,
-    end_byte,
-):
-    raw = (
-        f"{project}|{file_path}|{kind}|{qualified}|"
-        f"{start_byte}|{end_byte}"
-    )
-    return sha256(raw.encode("utf-8")).hexdigest()
+def make_symbol_id(file_path, start_line, start_column):
+    """Build a short, human-readable, per-file-unique symbol identifier.
+
+    Encodes the symbol's position as ``file:start_line:start_column`` (1-based),
+    which is one-to-one with the source byte offset and therefore stays unique
+    even for anonymous or overloaded symbols that share a line, where the name
+    alone would collide. The name is deliberately kept out of the id; the chunk
+    payload carries it via ``symbol_name``/``qualified_name``.
+    """
+    return f"{file_path}:{start_line}:{start_column}"
 
 
 def extract_chunks(
@@ -414,12 +410,9 @@ def extract_chunks(
         )
 
         symbol_id = make_symbol_id(
-            project,
             relative_path,
-            kind,
-            qualified,
-            start_byte,
-            end_byte,
+            node.start_point.row + 1,
+            node.start_point.column + 1,
         )
 
         chunks.append(
