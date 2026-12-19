@@ -363,7 +363,7 @@ def test_dependency_status_reachable_reports_detail():
         def do_GET(self):
             if self.path == "/api/version":
                 body = b'{"version": "0.12.3"}'
-            elif self.path == "/health":
+            elif self.path == "/healthz":
                 body = b'{"status": "ok"}'
             else:
                 body = b"{}"

@@ -457,6 +457,6 @@ def dependency_status(
         },
         "qdrant": {
             "url": qdrant_url,
-            **probe(qdrant_url.rstrip("/") + "/health"),
+            **probe(qdrant_url.rstrip("/") + "/healthz"),
         },
     }
