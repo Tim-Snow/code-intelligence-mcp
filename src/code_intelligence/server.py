@@ -22,6 +22,7 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver import Context
 
 from code_intelligence.embedding import OllamaEmbedder
+from code_intelligence.pagination import clamp, envelope, paginate
 from code_intelligence.retrieval.hybrid import HybridRetriever
 from code_intelligence.storage.lexical import LexicalStore
 from code_intelligence.storage.metadata import load_index_metadata
@@ -781,6 +782,7 @@ def search_code(
     ctx: Context[AppContext],
     project: str | None = None,
     limit: int = 10,
+    offset: int = 0,
     kinds: str | None = None,
     verbose: bool = False,
     all_projects: bool = False,
@@ -805,8 +807,9 @@ def search_code(
 
     state = ctx.request_context.lifespan_context
 
-    limit = max(1, min(limit, 30))
+    limit, offset = clamp(limit, offset, 30)
     kind_set = _parse_kinds(kinds)
+    fetch_count = offset + limit
 
     output: list[dict[str, Any]] = []
     first_runtime: ProjectRuntime | None = None
@@ -824,8 +827,8 @@ def search_code(
                 results = runtime.retriever.search(
                     query=query,
                     project=runtime.name,
-                    limit=limit,
-                    candidate_limit=max(40, limit * 4),
+                    limit=fetch_count,
+                    candidate_limit=max(40, fetch_count * 4),
                     lexical_weight=state.lexical_weight,
                     kinds=kind_set,
                 )
@@ -856,19 +859,20 @@ def search_code(
 
                 output.append(row)
 
+    page = paginate(output, offset, limit)
+    total_available = len(output) if len(output) < fetch_count else None
+
     if all_projects:
         return json_result({
             "all_projects": True,
             "query": query,
-            "count": len(output),
-            "results": output,
+            **envelope(page, total_available, results=list(page.items)),
         })
 
     return json_result({
         "query": query,
         "project": first_runtime.name,
-        "count": len(output),
-        "results": output,
+        **envelope(page, total_available, results=list(page.items)),
     })
 
 
@@ -887,6 +891,7 @@ def search_docs(
     project: str | None = None,
     kind: str | None = None,
     limit: int = 10,
+    offset: int = 0,
     verbose: bool = False,
 ) -> str:
     """Search indexed documentation and configuration content.
@@ -902,7 +907,8 @@ def search_docs(
 
     state = ctx.request_context.lifespan_context
 
-    limit = max(1, min(limit, 30))
+    limit, offset = clamp(limit, offset, 30)
+    fetch_count = offset + limit
 
     if kind:
         kind_set = {kind}
@@ -919,8 +925,8 @@ def search_docs(
             results = runtime.retriever.search(
                 query=query,
                 project=runtime.name,
-                limit=limit,
-                candidate_limit=max(40, limit * 4),
+                limit=fetch_count,
+                candidate_limit=max(40, fetch_count * 4),
                 lexical_weight=state.lexical_weight,
                 kinds=kind_set,
             )
@@ -945,12 +951,14 @@ def search_docs(
 
         output.append(row)
 
+    page = paginate(output, offset, limit)
+    total_available = len(output) if len(output) < fetch_count else None
+
     return json_result({
         "query": query,
         "project": runtime.name,
         "kind": kind,
-        "count": len(output),
-        "results": output,
+        **envelope(page, total_available, results=list(page.items)),
     })
 
 
@@ -1094,6 +1102,7 @@ def search_adrs(
     ctx: Context[AppContext],
     project: str | None = None,
     limit: int = 10,
+    offset: int = 0,
     verbose: bool = False,
 ) -> str:
     """Search indexed Architecture Decision Records (ADRs).
@@ -1105,7 +1114,8 @@ def search_adrs(
 
     state = ctx.request_context.lifespan_context
 
-    limit = max(1, min(limit, 30))
+    limit, offset = clamp(limit, offset, 30)
+    fetch_count = offset + limit
 
     with state.lock:
         try:
@@ -1117,8 +1127,8 @@ def search_adrs(
             results = runtime.retriever.search(
                 query=query,
                 project=runtime.name,
-                limit=limit,
-                candidate_limit=max(40, limit * 4),
+                limit=fetch_count,
+                candidate_limit=max(40, fetch_count * 4),
                 lexical_weight=state.lexical_weight,
                 kinds={"adr"},
             )
@@ -1141,11 +1151,13 @@ def search_adrs(
 
         output.append(row)
 
+    page = paginate(output, offset, limit)
+    total_available = len(output) if len(output) < fetch_count else None
+
     return json_result({
         "query": query,
         "project": runtime.name,
-        "count": len(output),
-        "results": output,
+        **envelope(page, total_available, results=list(page.items)),
     })
 
 
@@ -1213,6 +1225,7 @@ def find_symbol(
     project: str | None = None,
     exact: bool = False,
     limit: int = 20,
+    offset: int = 0,
     verbose: bool = False,
     all_projects: bool = False,
 ) -> str:
@@ -1230,10 +1243,44 @@ def find_symbol(
 
     state = ctx.request_context.lifespan_context
 
+    limit, offset = clamp(limit, offset, 100)
+    fetch_count = offset + limit
+
     normalized = normalize_identifiers(name)
     pattern = f"%{name}%"
 
-    sql = """
+    # Build the WHERE clause (shared between main query and count query)
+    where = "WHERE project = ?"
+
+    where_params: list[Any] = []
+
+    if exact:
+        where += """
+            AND (
+                normalized_symbol = ?
+                OR normalized_qualified = ?
+            )
+        """
+        where_params.extend([normalized, normalized])
+    else:
+        where += """
+            AND (
+                normalized_symbol LIKE ?
+                OR normalized_qualified LIKE ?
+                OR symbol_name LIKE ?
+                OR qualified_name LIKE ?
+            )
+        """
+        where_params.extend([
+            f"%{normalized}%",
+            f"%{normalized}%",
+            pattern,
+            pattern,
+        ])
+
+    count_sql = f"SELECT COUNT(*) AS total FROM code_chunks_fts {where}"
+
+    sql = f"""
         SELECT
             symbol_id,
             symbol_name,
@@ -1244,36 +1291,7 @@ def find_symbol(
             start_line,
             end_line
         FROM code_chunks_fts
-        WHERE project = ?
-    """
-
-    parameters: list[Any] = [None]
-
-    if exact:
-        sql += """
-            AND (
-                normalized_symbol = ?
-                OR normalized_qualified = ?
-            )
-        """
-        parameters.extend([normalized, normalized])
-    else:
-        sql += """
-            AND (
-                normalized_symbol LIKE ?
-                OR normalized_qualified LIKE ?
-                OR symbol_name LIKE ?
-                OR qualified_name LIKE ?
-            )
-        """
-        parameters.extend([
-            f"%{normalized}%",
-            f"%{normalized}%",
-            pattern,
-            pattern,
-        ])
-
-    sql += """
+        {where}
         ORDER BY
             CASE
                 WHEN normalized_symbol = ? THEN 0
@@ -1282,16 +1300,19 @@ def find_symbol(
             END,
             start_line
         LIMIT ?
+        OFFSET ?
     """
 
-    parameters.extend([
+    query_params: list[Any] = where_params + [
         normalized,
         normalized,
-        max(1, min(limit, 100)),
-    ])
+        fetch_count,
+        offset,
+    ]
 
     results: list[dict[str, Any]] = []
     first_runtime: ProjectRuntime | None = None
+    total_available: int | None = None
 
     with state.lock:
         try:
@@ -1299,11 +1320,24 @@ def find_symbol(
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
 
+        total_sum = 0
+        count_reached_cap = False
+
         for runtime in selected:
             if first_runtime is None:
                 first_runtime = runtime
-            parameters[0] = runtime.name
-            rows = runtime.lexical_store.fetchall(sql, parameters)
+
+            # Count query: [project, *where_params]
+            count_params = [runtime.name] + where_params
+            row = runtime.lexical_store.fetchone(count_sql, count_params)
+            project_total = row["total"] if row else 0
+            total_sum += project_total
+            if project_total >= fetch_count:
+                count_reached_cap = True
+
+            # Main query: [project, *where_params, normalized, normalized, fetch_count, offset]
+            main_params = [runtime.name] + query_params
+            rows = runtime.lexical_store.fetchall(sql, main_params)
 
             for row in rows:
                 record = {
@@ -1324,19 +1358,23 @@ def find_symbol(
 
                 results.append(record)
 
+    # Exact total if we saw all rows; None if capped
+    if not count_reached_cap:
+        total_available = total_sum
+
+    page = paginate(results, offset, limit)
+
     if all_projects:
         return json_result({
             "all_projects": True,
             "query": name,
-            "count": len(results),
-            "results": results,
+            **envelope(page, total_available, results=list(page.items)),
         })
 
     return json_result({
         "project": first_runtime.name,
         "query": name,
-        "count": len(results),
-        "results": results,
+        **envelope(page, total_available, results=list(page.items)),
     })
 
 
@@ -2104,6 +2142,8 @@ def get_file_structure(
     file_path: str,
     ctx: Context[AppContext],
     project: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
     all_projects: bool = False,
 ) -> str:
     """List indexed symbols and their line ranges in a source file.
@@ -2123,9 +2163,12 @@ def get_file_structure(
         })
 
     relative_path = relative.as_posix()
+    limit, offset = clamp(limit, offset, 200)
+    fetch_count = offset + limit
 
     symbols: list[dict[str, Any]] = []
     first_runtime: ProjectRuntime | None = None
+    total_available: int | None = None
 
     with state.lock:
         try:
@@ -2133,9 +2176,28 @@ def get_file_structure(
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
 
+        total_sum = 0
+        count_reached_cap = False
+
         for runtime in selected:
             if first_runtime is None:
                 first_runtime = runtime
+
+            # Count query
+            count_row = runtime.lexical_store.fetchone(
+                """
+                SELECT COUNT(*) AS total
+                FROM code_chunks_fts
+                WHERE project = ? AND file_path = ?
+                """,
+                (runtime.name, relative_path),
+            )
+            project_total = count_row["total"] if count_row else 0
+            total_sum += project_total
+            if project_total >= fetch_count:
+                count_reached_cap = True
+
+            # Main query
             rows = runtime.lexical_store.fetchall(
                 """
                 SELECT
@@ -2149,28 +2211,34 @@ def get_file_structure(
                 FROM code_chunks_fts
                 WHERE project = ? AND file_path = ?
                 ORDER BY start_line ASC, end_line DESC
+                LIMIT ?
+                OFFSET ?
                 """,
-                (runtime.name, relative_path),
+                (runtime.name, relative_path, fetch_count, offset),
             )
+
             for row in rows:
                 if all_projects:
                     symbols.append({**dict(row), "project": runtime.name})
                 else:
                     symbols.append(dict(row))
 
+    if not count_reached_cap:
+        total_available = total_sum
+
+    page = paginate(symbols, offset, limit)
+
     if all_projects:
         return json_result({
             "all_projects": True,
             "file_path": relative_path,
-            "count": len(symbols),
-            "symbols": symbols,
+            **envelope(page, total_available, symbols=list(page.items)),
         })
 
     return json_result({
         "project": first_runtime.name,
         "file_path": relative_path,
-        "count": len(symbols),
-        "symbols": symbols,
+        **envelope(page, total_available, symbols=list(page.items)),
     })
 
 

@@ -48,7 +48,10 @@ def _make_runtime(name: str, root: Path) -> SimpleNamespace:
     """A stub runtime whose retriever and lexical store return one row."""
     row = _row_for(name, name)
     retriever = SimpleNamespace(search=lambda **_kwargs: [row])
-    lexical_store = SimpleNamespace(fetchall=lambda _sql, _params: [row])
+    lexical_store = SimpleNamespace(
+        fetchall=lambda _sql, _params: [row],
+        fetchone=lambda _sql, _params: {"total": 1},
+    )
     return SimpleNamespace(
         name=name,
         index_lock=threading.RLock(),

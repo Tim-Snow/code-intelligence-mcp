@@ -1,9 +1,8 @@
-"""Tests for the opt-in ``verbose`` gating on the search/symbol handlers.
+"""Tests for the opt-in ``verbose`` gating and the pagination envelope.
 
-``search_code``, ``search_docs``, ``search_adrs`` and ``find_symbol`` return a
-trimmed row by default (location fields only) and only expose the retrieval
-diagnostics (``symbol_id``, and for ``search_code`` ``rrf_score``,
-``semantic_rank``, ``lexical_rank``) when ``verbose=True`` is passed.
+All five Phase-1 handlers return a uniform pagination envelope with
+``count``, ``offset``, ``total_available`` and ``truncated`` keys.
+The ``verbose`` flag gates ``symbol_id`` and retrieval diagnostics.
 """
 
 import json
@@ -41,7 +40,11 @@ def _make_ctx() -> SimpleNamespace:
     logic is what determines the output shape.
     """
     retriever = SimpleNamespace(search=lambda **_kwargs: [_SAMPLE_ROW])
-    lexical_store = SimpleNamespace(fetchall=lambda _sql, _params: [_SAMPLE_ROW])
+    lexical_store = SimpleNamespace(
+        fetchall=lambda _sql, _params: [_SAMPLE_ROW],
+        # fetchone is called for COUNT(*) queries in find_symbol / get_file_structure
+        fetchone=lambda _sql, _params: {"total": 1},
+    )
     runtime = SimpleNamespace(
         name="proj",
         index_lock=threading.RLock(),
@@ -62,6 +65,16 @@ def _make_ctx() -> SimpleNamespace:
 def _results(handler, *args, **kwargs):
     payload = json.loads(handler(*args, **kwargs))
     return payload["results"]
+
+
+def _payload(handler, *args, **kwargs):
+    return json.loads(handler(*args, **kwargs))
+
+
+def _assert_envelope_fields(payload: dict) -> None:
+    """Assert the four required pagination-envelope keys are present."""
+    for key in ("count", "offset", "total_available", "truncated"):
+        assert key in payload, f"missing envelope key {key!r} in {payload}"
 
 
 def test_search_code_omits_diagnostics_by_default():
@@ -141,3 +154,80 @@ def test_find_symbol_omits_symbol_id_by_default():
 def test_find_symbol_includes_symbol_id_when_verbose():
     row = _results(server.find_symbol, "main", _make_ctx(), verbose=True)[0]
     assert row["symbol_id"] == _SAMPLE_ROW["symbol_id"]
+
+
+# ─── pagination envelope tests ────────────────────────────────────────────────
+
+
+def test_search_code_envelope_offset_zero():
+    payload = _payload(server.search_code, "q", _make_ctx(), limit=10, offset=0)
+    _assert_envelope_fields(payload)
+    assert payload["offset"] == 0
+    assert payload["count"] == 1
+    assert isinstance(payload["truncated"], bool)
+
+
+def test_search_code_envelope_offset_past_end():
+    # Stub returns 1 row; offset=5 is past the end → empty page, not truncated.
+    payload = _payload(server.search_code, "q", _make_ctx(), limit=10, offset=5)
+    _assert_envelope_fields(payload)
+    assert payload["offset"] == 5
+    assert payload["count"] == 0
+    assert payload["truncated"] is False
+
+
+def test_search_docs_envelope_fields():
+    payload = _payload(server.search_docs, "q", _make_ctx(), limit=5, offset=0)
+    _assert_envelope_fields(payload)
+    assert payload["offset"] == 0
+    assert payload["count"] == 1
+    assert isinstance(payload["truncated"], bool)
+
+
+def test_search_adrs_envelope_fields():
+    payload = _payload(server.search_adrs, "q", _make_ctx(), limit=5, offset=0)
+    _assert_envelope_fields(payload)
+    assert payload["offset"] == 0
+    assert payload["count"] == 1
+    assert isinstance(payload["truncated"], bool)
+
+
+def test_find_symbol_envelope_fields():
+    payload = _payload(server.find_symbol, "main", _make_ctx(), limit=10, offset=0)
+    _assert_envelope_fields(payload)
+    assert payload["offset"] == 0
+    assert payload["count"] == 1
+    # fetchone stub returns {"total": 1} → exact total
+    assert payload["total_available"] == 1
+    assert payload["truncated"] is False
+
+
+def test_find_symbol_envelope_offset_past_end():
+    # offset=10 with limit=5 → window is [10:15] of 1 stub row → empty page
+    payload = _payload(server.find_symbol, "main", _make_ctx(), limit=5, offset=10)
+    _assert_envelope_fields(payload)
+    assert payload["offset"] == 10
+    assert payload["count"] == 0
+    assert payload["truncated"] is False
+
+
+def test_get_file_structure_envelope_fields():
+    payload = _payload(
+        server.get_file_structure, "a.py", _make_ctx(), limit=10, offset=0
+    )
+    _assert_envelope_fields(payload)
+    assert payload["offset"] == 0
+    assert payload["count"] == 1
+    # fetchone stub returns {"total": 1} → exact total
+    assert payload["total_available"] == 1
+    assert payload["truncated"] is False
+
+
+def test_get_file_structure_envelope_offset_past_end():
+    payload = _payload(
+        server.get_file_structure, "a.py", _make_ctx(), limit=10, offset=200
+    )
+    _assert_envelope_fields(payload)
+    assert payload["offset"] == 200
+    assert payload["count"] == 0
+    assert payload["truncated"] is False
