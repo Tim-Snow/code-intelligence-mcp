@@ -48,6 +48,7 @@ def _make_ctx() -> SimpleNamespace:
     runtime = SimpleNamespace(
         name="proj",
         index_lock=threading.RLock(),
+        root="proj",
         retriever=retriever,
         lexical_store=lexical_store,
     )
@@ -230,4 +231,268 @@ def test_get_file_structure_envelope_offset_past_end():
     _assert_envelope_fields(payload)
     assert payload["offset"] == 200
     assert payload["count"] == 0
+    assert payload["truncated"] is False
+
+
+# ─── Phase 2b: call-graph / dataflow envelope tests ──────────────────────────
+#
+# These handlers delegate row materialisation to the ``navigation`` and
+# ``dataflow`` modules, then slice through the shared pagination envelope.
+# The module functions are monkey-patched so the slice, echoed offset and
+# ``total_available`` logic is what is under test.
+
+
+def test_trace_symbol_envelope(monkeypatch):
+    hops = [{"depth": i, "callers": []} for i in range(5)]
+    monkeypatch.setattr(
+        server.nav,
+        "trace_symbol",
+        lambda *a, **k: {"hops": hops, "truncated": False, "count": 5, "max_depth": 3},
+    )
+    payload = _payload(server.trace_symbol, "main", _make_ctx(), limit=2, offset=0)
+    _assert_envelope_fields(payload)
+    assert payload["offset"] == 0
+    assert payload["count"] == 2
+    assert payload["total_available"] == 5
+    assert payload["truncated"] is True
+    assert payload["hops"] == hops[:2]
+
+
+def test_trace_symbol_envelope_offset_past_end(monkeypatch):
+    hops = [{"depth": i, "callers": []} for i in range(5)]
+    monkeypatch.setattr(
+        server.nav,
+        "trace_symbol",
+        lambda *a, **k: {"hops": hops, "truncated": False, "count": 5, "max_depth": 3},
+    )
+    payload = _payload(server.trace_symbol, "main", _make_ctx(), limit=2, offset=10)
+    _assert_envelope_fields(payload)
+    assert payload["count"] == 0
+    assert payload["total_available"] == 5
+    assert payload["truncated"] is False
+    assert payload["hops"] == []
+
+
+def test_trace_symbol_envelope_unknown_total(monkeypatch):
+    # nav reports it was cut short -> total unknown -> heuristic truncated flag.
+    hops = [{"depth": i, "callers": []} for i in range(4)]
+    monkeypatch.setattr(
+        server.nav,
+        "trace_symbol",
+        lambda *a, **k: {"hops": hops, "truncated": True, "count": 4, "max_depth": 3},
+    )
+    payload = _payload(server.trace_symbol, "main", _make_ctx(), limit=4, offset=0)
+    _assert_envelope_fields(payload)
+    assert payload["total_available"] is None
+    assert payload["count"] == 4
+    assert payload["truncated"] is True  # count == limit heuristic
+
+
+def test_impact_envelope(monkeypatch):
+    nodes = [{"symbol_name": f"s{i}", "depth": 1, "definition": []} for i in range(6)]
+    monkeypatch.setattr(
+        server.nav, "impact", lambda *a, **k: {"nodes": nodes, "truncated": False}
+    )
+    payload = _payload(server.impact, "main", _make_ctx(), limit=3, offset=0)
+    _assert_envelope_fields(payload)
+    assert payload["count"] == 3
+    assert payload["total_available"] == 6
+    assert payload["truncated"] is True
+    assert payload["nodes"] == nodes[:3]
+
+
+def test_entry_points_envelope(monkeypatch):
+    entries = [{"symbol_name": f"e{i}", "definition": []} for i in range(5)]
+    monkeypatch.setattr(
+        server.nav,
+        "entry_points",
+        lambda *a, **k: {
+            "entries": entries,
+            "truncated": False,
+            "granularity": "symbol",
+        },
+    )
+    payload = _payload(server.entry_points, _make_ctx(), limit=2, offset=1)
+    _assert_envelope_fields(payload)
+    assert payload["offset"] == 1
+    assert payload["count"] == 2
+    assert payload["total_available"] == 5
+    assert payload["truncated"] is True
+    assert payload["entries"] == entries[1:3]
+
+
+def test_hotspots_envelope_exact_total(monkeypatch):
+    hot = [{"symbol_name": f"h{i}", "fan_in": i + 1} for i in range(5)]
+    monkeypatch.setattr(
+        server.nav,
+        "hotspots",
+        lambda *a, **k: {"hotspots": hot, "granularity": "symbol", "count": 5},
+    )
+    # len(hot) < fetch_count (offset 0 + limit 10) -> exact total known.
+    payload = _payload(server.hotspots, _make_ctx(), limit=10, offset=0)
+    _assert_envelope_fields(payload)
+    assert payload["total_available"] == 5
+    assert payload["count"] == 5
+    assert payload["truncated"] is False
+    assert payload["hotspots"] == hot
+
+
+def test_hotspots_envelope_unknown_total(monkeypatch):
+    hot = [{"symbol_name": f"h{i}"} for i in range(10)]
+    monkeypatch.setattr(
+        server.nav,
+        "hotspots",
+        lambda *a, **k: {"hotspots": hot, "granularity": "symbol", "count": 10},
+    )
+    # len(hot) == fetch_count (offset 0 + limit 10) -> total unknown.
+    payload = _payload(server.hotspots, _make_ctx(), limit=10, offset=0)
+    _assert_envelope_fields(payload)
+    assert payload["total_available"] is None
+    assert payload["count"] == 10
+    assert payload["truncated"] is True  # count == limit heuristic
+
+
+def test_call_cycles_envelope(monkeypatch):
+    cycles = [[f"s{i}"] for i in range(4)]
+    monkeypatch.setattr(
+        server.nav,
+        "call_cycles",
+        lambda *a, **k: {
+            "cycles": cycles,
+            "truncated": False,
+            "granularity": "symbol",
+        },
+    )
+    payload = _payload(server.call_cycles, _make_ctx(), limit=2, offset=0)
+    _assert_envelope_fields(payload)
+    assert payload["count"] == 2
+    assert payload["total_available"] == 4
+    assert payload["truncated"] is True
+    assert payload["cycles"] == cycles[:2]
+
+
+def test_dataflow_trace_envelope(monkeypatch):
+    steps = [{"src": "main", "dst": "use", "line": i + 1} for i in range(5)]
+    result = {
+        "symbol_id": "a.py:1:1",
+        "symbol_name": "main",
+        "file_path": "a.py",
+        "language": "python",
+        "start_line": 1,
+        "end_line": 10,
+        "variable": "x",
+        "max_depth": 3,
+        "count": 5,
+        "truncated": False,
+        "steps": steps,
+    }
+    monkeypatch.setattr(server.dataflow, "trace_data_flow", lambda *a, **k: result)
+    payload = _payload(server.dataflow_trace, "a.py:1:1", _make_ctx(), limit=2, offset=0)
+    _assert_envelope_fields(payload)
+    assert payload["count"] == 2
+    assert payload["total_available"] == 5
+    assert payload["truncated"] is True
+    assert payload["steps"] == steps[:2]
+    assert payload["symbol_name"] == "main"
+
+
+def test_graph_summary_envelope(monkeypatch):
+    nodes = [f"n{i}" for i in range(5)]
+    monkeypatch.setattr(
+        server.nav,
+        "graph_summary",
+        lambda *a, **k: {
+            "nodes": nodes,
+            "edges": [],
+            "node_count": 5,
+            "edge_count": 0,
+            "max_depth": 2,
+            "truncated": False,
+        },
+    )
+    payload = _payload(server.graph_summary, "main", _make_ctx(), limit=2, offset=0)
+    _assert_envelope_fields(payload)
+    assert payload["count"] == 2
+    assert payload["total_available"] == 5
+    assert payload["truncated"] is True
+    assert payload["nodes"] == nodes[:2]
+
+
+def test_data_flow_envelope(tmp_path, monkeypatch):
+    (tmp_path / "a.py").write_text("def main(x):\n    return x\n")
+    row = {
+        "symbol_id": "a.py:1:1",
+        "symbol_name": "main",
+        "file_path": "a.py",
+        "language": "python",
+        "start_line": 1,
+        "end_line": 2,
+    }
+    flows = [{"line": i, "kind": "use"} for i in range(4)]
+    monkeypatch.setattr(server, "function_flows", lambda *a, **k: (flows, False))
+
+    lexical_store = SimpleNamespace(fetchone=lambda _sql, _params: row)
+    runtime = SimpleNamespace(
+        name="proj",
+        index_lock=threading.RLock(),
+        root=tmp_path,
+        retriever=SimpleNamespace(search=lambda **_: []),
+        lexical_store=lexical_store,
+    )
+    state = server.AppContext(
+        projects={"proj": runtime},
+        embedder=object(),
+        lock=threading.RLock(),
+        configured_projects={},
+    )
+    ctx = SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
+
+    payload = _payload(server.data_flow, "a.py:1:1", ctx, limit=2, offset=0)
+    _assert_envelope_fields(payload)
+    assert payload["count"] == 2
+    assert payload["total_available"] == 4
+    assert payload["truncated"] is True
+    assert payload["flows"] == flows[:2]
+    assert payload["symbol_name"] == "main"
+
+
+# ---------------------------------------------------------------------------
+# Docs list handlers (get_config list mode + list_docs)
+# ---------------------------------------------------------------------------
+
+def test_get_config_list_envelope_offset_zero():
+    ctx = _make_ctx()
+    payload = _payload(server.get_config, ctx, "proj", limit=10, offset=0)
+    _assert_envelope_fields(payload)
+    assert payload["count"] == 1
+    assert payload["total_available"] == 1
+    assert payload["truncated"] is False
+    assert payload["files"]
+
+
+def test_get_config_list_envelope_past_end():
+    ctx = _make_ctx()
+    payload = _payload(server.get_config, ctx, "proj", limit=10, offset=99)
+    _assert_envelope_fields(payload)
+    assert payload["count"] == 0
+    assert payload["total_available"] == 1
+    assert payload["truncated"] is False
+
+
+def test_list_docs_envelope_offset_zero():
+    ctx = _make_ctx()
+    payload = _payload(server.list_docs, ctx, "proj", limit=10, offset=0)
+    _assert_envelope_fields(payload)
+    assert payload["count"] == 1
+    assert payload["total_available"] == 1
+    assert payload["truncated"] is False
+    assert payload["files"]
+
+
+def test_list_docs_envelope_past_end():
+    ctx = _make_ctx()
+    payload = _payload(server.list_docs, ctx, "proj", limit=10, offset=99)
+    _assert_envelope_fields(payload)
+    assert payload["count"] == 0
+    assert payload["total_available"] == 1
     assert payload["truncated"] is False

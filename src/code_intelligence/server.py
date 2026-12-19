@@ -1020,15 +1020,23 @@ def get_config(
     ctx: Context[AppContext],
     project: str | None = None,
     name: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
 ) -> str:
     """Read a project configuration file (YAML/JSON) from the index.
 
-    Omit ``name`` to list all indexed configuration files with their
+    Omit ``name`` to list indexed configuration files with their
     top-level keys. Provide ``name`` (a file path or key) to return
     its full content.
+
+    In list mode the file listing is paginated: ``limit``/``offset``
+    select the page and the result carries ``count``, ``offset``,
+    ``total_available`` and ``truncated``.
     """
 
     state = ctx.request_context.lifespan_context
+
+    limit, offset = clamp(limit, offset)
 
     with state.lock:
         try:
@@ -1089,10 +1097,13 @@ def get_config(
             files[fp] = {"file_path": fp, "keys": []}
         files[fp]["keys"].append(row["symbol_name"])
 
+    all_files = list(files.values())
+    page = paginate(all_files, offset, limit)
+    total_available = len(all_files)
+
     return json_result({
         "project": runtime.name,
-        "count": len(files),
-        "files": list(files.values()),
+        **envelope(page, total_available, files=list(page.items)),
     })
 
 
@@ -1167,16 +1178,22 @@ def list_docs(
     project: str | None = None,
     kind: str | None = None,
     limit: int = 50,
+    offset: int = 0,
 ) -> str:
     """List indexed documentation and configuration files.
 
     ``kind`` optionally filters to one chunk kind: "readme", "api-spec",
     "adr", "guide" or "note".
+
+    The file listing is paginated: ``limit``/``offset`` select the page
+    and the result carries ``count``, ``offset``, ``total_available``
+    and ``truncated``.
     """
 
     state = ctx.request_context.lifespan_context
 
-    limit = max(1, min(limit, 200))
+    limit, offset = clamp(limit, offset, 200)
+    fetch_count = offset + limit
 
     if kind:
         kind_set = {kind}
@@ -1191,6 +1208,20 @@ def list_docs(
 
         placeholders = ",".join("?" for _ in kind_set)
         params: list = [runtime.name, *sorted(kind_set)]
+        where = f"WHERE project = ? AND symbol_kind IN ({placeholders})"
+
+        count_row = runtime.lexical_store.fetchone(
+            f"""
+            SELECT COUNT(*) AS total FROM (
+                SELECT file_path
+                FROM code_chunks_fts
+                {where}
+                GROUP BY file_path, symbol_kind, language
+            )
+            """,
+            params,
+        )
+        total_available = count_row["total"] if count_row else 0
 
         rows = runtime.lexical_store.fetchall(
             f"""
@@ -1202,19 +1233,21 @@ def list_docs(
                 MIN(start_line) AS first_line,
                 MAX(end_line) AS last_line
             FROM code_chunks_fts
-            WHERE project = ? AND symbol_kind IN ({placeholders})
+            {where}
             GROUP BY file_path, symbol_kind, language
             ORDER BY file_path ASC
             LIMIT ?
+            OFFSET ?
             """,
-            (*params, limit),
+            (*params, fetch_count, offset),
         )
+
+    page = paginate([dict(row) for row in rows], offset, limit)
 
     return json_result({
         "project": runtime.name,
         "kind": kind,
-        "count": len(rows),
-        "files": [dict(row) for row in rows],
+        **envelope(page, total_available, files=list(page.items)),
     })
 
 
@@ -1385,6 +1418,7 @@ def query_symbol_edges(
     project: str | None = None,
     edge_type: str | None = None,
     limit: int = 50,
+    offset: int = 0,
 ) -> str:
     """Find call, reference and import edges that point at a symbol name.
 
@@ -1399,6 +1433,9 @@ def query_symbol_edges(
             "error": "edge_type must be 'call', 'reference' or 'import'"
         })
 
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
+
     with state.lock:
         try:
             runtime = resolve_project(state, project)
@@ -1408,15 +1445,17 @@ def query_symbol_edges(
             runtime.name,
             symbol_name,
             edge_type=edge_type,
-            limit=limit,
+            limit=fetch_count,
         )
+
+    page = paginate(rows, offset, limit)
+    total_available = len(rows) if len(rows) < fetch_count else None
 
     return json_result({
         "project": runtime.name,
         "symbol_name": symbol_name,
         "edge_type": edge_type,
-        "count": len(rows),
-        "results": rows,
+        **envelope(page, total_available, results=list(page.items)),
     })
 
 
@@ -1426,6 +1465,7 @@ def callers(
     ctx: Context[AppContext],
     project: str | None = None,
     limit: int = 50,
+    offset: int = 0,
 ) -> str:
     """Find the files and lines that *call* the symbol ``symbol_name``.
 
@@ -1434,19 +1474,24 @@ def callers(
     """
     state = ctx.request_context.lifespan_context
 
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
+
     with state.lock:
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        rows = nav.callers(runtime.lexical_store, runtime.name, symbol_name, limit)
+        rows = nav.callers(runtime.lexical_store, runtime.name, symbol_name, fetch_count)
+
+    page = paginate(rows, offset, limit)
+    total_available = len(rows) if len(rows) < fetch_count else None
 
     return json_result({
         "project": runtime.name,
         "symbol_name": symbol_name,
         "edge_type": "call",
-        "count": len(rows),
-        "results": rows,
+        **envelope(page, total_available, results=list(page.items)),
     })
 
 
@@ -1456,6 +1501,7 @@ def references_in(
     ctx: Context[AppContext],
     project: str | None = None,
     limit: int = 50,
+    offset: int = 0,
 ) -> str:
     """Find the files and lines that *reference* the symbol ``symbol_name``.
 
@@ -1464,21 +1510,26 @@ def references_in(
     """
     state = ctx.request_context.lifespan_context
 
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
+
     with state.lock:
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
         rows = nav.references_in(
-            runtime.lexical_store, runtime.name, symbol_name, limit
+            runtime.lexical_store, runtime.name, symbol_name, fetch_count
         )
+
+    page = paginate(rows, offset, limit)
+    total_available = len(rows) if len(rows) < fetch_count else None
 
     return json_result({
         "project": runtime.name,
         "symbol_name": symbol_name,
         "edge_type": "reference",
-        "count": len(rows),
-        "results": rows,
+        **envelope(page, total_available, results=list(page.items)),
     })
 
 
@@ -1488,6 +1539,7 @@ def importers(
     ctx: Context[AppContext],
     project: str | None = None,
     limit: int = 50,
+    offset: int = 0,
 ) -> str:
     """Find the files that *import* the module ``target``.
 
@@ -1497,18 +1549,23 @@ def importers(
     """
     state = ctx.request_context.lifespan_context
 
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
+
     with state.lock:
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        rows = nav.importers(runtime.lexical_store, runtime.name, target, limit)
+        rows = nav.importers(runtime.lexical_store, runtime.name, target, fetch_count)
+
+    page = paginate(rows, offset, limit)
+    total_available = len(rows) if len(rows) < fetch_count else None
 
     return json_result({
         "project": runtime.name,
         "target": target,
-        "count": len(rows),
-        "results": rows,
+        **envelope(page, total_available, results=list(page.items)),
     })
 
 
@@ -1518,6 +1575,7 @@ def callees(
     ctx: Context[AppContext],
     project: str | None = None,
     limit: int = 50,
+    offset: int = 0,
 ) -> str:
     """List the symbols that the file ``file_path`` *calls*, in source order.
 
@@ -1525,6 +1583,9 @@ def callees(
     carries the callee name and the line in the file where it is called.
     """
     state = ctx.request_context.lifespan_context
+
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
 
     relative = Path(file_path.replace("\\", "/"))
     if relative.is_absolute() or ".." in relative.parts:
@@ -1539,15 +1600,17 @@ def callees(
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
         rows = nav.callees(
-            runtime.lexical_store, runtime.name, relative_path, limit
+            runtime.lexical_store, runtime.name, relative_path, fetch_count
         )
+
+    page = paginate(rows, offset, limit)
+    total_available = len(rows) if len(rows) < fetch_count else None
 
     return json_result({
         "project": runtime.name,
         "file_path": relative_path,
         "edge_type": "call",
-        "count": len(rows),
-        "results": rows,
+        **envelope(page, total_available, results=list(page.items)),
     })
 
 
@@ -1557,6 +1620,7 @@ def references_out(
     ctx: Context[AppContext],
     project: str | None = None,
     limit: int = 50,
+    offset: int = 0,
 ) -> str:
     """List the symbols that the file ``file_path`` *references*, in source order.
 
@@ -1564,6 +1628,9 @@ def references_out(
     carries the referenced symbol name and the line in the file.
     """
     state = ctx.request_context.lifespan_context
+
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
 
     relative = Path(file_path.replace("\\", "/"))
     if relative.is_absolute() or ".." in relative.parts:
@@ -1578,15 +1645,17 @@ def references_out(
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
         rows = nav.references_out(
-            runtime.lexical_store, runtime.name, relative_path, limit
+            runtime.lexical_store, runtime.name, relative_path, fetch_count
         )
+
+    page = paginate(rows, offset, limit)
+    total_available = len(rows) if len(rows) < fetch_count else None
 
     return json_result({
         "project": runtime.name,
         "file_path": relative_path,
         "edge_type": "reference",
-        "count": len(rows),
-        "results": rows,
+        **envelope(page, total_available, results=list(page.items)),
     })
 
 
@@ -1596,6 +1665,7 @@ def importees(
     ctx: Context[AppContext],
     project: str | None = None,
     limit: int = 50,
+    offset: int = 0,
 ) -> str:
     """List the modules that the file ``file_path`` *imports*.
 
@@ -1603,6 +1673,9 @@ def importees(
     carries the imported module path, imported name and source language.
     """
     state = ctx.request_context.lifespan_context
+
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
 
     relative = Path(file_path.replace("\\", "/"))
     if relative.is_absolute() or ".." in relative.parts:
@@ -1617,14 +1690,16 @@ def importees(
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
         rows = nav.importees(
-            runtime.lexical_store, runtime.name, relative_path, limit
+            runtime.lexical_store, runtime.name, relative_path, fetch_count
         )
+
+    page = paginate(rows, offset, limit)
+    total_available = len(rows) if len(rows) < fetch_count else None
 
     return json_result({
         "project": runtime.name,
         "file_path": relative_path,
-        "count": len(rows),
-        "results": rows,
+        **envelope(page, total_available, results=list(page.items)),
     })
 
 
@@ -1635,6 +1710,7 @@ def trace_symbol(
     project: str | None = None,
     max_depth: int = 3,
     limit: int = 50,
+    offset: int = 0,
 ) -> str:
     """Trace who calls ``symbol_name``, and who calls those callers.
 
@@ -1649,6 +1725,9 @@ def trace_symbol(
     if max_depth < 1:
         return json_result({"error": "max_depth must be at least 1."})
 
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
+
     with state.lock:
         try:
             runtime = resolve_project(state, project)
@@ -1659,15 +1738,16 @@ def trace_symbol(
             runtime.name,
             symbol_name,
             max_depth=max_depth,
-            limit=limit,
+            limit=fetch_count,
         )
 
+    hops = result["hops"]
+    page = paginate(hops, offset, limit)
+    total_available = None if result["truncated"] else len(hops)
     return json_result({
         "project": runtime.name,
         "symbol_name": symbol_name,
-        "count": result["count"],
-        "truncated": result["truncated"],
-        "hops": result["hops"],
+        **envelope(page, total_available, hops=list(page.items)),
     })
 
 
@@ -1678,6 +1758,7 @@ def impact(
     project: str | None = None,
     max_depth: int = 3,
     limit: int = 200,
+    offset: int = 0,
     all_projects: bool = False,
 ) -> str:
     """Find the symbols whose behavior could change if ``symbol_name`` changes.
@@ -1694,6 +1775,9 @@ def impact(
 
     if max_depth < 1:
         return json_result({"error": "max_depth must be at least 1."})
+
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
 
     nodes: list[dict[str, Any]] = []
     truncated = False
@@ -1713,7 +1797,7 @@ def impact(
                 runtime.name,
                 symbol_name,
                 max_depth=max_depth,
-                limit=limit,
+                limit=fetch_count,
             )
             truncated = truncated or result["truncated"]
             for node in result["nodes"]:
@@ -1721,21 +1805,20 @@ def impact(
                     node = {**node, "project": runtime.name}
                 nodes.append(node)
 
+    page = paginate(nodes, offset, limit)
+    total_available = None if truncated else len(nodes)
+
     if all_projects:
         return json_result({
             "all_projects": True,
             "symbol_name": symbol_name,
-            "count": len(nodes),
-            "truncated": truncated,
-            "nodes": nodes,
+            **envelope(page, total_available, nodes=list(page.items)),
         })
 
     return json_result({
         "project": first_runtime.name,
         "symbol_name": symbol_name,
-        "count": len(nodes),
-        "truncated": truncated,
-        "nodes": nodes,
+        **envelope(page, total_available, nodes=list(page.items)),
     })
 
 
@@ -1744,6 +1827,7 @@ def entry_points(
     ctx: Context[AppContext],
     project: str | None = None,
     limit: int = 50,
+    offset: int = 0,
     all_projects: bool = False,
 ) -> str:
     """List the entry points of the project's call graph.
@@ -1756,6 +1840,9 @@ def entry_points(
     and each entry carries a ``project`` field.
     """
     state = ctx.request_context.lifespan_context
+
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
 
     entries: list[dict[str, Any]] = []
     truncated = False
@@ -1771,7 +1858,7 @@ def entry_points(
         for runtime in selected:
             if first_runtime is None:
                 first_runtime = runtime
-            result = nav.entry_points(runtime.lexical_store, runtime.name, limit)
+            result = nav.entry_points(runtime.lexical_store, runtime.name, fetch_count)
             truncated = truncated or result["truncated"]
             if granularity is None:
                 granularity = result["granularity"]
@@ -1780,20 +1867,19 @@ def entry_points(
                     entry = {**entry, "project": runtime.name}
                 entries.append(entry)
 
+    page = paginate(entries, offset, limit)
+    total_available = None if truncated else len(entries)
+
     if all_projects:
         return json_result({
             "all_projects": True,
-            "count": len(entries),
-            "truncated": truncated,
-            "entries": entries,
+            **envelope(page, total_available, entries=list(page.items)),
         })
 
     return json_result({
         "project": first_runtime.name,
         "granularity": granularity,
-        "count": len(entries),
-        "truncated": truncated,
-        "entries": entries,
+        **envelope(page, total_available, entries=list(page.items)),
     })
 
 
@@ -1802,6 +1888,7 @@ def hotspots(
     ctx: Context[AppContext],
     project: str | None = None,
     limit: int = 20,
+    offset: int = 0,
 ) -> str:
     """List the most-referenced symbols in the project.
 
@@ -1811,18 +1898,23 @@ def hotspots(
     """
     state = ctx.request_context.lifespan_context
 
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
+
     with state.lock:
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        result = nav.hotspots(runtime.lexical_store, runtime.name, limit)
+        result = nav.hotspots(runtime.lexical_store, runtime.name, fetch_count)
 
+    hotspots = result["hotspots"]
+    page = paginate(hotspots, offset, limit)
+    total_available = len(hotspots) if len(hotspots) < fetch_count else None
     return json_result({
         "project": runtime.name,
         "granularity": result["granularity"],
-        "count": result["count"],
-        "hotspots": result["hotspots"],
+        **envelope(page, total_available, hotspots=list(page.items)),
     })
 
 
@@ -1831,6 +1923,7 @@ def call_cycles(
     ctx: Context[AppContext],
     project: str | None = None,
     limit: int = 20,
+    offset: int = 0,
 ) -> str:
     """Find call cycles: sets of symbols that (transitively) call each other.
 
@@ -1841,19 +1934,23 @@ def call_cycles(
     """
     state = ctx.request_context.lifespan_context
 
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
+
     with state.lock:
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        result = nav.call_cycles(runtime.lexical_store, runtime.name, limit)
+        result = nav.call_cycles(runtime.lexical_store, runtime.name, fetch_count)
 
+    cycles = result["cycles"]
+    page = paginate(cycles, offset, limit)
+    total_available = None if result["truncated"] else len(cycles)
     return json_result({
         "project": runtime.name,
         "granularity": result["granularity"],
-        "count": result["count"],
-        "truncated": result["truncated"],
-        "cycles": result["cycles"],
+        **envelope(page, total_available, cycles=list(page.items)),
     })
 
 
@@ -1864,6 +1961,7 @@ def data_flow(
     project: str | None = None,
     variable: str | None = None,
     limit: int = 100,
+    offset: int = 0,
 ) -> str:
     """Parameter and local-variable data flow within one function.
 
@@ -1875,6 +1973,9 @@ def data_flow(
     :func:`get_file_structure` or :func:`find_symbol`.
     """
     state = ctx.request_context.lifespan_context
+
+    limit, offset = clamp(limit, offset, 500)
+    fetch_count = offset + limit
 
     with state.lock:
         try:
@@ -1929,7 +2030,7 @@ def data_flow(
 
     try:
         flows, truncated = function_flows(
-            row["language"], source, variable, max(1, min(limit, 500))
+            row["language"], source, variable, max(1, min(fetch_count, 500))
         )
     except KeyError:
         return json_result({
@@ -1942,10 +2043,12 @@ def data_flow(
             "symbol_id": symbol_id,
         })
 
-    offset = int(row["start_line"]) - 1
+    line_offset = int(row["start_line"]) - 1
     for flow in flows:
-        flow["line"] += offset
+        flow["line"] += line_offset
 
+    page = paginate(flows, offset, limit)
+    total_available = None if truncated else len(flows)
     return json_result({
         "project": runtime.name,
         "symbol_id": symbol_id,
@@ -1955,9 +2058,7 @@ def data_flow(
         "end_line": int(row["end_line"]),
         "language": row["language"],
         "variable": variable,
-        "count": len(flows),
-        "truncated": truncated,
-        "flows": flows,
+        **envelope(page, total_available, flows=list(page.items)),
     })
 
 
@@ -1968,6 +2069,7 @@ def dataflow_trace(
     variable: str | None = None,
     max_depth: int = 3,
     limit: int = 100,
+    offset: int = 0,
     project: str | None = None,
 ) -> str:
     """Trace a parameter or local variable forward through call boundaries.
@@ -1989,6 +2091,8 @@ def dataflow_trace(
     ``truncated`` flag when a bound cut off the trace.
     """
     state = ctx.request_context.lifespan_context
+    limit, offset = clamp(limit, offset, 500)
+    fetch_count = offset + limit
     with state.lock:
         try:
             runtime = resolve_project(state, project)
@@ -2002,7 +2106,7 @@ def dataflow_trace(
                 symbol_id,
                 variable,
                 max_depth,
-                limit,
+                fetch_count,
             )
         except ValueError as exc:
             return json_result(
@@ -2013,7 +2117,22 @@ def dataflow_trace(
                     "error": str(exc),
                 }
             )
-    return json_result({"project": runtime.name, **result})
+
+    steps = result["steps"]
+    page = paginate(steps, offset, limit)
+    total_available = None if result["truncated"] else len(steps)
+    return json_result({
+        "project": runtime.name,
+        "symbol_id": result["symbol_id"],
+        "symbol_name": result["symbol_name"],
+        "file_path": result["file_path"],
+        "language": result["language"],
+        "start_line": result["start_line"],
+        "end_line": result["end_line"],
+        "variable": result["variable"],
+        "max_depth": result["max_depth"],
+        **envelope(page, total_available, steps=list(page.items)),
+    })
 
 
 @mcp.tool(structured_output=False)
@@ -2023,6 +2142,7 @@ def graph_summary(
     project: str | None = None,
     max_depth: int = 2,
     limit: int = 100,
+    offset: int = 0,
 ) -> str:
     """Export a bounded call/reference subgraph centered on a symbol.
 
@@ -2034,24 +2154,29 @@ def graph_summary(
     """
     state = ctx.request_context.lifespan_context
 
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
+
     with state.lock:
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
         result = nav.graph_summary(
-            runtime.lexical_store, runtime.name, symbol_name, max_depth, limit
+            runtime.lexical_store, runtime.name, symbol_name, max_depth, fetch_count
         )
 
+    nodes = result["nodes"]
+    page = paginate(nodes, offset, limit)
+    total_available = None if result["truncated"] else len(nodes)
     return json_result({
         "project": runtime.name,
         "symbol_name": symbol_name,
         "max_depth": result["max_depth"],
         "node_count": result["node_count"],
         "edge_count": result["edge_count"],
-        "truncated": result["truncated"],
-        "nodes": result["nodes"],
         "edges": result["edges"],
+        **envelope(page, total_available, nodes=list(page.items)),
     })
 
 
