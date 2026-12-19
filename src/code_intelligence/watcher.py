@@ -370,7 +370,10 @@ class ProjectWatcher:
 
         if source_file is None:
             # Deleted, or no longer indexable (oversized, now a symlink).
-            if known_hash is None and path.exists():
+            # Never-indexed files (e.g. anything under .git) have no records
+            # to remove; skipping also avoids removal churn from internal
+            # directory rewrites such as git commits.
+            if known_hash is None:
                 return
 
             remove_file(

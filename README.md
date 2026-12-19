@@ -498,12 +498,12 @@ Done:
 - Compact JSON results on every tool (no pretty-printing, compact separators).
 - Single-copy results: each tool returns text only, so a payload is no longer duplicated into a `structuredContent` block.
 - Opt-in `verbose` parameter on `search_code`, `search_docs`, `search_adrs` and `find_symbol`: the default result keeps the useful `symbol_name`, `file_path`, `start_line`, `end_line`, `preview` (plus `qualified_name`/`symbol_kind`/`language`/`parent_context` where present) and drops the 64-char `symbol_id` and, on `search_code`, `rrf_score`, `semantic_rank`, `lexical_rank`; pass `verbose=True` to include them.
+- Multi-project ergonomics: when `project` is ambiguous, return the available projects as a hint instead of a bare error; add an `all_projects=True` mode for read-only tools.
 
 Not yet done:
 
 **Ergonomics**
 
-- Multi-project ergonomics: when `project` is ambiguous, return the available projects as a hint instead of a bare error; add an `all_projects=True` mode for read-only tools.
 - Uniform pagination: a consistent `limit` cap plus `total_available` and `offset`, so callers page inside the tool instead of the harness spilling a large result to a cache file.
 - Short, stable, human-readable identifiers instead of 64-char hashes (or accept `file_path:start_line`).
 

@@ -340,6 +340,36 @@ def test_watcher_never_indexes_files_in_excluded_directory(env):
     watcher.executor.shutdown()
 
 
+def test_watcher_ignores_deletes_under_git_directory(
+    env, monkeypatch, caplog
+):
+    graph_dir = env.root / ".git" / "objects" / "info" / "commit-graphs"
+    graph_dir.mkdir(parents=True)
+    graph_file = graph_dir / "graph-abc123.graph"
+    graph_file.write_text("commit-graph\n")
+    watcher = make_watcher(env)
+
+    removals = []
+    monkeypatch.setattr(
+        "code_intelligence.watcher.remove_file",
+        lambda *args, **kwargs: removals.append(args[:2]),
+    )
+
+    # A commit rewrites the commit-graph: the old file vanishes and the
+    # watcher receives a delete event. Nothing was ever indexed under .git,
+    # so no removal may be attempted.
+    graph_file.unlink()
+    with caplog.at_level("INFO", logger="code-intelligence.watcher"):
+        watcher._process_file(
+            PROJECT, ".git/objects/info/commit-graphs/graph-abc123.graph"
+        )
+
+    assert removals == []
+    assert set(watcher.pending) == set()
+    assert "Removed file from index" not in caplog.text
+    watcher.executor.shutdown()
+
+
 def test_validate_excluded_dirs():
     from code_intelligence.discovery import validate_excluded_dirs
 
