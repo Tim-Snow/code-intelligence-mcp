@@ -1,9 +1,14 @@
 
+import logging
+import time
 from dataclasses import dataclass
 
 import httpx
 
 from code_intelligence.chunking.ast import CodeChunk
+from code_intelligence.discovery import DOC_LANGUAGE_SET
+
+logger = logging.getLogger("code-intelligence.embedding")
 
 
 @dataclass
@@ -20,12 +25,14 @@ class OllamaEmbedder:
         dimensions: int = 2560,
         batch_size: int = 16,
         timeout: float = 120,
+        max_attempts: int = 3,
     ):
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.dimensions = dimensions
         self.batch_size = batch_size
         self.timeout = timeout
+        self.max_attempts = max(1, max_attempts)
 
         self.client = httpx.Client(timeout=timeout)
 
@@ -37,6 +44,7 @@ class OllamaEmbedder:
 
     def __exit__(self, exc_type, exc_value, traceback):
         self.close()
+
 
     @staticmethod
     def format_chunk(chunk: CodeChunk) -> str:
@@ -54,9 +62,14 @@ class OllamaEmbedder:
             f"Lines: {chunk.start_line}-{chunk.end_line}"
         )
 
+        if chunk.language in DOC_LANGUAGE_SET:
+            body_label = "Content"
+        else:
+            body_label = "Source code"
+
         return (
             "\n".join(metadata)
-            + "\n\nSource code:\n"
+            + f"\n\n{body_label}:\n"
             + chunk.source
         )
 
@@ -64,16 +77,43 @@ class OllamaEmbedder:
         if not texts:
             return []
 
-        response = self.client.post(
-            f"{self.base_url}/api/embed",
-            json={
-                "model": self.model,
-                "input": texts,
-                "truncate": False,
-            },
-        )
+        response = None
 
-        response.raise_for_status()
+        for attempt in range(1, self.max_attempts + 1):
+            try:
+                response = self.client.post(
+                    f"{self.base_url}/api/embed",
+                    json={
+                        "model": self.model,
+                        "input": texts,
+                        "truncate": False,
+                    },
+                )
+                break
+            except httpx.TransportError as exc:
+                if attempt == self.max_attempts:
+                    raise RuntimeError(
+                        f"Embedding request failed after "
+                        f"{self.max_attempts} attempts: {exc}"
+                    ) from exc
+
+                delay = 2 * attempt
+                logger.warning(
+                    "Embedding request failed (%s); retrying in %ss "
+                    "(attempt %d of %d)",
+                    exc, delay, attempt, self.max_attempts,
+                )
+                time.sleep(delay)
+
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            raise RuntimeError(
+                f"Ollama /api/embed returned "
+                f"{exc.response.status_code} {exc.response.reason_phrase}: "
+                f"{exc.response.text[:500]}"
+            ) from exc
+
         data = response.json()
 
         if data.get("model") != self.model:

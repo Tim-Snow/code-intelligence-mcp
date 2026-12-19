@@ -746,7 +746,7 @@ class LexicalStore:
                     self._set_states(project, {file_path: content_hash})
 
 
-    def search(self, query, project=None, limit=10):
+    def search(self, query, project=None, limit=10, kinds=None):
         normalized_query = normalize_identifiers(query)
         all_terms = list(dict.fromkeys(normalized_query.split()))
 
@@ -804,6 +804,11 @@ class LexicalStore:
         if project:
             sql += " AND project = ?"
             parameters.append(project)
+
+        if kinds:
+            placeholders = ",".join("?" for _ in kinds)
+            sql += f" AND symbol_kind IN ({placeholders})"
+            parameters.extend(sorted(kinds))
 
         sql += f"""
             ORDER BY

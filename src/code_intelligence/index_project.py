@@ -6,6 +6,7 @@ import time
 import yaml
 
 from code_intelligence.embedding import OllamaEmbedder
+from code_intelligence.discovery import validate_excluded_dirs
 from code_intelligence.locking import project_lock
 from code_intelligence.reconcile import (
     MANIFEST_FILENAME,
@@ -73,6 +74,7 @@ def main():
 
     root = Path(project["path"])
     storage_path = Path(project["index_path"])
+    excluded_dirs = validate_excluded_dirs(project.get("excluded_dirs"))
 
     if not root.is_dir():
         raise RuntimeError(f"Project directory does not exist: {root}")
@@ -114,7 +116,7 @@ def main():
             if args.verify:
                 report, _files, _current = check_project(
                     project_name, root, storage_path,
-                    vector_store, lexical_store,
+                    vector_store, lexical_store, excluded_dirs,
                 )
                 print_report(project_name, report)
                 if not report.consistent:
@@ -142,6 +144,7 @@ def main():
                     on_indexed=lambda path, count: print(
                         f"Indexed {path}: {count} chunks"
                     ),
+                    excluded_dirs=excluded_dirs,
                 )
 
             print_report(project_name, report)

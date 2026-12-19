@@ -71,11 +71,12 @@ def env(tmp_path):
     env.lexical.close()
 
 
-def reconcile(env):
+def reconcile(env, excluded_dirs=frozenset()):
     env.embedder.files.clear()
     return reconcile_project(
         PROJECT, env.root, env.index_path,
         env.vector, env.lexical, env.embedder, 1,
+        excluded_dirs=excluded_dirs,
     )
 
 
@@ -90,9 +91,10 @@ def indexed_sources(env):
     return sorted(source for _, _, source in env.lexical.file_records(PROJECT))
 
 
-def is_consistent(env):
+def is_consistent(env, excluded_dirs=frozenset()):
     return check_project(
-        PROJECT, env.root, env.index_path, env.vector, env.lexical
+        PROJECT, env.root, env.index_path, env.vector, env.lexical,
+        excluded_dirs,
     )[0].consistent
 
 
@@ -247,6 +249,7 @@ def make_watcher(env):
     runtime = SimpleNamespace(
         root=env.root,
         index_path=env.index_path,
+        excluded_dirs=frozenset(),
         vector_store=env.vector,
         lexical_store=env.lexical,
         index_lock=threading.RLock(),
@@ -259,6 +262,7 @@ def make_watcher(env):
         embedder=env.embedder,
         lock=threading.RLock(),
     )
+    env.runtime = runtime
     watcher = ProjectWatcher(state, max_workers=1)
     watcher.watched_projects.add(PROJECT)
     return watcher
@@ -297,6 +301,55 @@ def test_watcher_queues_files_of_a_removed_directory(env):
     assert "pkg/b.py" not in env.vector.files
     assert env.lexical.file_hash(PROJECT, "pkg/b.py") is None
     watcher.executor.shutdown()
+
+
+def test_reconcile_removes_files_from_newly_excluded_directory(env):
+    (env.root / "res").mkdir()
+    (env.root / "res" / "13.txt").write_text("1\n2\n3\n")
+    reconcile(env)
+    assert "res/13.txt" in env.vector.files
+
+    reconcile(env, excluded_dirs=frozenset({"res"}))
+
+    assert "res/13.txt" not in env.vector.files
+    assert env.lexical.file_hash(PROJECT, "res/13.txt") is None
+    assert is_consistent(env, excluded_dirs=frozenset({"res"}))
+
+
+def test_watcher_never_indexes_files_in_excluded_directory(env):
+    (env.root / "res").mkdir()
+    (env.root / "res" / "13.txt").write_text("1\n2\n3\n")
+    watcher = make_watcher(env)
+    runtime = env.runtime
+    runtime.excluded_dirs = frozenset({"res"})
+
+    # A file event inside the excluded directory is ignored entirely.
+    watcher._process_file(PROJECT, "res/13.txt")
+    assert set(watcher.pending) == set()
+    assert "res/13.txt" not in env.vector.files
+
+    # A pre-existing index entry is reconciled away via the tree path.
+    runtime.excluded_dirs = frozenset()
+    watcher_index(env, "res/13.txt")
+    assert "res/13.txt" in env.vector.files
+    runtime.excluded_dirs = frozenset({"res"})
+    watcher._process_file(PROJECT, "res")
+    assert set(watcher.pending) == {(PROJECT, "res/13.txt")}
+    watcher._process_file(PROJECT, "res/13.txt")
+    assert "res/13.txt" not in env.vector.files
+    watcher.executor.shutdown()
+
+
+def test_validate_excluded_dirs():
+    from code_intelligence.discovery import validate_excluded_dirs
+
+    assert validate_excluded_dirs(None) == frozenset()
+    assert validate_excluded_dirs([]) == frozenset()
+    assert validate_excluded_dirs(["res"]) == frozenset({"res"})
+    assert validate_excluded_dirs([" res ", "data"]) == frozenset({"res", "data"})
+    for invalid in (["a/b"], [".."], [""], 42, ["ok", "a/b"]):
+        with pytest.raises(ValueError):
+            validate_excluded_dirs(invalid)
 
 
 def test_watcher_skips_unchanged_and_removes_oversized_files(env, monkeypatch):

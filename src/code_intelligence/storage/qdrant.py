@@ -388,18 +388,30 @@ class CodeVectorStore:
         vector: list[float],
         limit: int = 10,
         project: str | None = None,
+        kinds: set[str] | None = None,
     ) -> list[dict]:
-        query_filter = None
+        must_conditions = []
 
         if project:
-            query_filter = models.Filter(
-                must=[
-                    models.FieldCondition(
-                        key="project",
-                        match=models.MatchValue(value=project),
-                    )
-                ]
+            must_conditions.append(
+                models.FieldCondition(
+                    key="project",
+                    match=models.MatchValue(value=project),
+                )
             )
+
+        if kinds:
+            must_conditions.append(
+                models.FieldCondition(
+                    key="symbol_kind",
+                    match=models.MatchAny(any=list(kinds)),
+                )
+            )
+
+        query_filter = None
+
+        if must_conditions:
+            query_filter = models.Filter(must=must_conditions)
 
         result = self.client.query_points(
             collection_name=self.collection_name,

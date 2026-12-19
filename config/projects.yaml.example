@@ -6,4 +6,7 @@ projects:
       - rust
       - go
     index_path: /mnt/dev/code-intelligence-mcp/data/indexes/example-repo
+    # Optional: extra directories to skip for this project (plain names,
+    # e.g. puzzle inputs or generated data):
+    # excluded_dirs: [res]
     enabled: true

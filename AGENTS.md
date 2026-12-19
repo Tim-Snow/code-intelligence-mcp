@@ -174,7 +174,7 @@ Do not delete or rebuild an existing index unless the task explicitly requires i
 
 ## File discovery and chunking
 
-File discovery must continue to respect the configured supported file extensions and excluded directories.
+File discovery must continue to respect the configured supported file extensions, excluded directories and — when the root is inside a git repository — git's ignore rules (untracked ignored files skipped, tracked files always indexed, non-repository roots fall back to excluded-dirs filtering only).
 
 Avoid indexing generated or dependency directories such as:
 
