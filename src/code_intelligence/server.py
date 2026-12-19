@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import AsyncIterator, Any
+from typing import Any, AsyncIterator, Callable
 from mcp.server.transport_security import TransportSecuritySettings
 
 import yaml
@@ -41,7 +41,7 @@ from code_intelligence import execution as execops
 from code_intelligence.execution import ExecutionError
 from code_intelligence.discovery import validate_excluded_dirs
 from code_intelligence.question_maintainer import QuestionMaintainer
-from code_intelligence.reconcile import reconcile_project
+from code_intelligence.background_indexing import BackgroundIndexer
 
 
 BASE_DIR = Path(__file__).resolve().parents[2]
@@ -67,6 +67,13 @@ class ProjectRuntime:
     failed_files_total: int = 0
     excluded_dirs: frozenset[str] = frozenset()
     index_lock: threading.RLock = field(default_factory=threading.RLock)
+    # Whole-project indexing runs in the background; these track it.
+    dimensions: int = 0
+    on_indexed: Callable[[str, int], None] | None = None
+    index_state: str = "indexing"  # "indexing" | "ready" | "error"
+    index_done: int = 0
+    index_total: int = 0
+    index_error: str | None = None
 
 def initialize_project_index(
     name: str,
@@ -107,60 +114,47 @@ def initialize_project_index(
                 f"Embedding dimensions mismatch for project '{name}'"
             )
 
-    # Manual indexing may be running; wait for it before touching the index.
-    with project_lock(index_path, exclusive=True):
-        vector_store = CodeVectorStore(
-            url=qdrant_url,
-            collection_name=collection_name_for(name),
-            dimensions=dimensions,
-            timeout=qdrant_timeout,
-            index_path=index_path,
-        )
+    vector_store = CodeVectorStore(
+        url=qdrant_url,
+        collection_name=collection_name_for(name),
+        dimensions=dimensions,
+        timeout=qdrant_timeout,
+        index_path=index_path,
+    )
 
-        try:
-            lexical_store = LexicalStore(index_path / "lexical.db")
-        except Exception:
-            vector_store.close()
-            raise
+    try:
+        lexical_store = LexicalStore(index_path / "lexical.db")
+    except Exception:
+        vector_store.close()
+        raise
 
-        runtime = ProjectRuntime(
-            name=name,
-            root=root,
-            index_path=index_path,
+    runtime = ProjectRuntime(
+        name=name,
+        root=root,
+        index_path=index_path,
+        vector_store=vector_store,
+        lexical_store=lexical_store,
+        excluded_dirs=excluded_dirs,
+        dimensions=dimensions,
+        retriever=HybridRetriever(
+            embedder=embedder,
             vector_store=vector_store,
             lexical_store=lexical_store,
-            excluded_dirs=excluded_dirs,
-            retriever=HybridRetriever(
-                embedder=embedder,
-                vector_store=vector_store,
-                lexical_store=lexical_store,
-            ),
-        )
+        ),
+    )
 
-        def on_indexed(relative_path: str, count: int):
+    def on_indexed(relative_path: str, count: int):
+        with runtime.metrics_lock:
             runtime.indexed_files_total += 1
             runtime.indexed_chunks_total += count
-            runtime.last_indexed_at = datetime.now(timezone.utc).isoformat()
-            logger.info("Indexed %s:%s (%d chunks)", name, relative_path, count)
+        runtime.last_indexed_at = datetime.now(timezone.utc).isoformat()
+        logger.info("Indexed %s:%s (%d chunks)", name, relative_path, count)
 
-        try:
-            reconcile_project(
-                name,
-                root,
-                index_path,
-                vector_store,
-                lexical_store,
-                embedder,
-                dimensions,
-                on_indexed=on_indexed,
-                excluded_dirs=excluded_dirs,
-            )
-        except Exception:
-            lexical_store.close()
-            vector_store.close()
-            raise
+    runtime.on_indexed = on_indexed
 
-        return runtime
+    # Reconciliation (embedding-heavy) runs in the background indexer so the
+    # server accepts connections as soon as the stores are open.
+    return runtime
 
 
 @dataclass
@@ -281,7 +275,13 @@ async def _unload_project(
     delete_collection: bool,
     qdrant_url: str,
     qdrant_timeout: int,
+    indexer: BackgroundIndexer | None = None,
 ):
+    if indexer is not None:
+        # Never close stores while a reconciliation job may be writing them.
+        # Runs in a thread so waiting does not block the event loop.
+        await asyncio.to_thread(indexer.stop_project, name, 10)
+
     await watcher.remove_project(name)
 
     with state.lock:
@@ -315,6 +315,7 @@ async def reconcile_project_config(
     dimensions: int,
     qdrant_url: str,
     qdrant_timeout: int,
+    indexer: BackgroundIndexer | None = None,
 ):
     """Apply additions, removals, enablement and path changes safely."""
     previous = state.configured_projects
@@ -330,6 +331,7 @@ async def reconcile_project_config(
             delete_collection=True,
             qdrant_url=qdrant_url,
             qdrant_timeout=qdrant_timeout,
+            indexer=indexer,
         )
 
     # A project rename may keep the same index_path. The persisted metadata
@@ -383,6 +385,7 @@ async def reconcile_project_config(
                 delete_collection=(old_paths[1] != new_paths[1]),
                 qdrant_url=qdrant_url,
                 qdrant_timeout=qdrant_timeout,
+                indexer=indexer,
             )
         elif old_paths[1] != new_paths[1] and not active:
             # A disabled project can still have a retained collection.
@@ -401,6 +404,7 @@ async def reconcile_project_config(
                 delete_collection=False,
                 qdrant_url=qdrant_url,
                 qdrant_timeout=qdrant_timeout,
+                indexer=indexer,
             )
 
     # Disabled projects are unloaded but retain their indexes so that
@@ -414,6 +418,7 @@ async def reconcile_project_config(
                     delete_collection=False,
                     qdrant_url=qdrant_url,
                     qdrant_timeout=qdrant_timeout,
+                    indexer=indexer,
                 )
             continue
 
@@ -439,7 +444,9 @@ async def reconcile_project_config(
                 state.projects.pop(name, None)
             _close_project_runtime(runtime)
             raise
-        logger.info("Project '%s' loaded and indexed successfully.", name)
+        if indexer is not None:
+            indexer.submit(name, runtime, state.embedder)
+        logger.info("Project '%s' loaded; indexing in background.", name)
 
     state.configured_projects = {
         name: dict(config)
@@ -453,6 +460,7 @@ async def monitor_project_config(
     qdrant_url: str,
     qdrant_timeout: int,
     stop_event: asyncio.Event | None = None,
+    indexer: BackgroundIndexer | None = None,
 ):
     while stop_event is None or not stop_event.is_set():
         try:
@@ -472,6 +480,7 @@ async def monitor_project_config(
                 dimensions,
                 qdrant_url,
                 qdrant_timeout,
+                indexer=indexer,
             )
         except Exception:
             logger.exception("Failed to reconcile projects.yaml")
@@ -548,6 +557,7 @@ async def app_lifespan(
     )
 
     projects: dict[str, ProjectRuntime] = {}
+    indexer = BackgroundIndexer()
     watcher = None
     watcher_task = None
     config_task = None
@@ -603,6 +613,14 @@ async def app_lifespan(
         watcher.start()
         watcher_task = asyncio.create_task(watcher.run())
 
+        # Queue whole-project reconciliation on the background indexer. The
+        # stores are already open and the watcher running, so the server can
+        # serve requests while embedding work proceeds off the event loop.
+        for name, runtime in projects.items():
+            watcher.add_project(name)
+            indexer.submit(name, runtime, embedding)
+            logger.info("Project '%s' loaded; indexing in background.", name)
+
         config_task = asyncio.create_task(
             monitor_project_config(
                 state,
@@ -611,6 +629,7 @@ async def app_lifespan(
                 qdrant_url=qdrant_url,
                 qdrant_timeout=qdrant_timeout,
                 stop_event=config_stop_event,
+                indexer=indexer,
             )
         )
 
@@ -636,6 +655,10 @@ async def app_lifespan(
 
         if watcher_task is not None:
             await watcher_task
+
+        # No reconciliation job may still be writing the stores before they
+        # are closed.
+        indexer.shutdown(timeout=10)
 
         for project in projects.values():
             project.lexical_store.close()
@@ -1918,6 +1941,10 @@ def index_status(
                     "indexed_files_total": runtime.indexed_files_total,
                     "indexed_chunks_total": runtime.indexed_chunks_total,
                     "failed_files_total": runtime.failed_files_total,
+                    "state": runtime.index_state,
+                    "done": runtime.index_done,
+                    "total": runtime.index_total,
+                    "error": runtime.index_error,
                 }
             watcher_status = (
                 state.watcher.status(runtime.name) if state.watcher else None
@@ -1925,6 +1952,7 @@ def index_status(
             degraded = (
                 vector_count != lexical_count
                 or unsynced_files > 0
+                or metrics["state"] == "error"
                 or metrics["last_error"] is not None
                 or bool(watcher_status and watcher_status["retrying_files"])
             )
