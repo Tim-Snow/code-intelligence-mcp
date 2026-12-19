@@ -15,6 +15,7 @@ Designed for local development with Ollama, Qdrant and SQLite. No cloud embeddin
 - **Local embeddings** — uses Ollama for embedding generation.
 - **Persistent indexes** — stores vector and lexical indexes locally.
 - **Test and build execution** — runs the project's own tests and builds, with structured failure entries and per-file coverage.
+- **Runtime diagnostics** — service status, bounded in-memory log search, an error digest and process/system resource introspection.
 - **MCP integration** — exposes code intelligence tools to compatible coding agents, including Cline.
 
 ## Architecture overview
@@ -196,6 +197,9 @@ qdrant:
 | `filesystem.max_output_chars` | Maximum content returned by `read_file`/`read_files` per call (default 20000). |
 | `execution.timeout` | Timeout in seconds per test/build tool invocation (default 600). |
 | `execution.max_output_chars` | Maximum command output captured per execution tool call (default 100000). |
+| `diagnostics.max_log_entries` | Log entries kept in the in-memory ring buffer (default 500). |
+| `diagnostics.max_log_message_chars` | Maximum characters per captured log message (default 1000). |
+| `diagnostics.capture_level` | Minimum logging level captured into the ring buffer (default `DEBUG`). |
 
 The Qdrant server is shared by all projects; each project uses its own collision-resistant collection derived from its project name (a sanitized name plus a deterministic hash).
 
@@ -288,6 +292,21 @@ Runs the project's own test and build tooling (requires the relevant toolchain o
 | `get_coverage` | Run the Python test suite under coverage and report per-file line coverage (Python projects only; requires the `coverage` package). |
 
 The runner is detected from the project-root manifest (Cargo.toml, go.mod, Python project files, package.json, pom.xml or build.gradle). Commands run in the project root, are killed after the timeout, and output is bounded (configurable via the `execution:` section of `indexing.yaml`).
+
+### Runtime diagnostics
+
+Read-only introspection of the running service (no project argument needed; Linux `/proc` for process and system metrics):
+
+| Tool | Purpose |
+| --- | --- |
+| `get_service_status` | Service identity and uptime, per-project index state and watcher queues, and reachability of Ollama and Qdrant. |
+| `get_recent_logs` | Recent log entries from a bounded in-memory ring buffer; filter by level, logger or time window. |
+| `search_logs` | Search the ring buffer by substring or regular expression. |
+| `get_application_errors` | Recent ERROR-level entries (optionally WARNING and above), deduplicated by message with counts. |
+| `inspect_process` | Server process stats: memory, threads, open file descriptors and CPU time. |
+| `get_system_resources` | System memory, load and CPU statistics, plus disk usage for each project's index directory. |
+
+All results are bounded with explicit `truncated` flags; the ring buffer and its limits are configurable via the `diagnostics:` section of `indexing.yaml`.
 
 ### Filesystem
 
@@ -486,20 +505,8 @@ The actual source tree may contain additional modules.
 
 ### Documentation intelligence
 
-- [x] Index README files, Markdown, ADRs, API specifications and design notes (Markdown, MDX, YAML, JSON and plain text).
-- [x] `search_docs`
-- [x] `get_readme` and `get_config` (readme and configuration access)
 - `explain_architecture`
 - `find_related_decisions`
-
-### Runtime diagnostics
-
-- `get_service_status`
-- `get_recent_logs`
-- `search_logs`
-- `get_application_errors`
-- `inspect_process`
-- `get_system_resources`
 
 ### Database intelligence
 

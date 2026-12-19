@@ -281,6 +281,17 @@ These are best-effort heuristics: import-path matching and symbol resolution are
 - Limits come from the optional `execution:` section of `indexing.yaml` (default 600 s timeout, 100 000 chars output); output is bounded with an explicit `truncated` flag.
 - The MCP handlers run the blocking calls via `asyncio.to_thread` while holding the application lock, matching the git tool conventions.
 
+## Runtime diagnostics
+
+`diagnostics.py` implements the six service-level tools (`get_service_status`, `get_recent_logs`, `search_logs`, `get_application_errors`, `inspect_process`, `get_system_resources`). They introspect the running server rather than a project, so they take no `project` argument.
+
+- Log capture is a `logging.Handler` (`RingBufferLogHandler`) attached to the `"code-intelligence"` named logger during application startup and detached at shutdown. It holds a bounded FIFO of `LogEntry` records under its own lock, truncates messages to `max_message_chars`, and only records at or above `capture_level`. No call-site logging changes are required.
+- `filter_entries` is a single predicate pipeline (level, logger substring, time window, substring or regular-expression query) shared by `get_recent_logs` and `search_logs`; invalid regular expressions raise `DiagnosticsError`, which the MCP handlers return as a structured error.
+- `application_errors` reuses the same buffer and deduplicates by message with a count, most-recently-seen first, bounded by an explicit limit.
+- `process_info` and `system_resources` read `/proc/self` and `/proc` (status, stat, meminfo, loadavg, cpu times; disk usage via `shutil.disk_usage` on each project's index directory). They are Linux-only by design; other platforms receive a clear error rather than partial data.
+- `dependency_status` performs bounded HTTP probes of the configured Ollama and Qdrant endpoints and reports reachability plus a short detail field on success or failure.
+- Limits come from the optional `diagnostics:` section of `indexing.yaml` (`max_log_entries` default 500, `max_log_message_chars` default 1000, `capture_level` default `DEBUG`). Every tool output is bounded with explicit `truncated` flags.
+
 ## Incremental indexing
 
 Incremental indexing avoids reprocessing unchanged files. The reconciliation steps are described under cross-store consistency. The shared `index_file` and `remove_file` functions perform all single-file updates.
@@ -391,9 +402,6 @@ Learn
 Potential additions include:
 
 - Deeper call-graph and data-flow analysis (basic symbol-edge navigation is already available).
-- Git history and change analysis.
-- Local documentation retrieval.
-- Runtime diagnostics.
 - Database schema and query intelligence.
 
 The initial approach is to keep these capabilities as modular tools in one MCP server.

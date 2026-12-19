@@ -3,14 +3,17 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
+import platform
 import sys
 import threading
+import time
 from datetime import datetime, timezone
-
+from importlib.metadata import PackageNotFoundError, version as package_version
+from typing import Any, AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, AsyncIterator, Callable
 from mcp.server.transport_security import TransportSecuritySettings
 
 import yaml
@@ -42,6 +45,8 @@ from code_intelligence.execution import ExecutionError
 from code_intelligence.discovery import validate_excluded_dirs
 from code_intelligence.question_maintainer import QuestionMaintainer
 from code_intelligence.background_indexing import BackgroundIndexer
+from code_intelligence import diagnostics as diagops
+from code_intelligence.diagnostics import DiagnosticsError
 
 
 BASE_DIR = Path(__file__).resolve().parents[2]
@@ -174,6 +179,14 @@ class AppContext:
     commit_message_base_url: str = "http://localhost:11434"
     commit_message_timeout: float = 60
     commit_message_max_diff_chars: int = 8000
+    # Runtime diagnostics
+    log_buffer: "diagops.RingBufferLogHandler | None" = None
+    service_started_at: str = ""
+    service_started_wall: float = 0.0
+    qdrant_url: str = "http://localhost:6333"
+    diagnostics_max_log_entries: int = diagops.DEFAULT_MAX_LOG_ENTRIES
+    diagnostics_max_log_message_chars: int = diagops.DEFAULT_MAX_LOG_MESSAGE_CHARS
+    diagnostics_capture_level: str = "DEBUG"
 
 
 def json_result(data: Any) -> str:
@@ -533,6 +546,32 @@ async def app_lifespan(
         )
     )
 
+    diagnostics_settings = indexing.get("diagnostics") or {}
+    diagnostics_max_entries = int(
+        diagnostics_settings.get(
+            "max_log_entries", diagops.DEFAULT_MAX_LOG_ENTRIES
+        )
+    )
+    diagnostics_max_message_chars = int(
+        diagnostics_settings.get(
+            "max_log_message_chars", diagops.DEFAULT_MAX_LOG_MESSAGE_CHARS
+        )
+    )
+    diagnostics_capture_level = str(
+        diagnostics_settings.get("capture_level", "DEBUG")
+    ).upper()
+
+    log_buffer = diagops.RingBufferLogHandler(
+        max_entries=diagnostics_max_entries,
+        max_message_chars=diagnostics_max_message_chars,
+    )
+    log_buffer.setLevel(
+        getattr(logging, diagnostics_capture_level, logging.DEBUG)
+    )
+    logging.getLogger("code-intelligence").addHandler(log_buffer)
+    service_started_at = datetime.now(timezone.utc).isoformat()
+    service_started_wall = time.time()
+
     commit_message_settings = indexing.get("commit_message") or {}
     commit_message_model = commit_message_settings.get("model")
     commit_message_model = (
@@ -606,6 +645,13 @@ async def app_lifespan(
             commit_message_base_url=commit_message_base_url,
             commit_message_timeout=commit_message_timeout,
             commit_message_max_diff_chars=commit_message_max_diff_chars,
+            qdrant_url=qdrant_url,
+            log_buffer=log_buffer,
+            service_started_at=service_started_at,
+            service_started_wall=service_started_wall,
+            diagnostics_max_log_entries=diagnostics_max_entries,
+            diagnostics_max_log_message_chars=diagnostics_max_message_chars,
+            diagnostics_capture_level=diagnostics_capture_level,
         )
 
         watcher = ProjectWatcher(state)
@@ -667,6 +713,8 @@ async def app_lifespan(
         embedding.close()
 
         logger.info("Code intelligence server stopped.")
+
+        logging.getLogger("code-intelligence").removeHandler(log_buffer)
 
 
 mcp = MCPServer(
@@ -1978,6 +2026,189 @@ def index_status(
         "projects": output,
     })
 
+def _diagnostics_limit(value: int | None, default: int = 100) -> int:
+    try:
+        limit = int(value)
+    except (TypeError, ValueError):
+        limit = default
+    return max(1, min(limit, diagops.MAX_LIMIT))
+
+
+@mcp.tool()
+def get_service_status(
+    ctx: Context[AppContext],
+    include_dependencies: bool = True,
+) -> str:
+    """Report service identity and uptime, per-project index state, and reachability of Ollama and Qdrant."""
+
+    state = ctx.request_context.lifespan_context
+
+    with state.lock:
+        projects = []
+        for name, runtime in state.projects.items():
+            with runtime.metrics_lock:
+                info = {
+                    "name": name,
+                    "index_state": runtime.index_state,
+                    "index_done": runtime.index_done,
+                    "index_total": runtime.index_total,
+                    "last_indexed_at": runtime.last_indexed_at,
+                    "last_error": runtime.last_error,
+                    "failed_files_total": runtime.failed_files_total,
+                }
+            info["watcher"] = (
+                state.watcher.status(name) if state.watcher else None
+            )
+            projects.append(info)
+
+    try:
+        version = package_version("code-intelligence")
+    except PackageNotFoundError:
+        version = "unknown"
+
+    result: dict[str, Any] = {
+        "service": {
+            "name": "local-code-intelligence",
+            "version": version,
+            "python_version": platform.python_version(),
+            "pid": os.getpid(),
+            "started_at": state.service_started_at or None,
+            "uptime_seconds": (
+                round(time.time() - state.service_started_wall, 1)
+                if state.service_started_wall
+                else None
+            ),
+        },
+        "project_count": len(projects),
+        "projects": projects,
+    }
+    if include_dependencies:
+        result["dependencies"] = diagops.dependency_status(
+            state.embedder.base_url, state.qdrant_url
+        )
+    return json_result(result)
+
+
+@mcp.tool()
+def get_recent_logs(
+    ctx: Context[AppContext],
+    limit: int = 100,
+    level: str | None = None,
+    logger: str | None = None,
+    since_minutes: float | None = None,
+) -> str:
+    """Return recent captured server log entries (oldest to newest)."""
+
+    state = ctx.request_context.lifespan_context
+    buffer = state.log_buffer
+    if buffer is None:
+        return json_result({"error": "Log buffer is not initialised."})
+    limit = _diagnostics_limit(limit)
+    try:
+        matched = diagops.filter_entries(
+            buffer.entries(),
+            level=level,
+            logger=logger,
+            since_minutes=since_minutes,
+        )
+    except DiagnosticsError as exc:
+        return json_result({"error": str(exc)})
+    truncated = len(matched) > limit
+    selected = matched[-limit:]
+    return json_result({
+        "count": len(selected),
+        "truncated": truncated,
+        "entries": [diagops.entry_to_dict(entry) for entry in selected],
+    })
+
+
+@mcp.tool()
+def search_logs(
+    ctx: Context[AppContext],
+    query: str,
+    regex: bool = False,
+    case_sensitive: bool = False,
+    level: str | None = None,
+    limit: int = 100,
+) -> str:
+    """Search captured server log messages with a literal substring or regular expression."""
+
+    state = ctx.request_context.lifespan_context
+    buffer = state.log_buffer
+    if buffer is None:
+        return json_result({"error": "Log buffer is not initialised."})
+    limit = _diagnostics_limit(limit)
+    try:
+        matched = diagops.filter_entries(
+            buffer.entries(),
+            level=level,
+            query=str(query),
+            regex=regex,
+            case_sensitive=case_sensitive,
+        )
+    except DiagnosticsError as exc:
+        return json_result({"error": str(exc)})
+    truncated = len(matched) > limit
+    selected = matched[-limit:]
+    return json_result({
+        "count": len(selected),
+        "truncated": truncated,
+        "entries": [diagops.entry_to_dict(entry) for entry in selected],
+    })
+
+
+@mcp.tool()
+def get_application_errors(
+    ctx: Context[AppContext],
+    limit: int = 50,
+    include_warnings: bool = False,
+    since_minutes: float | None = None,
+) -> str:
+    """Return recent ERROR-level log entries (optionally WARNING and above), with duplicate messages grouped and counted."""
+
+    state = ctx.request_context.lifespan_context
+    buffer = state.log_buffer
+    if buffer is None:
+        return json_result({"error": "Log buffer is not initialised."})
+    limit = _diagnostics_limit(limit, default=50)
+    try:
+        result = diagops.application_errors(
+            buffer.entries(),
+            include_warnings=include_warnings,
+            since_minutes=since_minutes,
+            limit=limit,
+        )
+    except DiagnosticsError as exc:
+        return json_result({"error": str(exc)})
+    return json_result(result)
+
+
+@mcp.tool()
+def inspect_process(ctx: Context[AppContext]) -> str:
+    """Return process statistics for the server process: memory, threads, open file descriptors and CPU time."""
+
+    try:
+        return json_result(diagops.process_info())
+    except DiagnosticsError as exc:
+        return json_result({"error": str(exc)})
+
+
+@mcp.tool()
+def get_system_resources(ctx: Context[AppContext]) -> str:
+    """Return system memory, load and CPU statistics, and disk usage for each project's index directory."""
+
+    state = ctx.request_context.lifespan_context
+    with state.lock:
+        index_dirs = [
+            str(runtime.index_path)
+            for runtime in state.projects.values()
+        ]
+    try:
+        return json_result(
+            diagops.system_resources(index_dirs=index_dirs)
+        )
+    except DiagnosticsError as exc:
+        return json_result({"error": str(exc)})
 
 @mcp.tool()
 async def git_status(

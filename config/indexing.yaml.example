@@ -50,3 +50,12 @@ qdrant:
 # execution:
 #   timeout: 600            # seconds per test/build invocation (default 600)
 #   max_output_chars: 100000 # bound on command output captured per tool call (default 100000)
+
+# Optional: runtime diagnostics tools (get_recent_logs, search_logs,
+# get_application_errors, get_service_status, inspect_process,
+# get_system_resources). The server keeps a bounded in-memory log buffer
+# of its own log records for the log tools.
+# diagnostics:
+#   max_log_entries: 500      # entries kept in the in-memory ring buffer (default 500)
+#   max_log_message_chars: 1000 # bound on each stored message/traceback (default 1000)
+#   capture_level: DEBUG      # minimum level captured into the buffer (default DEBUG)
