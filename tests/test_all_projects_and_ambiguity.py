@@ -1,0 +1,245 @@
+"""Tests for the ``all_projects`` aggregation mode and the structured
+project-ambiguity hint.
+
+Covers:
+- Omitting ``project`` with several projects loaded (or passing an unknown
+  name) returns an ``error`` plus an ``available_projects`` hint.
+- ``all_projects=True`` on the read-only tools merges results across every
+  loaded project, tagging each row with its ``project``.
+- Single-project passthrough remains unchanged (no hint, no per-row tag).
+- The ``dataflow_trace`` inner data-flow error still returns a plain
+  ``error`` payload (not the structured ambiguity hint).
+- The async filesystem tools (``find_files``, ``search_text``,
+  ``get_directory_tree``) aggregate correctly under ``all_projects=True``.
+"""
+
+import asyncio
+import json
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from code_intelligence import server
+
+
+def _row_for(name: str, marker: str) -> dict:
+    """A synthetic retrieval/symbol row that is unique per project."""
+    return {
+        "symbol_id": f"{name}-sym",
+        "rrf_score": 0.5,
+        "semantic_rank": 1,
+        "lexical_rank": 2,
+        "symbol_name": f"main_{name}",
+        "qualified_name": f"{name}.main",
+        "symbol_kind": "function",
+        "language": "python",
+        "file_path": f"{name}/main.py",
+        "start_line": 1,
+        "end_line": 5,
+        "parent_context": "class A",
+        "preview": f"def main_{name}(): ...",
+        "source": f"def main_{name}():\n    return {marker}",
+    }
+
+
+def _make_runtime(name: str, root: Path) -> SimpleNamespace:
+    """A stub runtime whose retriever and lexical store return one row."""
+    row = _row_for(name, name)
+    retriever = SimpleNamespace(search=lambda **_kwargs: [row])
+    lexical_store = SimpleNamespace(fetchall=lambda _sql, _params: [row])
+    return SimpleNamespace(
+        name=name,
+        index_lock=threading.RLock(),
+        retriever=retriever,
+        lexical_store=lexical_store,
+        root=root,
+    )
+
+
+def _make_ctx(project_names: list[str], roots: dict[str, Path]) -> SimpleNamespace:
+    projects = {
+        name: _make_runtime(name, roots.get(name, Path(".")))
+        for name in project_names
+    }
+    state = server.AppContext(
+        projects=projects,
+        embedder=object(),
+        lock=threading.RLock(),
+        configured_projects={},
+    )
+    return SimpleNamespace(
+        request_context=SimpleNamespace(lifespan_context=state)
+    )
+
+
+def _payload(handler, *args, **kwargs):
+    return json.loads(handler(*args, **kwargs))
+
+
+async def _async_payload(handler, *args, **kwargs):
+    return json.loads(await handler(*args, **kwargs))
+
+
+# --- ambiguity / unknown-project hint ------------------------------------
+
+
+def test_ambiguous_project_returns_available_projects_hint():
+    ctx = _make_ctx(["alpha", "beta"], {})
+    payload = _payload(server.search_code, "q", ctx)
+    assert "error" in payload
+    assert sorted(payload["available_projects"]) == ["alpha", "beta"]
+
+
+def test_unknown_project_returns_available_projects_hint():
+    ctx = _make_ctx(["alpha"], {})
+    payload = _payload(server.search_code, "q", ctx, project="beta")
+    assert "error" in payload
+    assert payload["available_projects"] == ["alpha"]
+
+
+def test_unknown_project_hint_on_find_symbol():
+    ctx = _make_ctx(["alpha", "beta"], {})
+    payload = _payload(server.find_symbol, "main", ctx, project="gamma")
+    assert "error" in payload
+    assert sorted(payload["available_projects"]) == ["alpha", "beta"]
+
+
+def test_no_projects_returns_error_without_hint():
+    ctx = _make_ctx([], {})
+    payload = _payload(server.search_code, "q", ctx)
+    assert "error" in payload
+    assert "available_projects" not in payload
+
+
+# --- all_projects aggregation (sync tools) --------------------------------
+
+
+def test_search_code_all_projects_merges_and_tags():
+    ctx = _make_ctx(["alpha", "beta"], {})
+    payload = _payload(server.search_code, "q", ctx, all_projects=True)
+    assert payload["all_projects"] is True
+    assert payload["count"] == 2
+    projects = {row["project"] for row in payload["results"]}
+    assert projects == {"alpha", "beta"}
+
+
+def test_find_symbol_all_projects_merges_and_tags():
+    ctx = _make_ctx(["alpha", "beta"], {})
+    payload = _payload(server.find_symbol, "main", ctx, all_projects=True)
+    assert payload["all_projects"] is True
+    assert payload["count"] == 2
+    projects = {row["project"] for row in payload["results"]}
+    assert projects == {"alpha", "beta"}
+
+
+def test_search_code_single_project_passthrough_unchanged():
+    ctx = _make_ctx(["alpha"], {})
+    payload = _payload(server.search_code, "q", ctx)
+    assert "error" not in payload
+    assert "available_projects" not in payload
+    assert payload["project"] == "alpha"
+    # Single-project mode does not tag each row with a project.
+    assert "project" not in payload["results"][0]
+
+
+def test_search_code_single_project_explicit_no_hint():
+    ctx = _make_ctx(["alpha", "beta"], {})
+    payload = _payload(server.search_code, "q", ctx, project="alpha")
+    assert "error" not in payload
+    assert payload["project"] == "alpha"
+
+
+# --- dataflow_trace error shape ------------------------------------------
+
+
+def test_dataflow_trace_ambiguity_uses_hint():
+    ctx = _make_ctx(["alpha", "beta"], {})
+    payload = _payload(server.dataflow_trace, "sym", ctx)
+    assert "error" in payload
+    assert sorted(payload["available_projects"]) == ["alpha", "beta"]
+
+
+def test_dataflow_trace_inner_error_stays_plain(monkeypatch):
+    ctx = _make_ctx(["alpha"], {})
+
+    def _raise(*_args, **_kwargs):
+        raise ValueError("bad symbol id")
+
+    monkeypatch.setattr(server.dataflow, "trace_data_flow", _raise)
+    payload = _payload(server.dataflow_trace, "sym", ctx, project="alpha")
+    assert "error" in payload
+    assert payload["project"] == "alpha"
+    assert payload["symbol_id"] == "sym"
+    assert "available_projects" not in payload
+
+
+# --- all_projects aggregation (async filesystem tools) --------------------
+
+
+@pytest.fixture
+def project_roots(tmp_path: Path):
+    roots: dict[str, Path] = {}
+    for name in ("alpha", "beta"):
+        root = tmp_path / name
+        root.mkdir()
+        (root / "module.py").write_text("def main():\n    return 'token'\n")
+        (root / "notes.txt").write_text("hello token world\n")
+        roots[name] = root
+    return roots
+
+
+def test_find_files_all_projects_merges(project_roots):
+    ctx = _make_ctx(list(project_roots), project_roots)
+    payload = asyncio.run(
+        _async_payload(server.find_files, ctx, pattern="*.py", all_projects=True)
+    )
+    assert payload["all_projects"] is True
+    assert payload["count"] == 2
+    projects = {entry["project"] for entry in payload["files"]}
+    assert projects == {"alpha", "beta"}
+    assert all(entry["path"] == "module.py" for entry in payload["files"])
+
+
+def test_find_files_single_project_unchanged(project_roots):
+    ctx = _make_ctx(list(project_roots), project_roots)
+    payload = asyncio.run(
+        _async_payload(server.find_files, ctx, pattern="*.py", project="alpha")
+    )
+    # Non-all_projects mode goes through _filesystem_call.
+    assert "all_projects" not in payload
+    assert payload["count"] == 1
+
+
+def test_search_text_all_projects_merges(project_roots):
+    ctx = _make_ctx(list(project_roots), project_roots)
+    payload = asyncio.run(
+        _async_payload(server.search_text, ctx, query="token", all_projects=True)
+    )
+    assert payload["all_projects"] is True
+    assert payload["count"] == 4  # 'token' appears in two files per project
+    projects = {entry["project"] for entry in payload["results"]}
+    assert projects == {"alpha", "beta"}
+    assert all("project" in entry for entry in payload["results"])
+
+
+def test_search_text_all_projects_no_hint(project_roots):
+    # all_projects=True must not raise the ambiguity hint with N projects.
+    ctx = _make_ctx(list(project_roots), project_roots)
+    payload = asyncio.run(
+        _async_payload(server.search_text, ctx, query="token", all_projects=True)
+    )
+    assert "error" not in payload
+    assert "available_projects" not in payload
+
+
+def test_get_directory_tree_all_projects_merges(project_roots):
+    ctx = _make_ctx(list(project_roots), project_roots)
+    payload = asyncio.run(
+        _async_payload(server.get_directory_tree, ctx, path=".", all_projects=True)
+    )
+    assert payload["all_projects"] is True
+    names = {entry["project"] for entry in payload["projects"]}
+    assert names == {"alpha", "beta"}
+    assert all("tree" in entry for entry in payload["projects"])

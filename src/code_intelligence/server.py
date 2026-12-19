@@ -193,6 +193,46 @@ def json_result(data: Any) -> str:
     return json.dumps(data, ensure_ascii=False, default=str, separators=(",", ":"))
 
 
+class ProjectResolutionError(ValueError):
+    """A ``project`` argument could not be mapped to exactly one runtime.
+
+    Carries ``available_projects`` so handlers can surface a machine-readable
+    hint instead of a bare error string.
+    """
+
+    def __init__(self, message: str, available_projects: list[str] | None = None) -> None:
+        super().__init__(message)
+        self.available_projects = list(available_projects) if available_projects else []
+
+
+def _project_error_payload(exc: Exception) -> dict[str, Any]:
+    """Build the JSON error payload for a project-resolution failure.
+
+    Always carries ``error``; when the failure is a
+    :class:`ProjectResolutionError` it also carries ``available_projects`` so
+    callers can act on the hint programmatically.
+    """
+    payload: dict[str, Any] = {"error": str(exc)}
+    available = getattr(exc, "available_projects", None)
+    if available:
+        payload["available_projects"] = list(available)
+    return payload
+
+
+def _selected_runtimes(
+    state: AppContext, project: str | None, all_projects: bool
+) -> list[ProjectRuntime]:
+    """Return the runtimes a tool should operate on.
+
+    When ``all_projects`` is true every loaded project is returned (aggregated
+    mode); otherwise :func:`resolve_project` is used and a single-element list
+    is returned. Must be called while holding ``state.lock``.
+    """
+    if all_projects:
+        return list(state.projects.values())
+    return [resolve_project(state, project)]
+
+
 def resolve_project(
     state: AppContext,
     project: str | None,
@@ -200,9 +240,10 @@ def resolve_project(
     with state.lock:
         if project:
             if project not in state.projects:
-                available = ", ".join(sorted(state.projects))
-                raise ValueError(
-                    f"Unknown project '{project}'. Available projects: {available}"
+                names = sorted(state.projects)
+                raise ProjectResolutionError(
+                    f"Unknown project '{project}'. Available projects: {', '.join(names)}",
+                    names,
                 )
 
             return state.projects[project]
@@ -213,9 +254,10 @@ def resolve_project(
         if not state.projects:
             raise ValueError("No enabled projects are configured.")
 
-        available = ", ".join(sorted(state.projects))
-        raise ValueError(
-            f"Specify a project. Available projects: {available}"
+        names = sorted(state.projects)
+        raise ProjectResolutionError(
+            f"Specify a project. Available projects: {', '.join(names)}",
+            names,
         )
 
 
@@ -739,6 +781,7 @@ def search_code(
     limit: int = 10,
     kinds: str | None = None,
     verbose: bool = False,
+    all_projects: bool = False,
 ) -> str:
     """Search indexed source code using hybrid semantic and lexical retrieval.
 
@@ -751,6 +794,11 @@ def search_code(
     ``start_line``, ``end_line``, ``parent_context`` and ``preview``.
     Pass ``verbose=True`` to also include the retrieval diagnostics
     ``symbol_id``, ``rrf_score``, ``semantic_rank`` and ``lexical_rank``.
+
+    When ``all_projects=True`` the search runs against every loaded project
+    and ``results`` is the merged, per-project list (each row carries a
+    ``project`` field). Omitting ``project`` with several projects loaded
+    returns an ``error`` plus an ``available_projects`` hint.
     """
 
     state = ctx.request_context.lifespan_context
@@ -758,50 +806,65 @@ def search_code(
     limit = max(1, min(limit, 30))
     kind_set = _parse_kinds(kinds)
 
+    output: list[dict[str, Any]] = []
+    first_runtime: ProjectRuntime | None = None
+
     with state.lock:
         try:
-            runtime = resolve_project(state, project)
+            selected = _selected_runtimes(state, project, all_projects)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
 
-        with runtime.index_lock:
-            results = runtime.retriever.search(
-                query=query,
-                project=runtime.name,
-                limit=limit,
-                candidate_limit=max(40, limit * 4),
-                lexical_weight=state.lexical_weight,
-                kinds=kind_set,
-            )
+        for runtime in selected:
+            if first_runtime is None:
+                first_runtime = runtime
+            with runtime.index_lock:
+                results = runtime.retriever.search(
+                    query=query,
+                    project=runtime.name,
+                    limit=limit,
+                    candidate_limit=max(40, limit * 4),
+                    lexical_weight=state.lexical_weight,
+                    kinds=kind_set,
+                )
 
-    output = []
+            for result in results:
+                source = result.get("source", "")
 
-    for result in results:
-        source = result.get("source", "")
+                row = {
+                    "symbol_name": result.get("symbol_name"),
+                    "qualified_name": result.get("qualified_name"),
+                    "symbol_kind": result.get("symbol_kind"),
+                    "language": result.get("language"),
+                    "file_path": result.get("file_path"),
+                    "start_line": result.get("start_line"),
+                    "end_line": result.get("end_line"),
+                    "parent_context": result.get("parent_context"),
+                    "preview": source[:1200],
+                }
 
-        row = {
-            "symbol_name": result.get("symbol_name"),
-            "qualified_name": result.get("qualified_name"),
-            "symbol_kind": result.get("symbol_kind"),
-            "language": result.get("language"),
-            "file_path": result.get("file_path"),
-            "start_line": result.get("start_line"),
-            "end_line": result.get("end_line"),
-            "parent_context": result.get("parent_context"),
-            "preview": source[:1200],
-        }
+                if verbose:
+                    row["symbol_id"] = result.get("symbol_id")
+                    row["rrf_score"] = result.get("rrf_score")
+                    row["semantic_rank"] = result.get("semantic_rank")
+                    row["lexical_rank"] = result.get("lexical_rank")
 
-        if verbose:
-            row["symbol_id"] = result.get("symbol_id")
-            row["rrf_score"] = result.get("rrf_score")
-            row["semantic_rank"] = result.get("semantic_rank")
-            row["lexical_rank"] = result.get("lexical_rank")
+                if all_projects:
+                    row["project"] = runtime.name
 
-        output.append(row)
+                output.append(row)
+
+    if all_projects:
+        return json_result({
+            "all_projects": True,
+            "query": query,
+            "count": len(output),
+            "results": output,
+        })
 
     return json_result({
         "query": query,
-        "project": runtime.name,
+        "project": first_runtime.name,
         "count": len(output),
         "results": output,
     })
@@ -848,7 +911,7 @@ def search_docs(
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
 
         with runtime.index_lock:
             results = runtime.retriever.search(
@@ -902,7 +965,7 @@ def get_readme(
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
 
         rows = runtime.lexical_store.fetchall(
             """
@@ -961,7 +1024,7 @@ def get_config(
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
 
         rows = runtime.lexical_store.fetchall(
             """
@@ -1046,7 +1109,7 @@ def search_adrs(
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
 
         with runtime.index_lock:
             results = runtime.retriever.search(
@@ -1110,7 +1173,7 @@ def list_docs(
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
 
         placeholders = ",".join("?" for _ in kind_set)
         params: list = [runtime.name, *sorted(kind_set)]
@@ -1149,6 +1212,7 @@ def find_symbol(
     exact: bool = False,
     limit: int = 20,
     verbose: bool = False,
+    all_projects: bool = False,
 ) -> str:
     """Find indexed symbols by exact or partial symbol name.
 
@@ -1156,6 +1220,10 @@ def find_symbol(
     ``qualified_name``, ``symbol_kind``, ``language``, ``file_path``,
     ``start_line`` and ``end_line``. Pass ``verbose=True`` to also
     include the ``symbol_id``.
+
+    When ``all_projects=True`` the lookup runs against every loaded project
+    and ``results`` is the merged list (each row carries a ``project``
+    field).
     """
 
     state = ctx.request_context.lifespan_context
@@ -1220,34 +1288,50 @@ def find_symbol(
         max(1, min(limit, 100)),
     ])
 
+    results: list[dict[str, Any]] = []
+    first_runtime: ProjectRuntime | None = None
+
     with state.lock:
         try:
-            runtime = resolve_project(state, project)
+            selected = _selected_runtimes(state, project, all_projects)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
-        parameters[0] = runtime.name
-        rows = runtime.lexical_store.fetchall(sql, parameters)
+            return json_result(_project_error_payload(exc))
 
-    results = []
+        for runtime in selected:
+            if first_runtime is None:
+                first_runtime = runtime
+            parameters[0] = runtime.name
+            rows = runtime.lexical_store.fetchall(sql, parameters)
 
-    for row in rows:
-        record = {
-            "symbol_name": row["symbol_name"],
-            "qualified_name": row["qualified_name"],
-            "symbol_kind": row["symbol_kind"],
-            "language": row["language"],
-            "file_path": row["file_path"],
-            "start_line": row["start_line"],
-            "end_line": row["end_line"],
-        }
+            for row in rows:
+                record = {
+                    "symbol_name": row["symbol_name"],
+                    "qualified_name": row["qualified_name"],
+                    "symbol_kind": row["symbol_kind"],
+                    "language": row["language"],
+                    "file_path": row["file_path"],
+                    "start_line": row["start_line"],
+                    "end_line": row["end_line"],
+                }
 
-        if verbose:
-            record["symbol_id"] = row["symbol_id"]
+                if verbose:
+                    record["symbol_id"] = row["symbol_id"]
 
-        results.append(record)
+                if all_projects:
+                    record["project"] = runtime.name
+
+                results.append(record)
+
+    if all_projects:
+        return json_result({
+            "all_projects": True,
+            "query": name,
+            "count": len(results),
+            "results": results,
+        })
 
     return json_result({
-        "project": runtime.name,
+        "project": first_runtime.name,
         "query": name,
         "count": len(results),
         "results": results,
@@ -1279,7 +1363,7 @@ def query_symbol_edges(
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
         rows = runtime.lexical_store.edges_for_name(
             runtime.name,
             symbol_name,
@@ -1314,7 +1398,7 @@ def callers(
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
         rows = nav.callers(runtime.lexical_store, runtime.name, symbol_name, limit)
 
     return json_result({
@@ -1344,7 +1428,7 @@ def references_in(
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
         rows = nav.references_in(
             runtime.lexical_store, runtime.name, symbol_name, limit
         )
@@ -1377,7 +1461,7 @@ def importers(
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
         rows = nav.importers(runtime.lexical_store, runtime.name, target, limit)
 
     return json_result({
@@ -1413,7 +1497,7 @@ def callees(
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
         rows = nav.callees(
             runtime.lexical_store, runtime.name, relative_path, limit
         )
@@ -1452,7 +1536,7 @@ def references_out(
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
         rows = nav.references_out(
             runtime.lexical_store, runtime.name, relative_path, limit
         )
@@ -1491,7 +1575,7 @@ def importees(
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
         rows = nav.importees(
             runtime.lexical_store, runtime.name, relative_path, limit
         )
@@ -1529,7 +1613,7 @@ def trace_symbol(
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
         result = nav.trace_symbol(
             runtime.lexical_store,
             runtime.name,
@@ -1554,6 +1638,7 @@ def impact(
     project: str | None = None,
     max_depth: int = 3,
     limit: int = 200,
+    all_projects: bool = False,
 ) -> str:
     """Find the symbols whose behavior could change if ``symbol_name`` changes.
 
@@ -1561,31 +1646,56 @@ def impact(
     ``max_depth`` hops (1 to 10) and returns every symbol reached, with the
     depth of first visit and the files where it is defined. The opposite
     direction of :func:`trace_symbol`: "who uses this, transitively".
+
+    When ``all_projects=True`` the trace runs against every loaded project
+    and ``nodes`` is the merged list (each node carries a ``project`` field).
     """
     state = ctx.request_context.lifespan_context
 
     if max_depth < 1:
         return json_result({"error": "max_depth must be at least 1."})
 
+    nodes: list[dict[str, Any]] = []
+    truncated = False
+    first_runtime: ProjectRuntime | None = None
+
     with state.lock:
         try:
-            runtime = resolve_project(state, project)
+            selected = _selected_runtimes(state, project, all_projects)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
-        result = nav.impact(
-            runtime.lexical_store,
-            runtime.name,
-            symbol_name,
-            max_depth=max_depth,
-            limit=limit,
-        )
+            return json_result(_project_error_payload(exc))
+
+        for runtime in selected:
+            if first_runtime is None:
+                first_runtime = runtime
+            result = nav.impact(
+                runtime.lexical_store,
+                runtime.name,
+                symbol_name,
+                max_depth=max_depth,
+                limit=limit,
+            )
+            truncated = truncated or result["truncated"]
+            for node in result["nodes"]:
+                if all_projects:
+                    node = {**node, "project": runtime.name}
+                nodes.append(node)
+
+    if all_projects:
+        return json_result({
+            "all_projects": True,
+            "symbol_name": symbol_name,
+            "count": len(nodes),
+            "truncated": truncated,
+            "nodes": nodes,
+        })
 
     return json_result({
-        "project": runtime.name,
+        "project": first_runtime.name,
         "symbol_name": symbol_name,
-        "count": result["count"],
-        "truncated": result["truncated"],
-        "nodes": result["nodes"],
+        "count": len(nodes),
+        "truncated": truncated,
+        "nodes": nodes,
     })
 
 
@@ -1594,28 +1704,56 @@ def entry_points(
     ctx: Context[AppContext],
     project: str | None = None,
     limit: int = 50,
+    all_projects: bool = False,
 ) -> str:
     """List the entry points of the project's call graph.
 
     Symbols (or files) that have outgoing call edges but no incoming ones:
     code only reachable from outside the index, such as CLI entry points,
     ``main``-style functions and test modules.
+
+    When ``all_projects=True`` the list is merged across every loaded project
+    and each entry carries a ``project`` field.
     """
     state = ctx.request_context.lifespan_context
 
+    entries: list[dict[str, Any]] = []
+    truncated = False
+    granularity: str | None = None
+    first_runtime: ProjectRuntime | None = None
+
     with state.lock:
         try:
-            runtime = resolve_project(state, project)
+            selected = _selected_runtimes(state, project, all_projects)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
-        result = nav.entry_points(runtime.lexical_store, runtime.name, limit)
+            return json_result(_project_error_payload(exc))
+
+        for runtime in selected:
+            if first_runtime is None:
+                first_runtime = runtime
+            result = nav.entry_points(runtime.lexical_store, runtime.name, limit)
+            truncated = truncated or result["truncated"]
+            if granularity is None:
+                granularity = result["granularity"]
+            for entry in result["entries"]:
+                if all_projects:
+                    entry = {**entry, "project": runtime.name}
+                entries.append(entry)
+
+    if all_projects:
+        return json_result({
+            "all_projects": True,
+            "count": len(entries),
+            "truncated": truncated,
+            "entries": entries,
+        })
 
     return json_result({
-        "project": runtime.name,
-        "granularity": result["granularity"],
-        "count": result["count"],
-        "truncated": result["truncated"],
-        "entries": result["entries"],
+        "project": first_runtime.name,
+        "granularity": granularity,
+        "count": len(entries),
+        "truncated": truncated,
+        "entries": entries,
     })
 
 
@@ -1637,7 +1775,7 @@ def hotspots(
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
         result = nav.hotspots(runtime.lexical_store, runtime.name, limit)
 
     return json_result({
@@ -1667,7 +1805,7 @@ def call_cycles(
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
         result = nav.call_cycles(runtime.lexical_store, runtime.name, limit)
 
     return json_result({
@@ -1702,7 +1840,7 @@ def data_flow(
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
         row = runtime.lexical_store.fetchone(
             """
             SELECT symbol_id, symbol_name, file_path, language, start_line, end_line
@@ -1815,7 +1953,7 @@ def dataflow_trace(
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
         try:
             result = dataflow.trace_data_flow(
                 runtime.lexical_store,
@@ -1860,7 +1998,7 @@ def graph_summary(
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
         result = nav.graph_summary(
             runtime.lexical_store, runtime.name, symbol_name, max_depth, limit
         )
@@ -1903,7 +2041,7 @@ def explain_module(
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
         result = nav.explain_module(
             runtime.lexical_store, runtime.name, relative_path, limit
         )
@@ -1937,7 +2075,7 @@ def get_symbol(
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
 
         row = runtime.lexical_store.fetchone(
             """
@@ -1964,8 +2102,14 @@ def get_file_structure(
     file_path: str,
     ctx: Context[AppContext],
     project: str | None = None,
+    all_projects: bool = False,
 ) -> str:
-    """List indexed symbols and their line ranges in a source file."""
+    """List indexed symbols and their line ranges in a source file.
+
+    When ``all_projects=True`` the lookup runs against every loaded project
+    and ``symbols`` is the merged list (each symbol carries a ``project``
+    field).
+    """
 
     state = ctx.request_context.lifespan_context
 
@@ -1978,34 +2122,53 @@ def get_file_structure(
 
     relative_path = relative.as_posix()
 
+    symbols: list[dict[str, Any]] = []
+    first_runtime: ProjectRuntime | None = None
+
     with state.lock:
         try:
-            runtime = resolve_project(state, project)
+            selected = _selected_runtimes(state, project, all_projects)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
 
-        rows = runtime.lexical_store.fetchall(
-            """
-            SELECT
-                symbol_id,
-                symbol_name,
-                qualified_name,
-                symbol_kind,
-                language,
-                start_line,
-                end_line
-            FROM code_chunks_fts
-            WHERE project = ? AND file_path = ?
-            ORDER BY start_line ASC, end_line DESC
-            """,
-            (runtime.name, relative_path),
-        )
+        for runtime in selected:
+            if first_runtime is None:
+                first_runtime = runtime
+            rows = runtime.lexical_store.fetchall(
+                """
+                SELECT
+                    symbol_id,
+                    symbol_name,
+                    qualified_name,
+                    symbol_kind,
+                    language,
+                    start_line,
+                    end_line
+                FROM code_chunks_fts
+                WHERE project = ? AND file_path = ?
+                ORDER BY start_line ASC, end_line DESC
+                """,
+                (runtime.name, relative_path),
+            )
+            for row in rows:
+                if all_projects:
+                    symbols.append({**dict(row), "project": runtime.name})
+                else:
+                    symbols.append(dict(row))
+
+    if all_projects:
+        return json_result({
+            "all_projects": True,
+            "file_path": relative_path,
+            "count": len(symbols),
+            "symbols": symbols,
+        })
 
     return json_result({
-        "project": runtime.name,
+        "project": first_runtime.name,
         "file_path": relative_path,
-        "count": len(rows),
-        "symbols": [dict(row) for row in rows],
+        "count": len(symbols),
+        "symbols": symbols,
     })
 
 
@@ -2025,7 +2188,7 @@ def index_status(
             try:
                 selected = [resolve_project(state, project)]
             except ValueError as exc:
-                return json_result({"error": str(exc)})
+                return json_result(_project_error_payload(exc))
         else:
             selected = list(state.projects.values())
 
@@ -2285,7 +2448,7 @@ async def git_status(
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
         try:
             result = await asyncio.to_thread(
                 gitops.status,
@@ -2317,7 +2480,7 @@ async def git_diff(
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
         try:
             result = await asyncio.to_thread(
                 gitops.diff,
@@ -2350,7 +2513,7 @@ async def git_log(
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
         try:
             result = await asyncio.to_thread(
                 gitops.log,
@@ -2386,7 +2549,7 @@ async def git_blame(
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
         try:
             result = await asyncio.to_thread(
                 gitops.blame,
@@ -2421,7 +2584,7 @@ async def git_changed_files(
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
         try:
             result = await asyncio.to_thread(
                 gitops.changed_files,
@@ -2453,7 +2616,7 @@ async def git_commit_summary(
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
         try:
             result = await asyncio.to_thread(
                 gitops.commit_summary,
@@ -2483,7 +2646,7 @@ async def git_branch_context(
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
         try:
             result = await asyncio.to_thread(
                 gitops.branch_context,
@@ -2522,7 +2685,7 @@ async def generate_conventional_commit_message(
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
         try:
             result = await asyncio.to_thread(
                 commitmsg.draft,
@@ -2547,7 +2710,7 @@ async def _execution_call(state: AppContext, project: str | None, fn, **kwargs) 
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
         try:
             result = await asyncio.to_thread(
                 fn,
@@ -2658,7 +2821,7 @@ async def _filesystem_call(state: AppContext, project: str | None, fn, **kwargs)
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
-            return json_result({"error": str(exc)})
+            return json_result(_project_error_payload(exc))
         root = runtime.root
         name = runtime.name
 
@@ -2753,13 +2916,49 @@ async def find_files(
     pattern: str,
     limit: int = 200,
     project: str | None = None,
+    all_projects: bool = False,
 ) -> str:
-    """Find files matching a glob pattern, skipping excluded directories."""
+    """Find files matching a glob pattern, skipping excluded directories.
+
+    When ``all_projects=True`` the search runs against every loaded project
+    and ``files`` is the merged list (each entry carries a ``project`` field).
+    """
 
     state = ctx.request_context.lifespan_context
-    return await _filesystem_call(
-        state, project, fstools.find_files, pattern=pattern, limit=limit
-    )
+
+    if not all_projects:
+        return await _filesystem_call(
+            state, project, fstools.find_files, pattern=pattern, limit=limit
+        )
+
+    with state.lock:
+        try:
+            selected = _selected_runtimes(state, project, all_projects=True)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        runs = [(runtime.name, runtime.root) for runtime in selected]
+
+    files: list[dict[str, Any]] = []
+    truncated = False
+
+    for name, root in runs:
+        try:
+            result = await asyncio.to_thread(
+                fstools.find_files, root, pattern=pattern, limit=limit
+            )
+        except fstools.FilesystemError as exc:
+            return json_result({"error": str(exc), "project": name})
+        truncated = truncated or result["truncated"]
+        for entry in result["files"]:
+            files.append({**entry, "project": name})
+
+    return json_result({
+        "all_projects": True,
+        "pattern": pattern,
+        "files": files,
+        "count": len(files),
+        "truncated": truncated,
+    })
 
 
 @mcp.tool(structured_output=False)
@@ -2771,20 +2970,64 @@ async def search_text(
     path: str | None = None,
     limit: int = 100,
     project: str | None = None,
+    all_projects: bool = False,
 ) -> str:
-    """Search file lines for a literal string or a validated regular expression."""
+    """Search file lines for a literal string or a validated regular expression.
+
+    When ``all_projects=True`` the search runs against every loaded project
+    and ``results`` is the merged list (each entry carries a ``project``
+    field).
+    """
 
     state = ctx.request_context.lifespan_context
-    return await _filesystem_call(
-        state,
-        project,
-        fstools.search_text,
-        query=query,
-        regex=regex,
-        case_sensitive=case_sensitive,
-        path=path,
-        limit=limit,
-    )
+
+    if not all_projects:
+        return await _filesystem_call(
+            state,
+            project,
+            fstools.search_text,
+            query=query,
+            regex=regex,
+            case_sensitive=case_sensitive,
+            path=path,
+            limit=limit,
+        )
+
+    with state.lock:
+        try:
+            selected = _selected_runtimes(state, project, all_projects=True)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        runs = [(runtime.name, runtime.root) for runtime in selected]
+
+    results: list[dict[str, Any]] = []
+    truncated = False
+
+    for name, root in runs:
+        try:
+            result = await asyncio.to_thread(
+                fstools.search_text,
+                root,
+                query=query,
+                regex=regex,
+                case_sensitive=case_sensitive,
+                path=path,
+                limit=limit,
+            )
+        except fstools.FilesystemError as exc:
+            return json_result({"error": str(exc), "project": name})
+        truncated = truncated or result["truncated"]
+        for entry in result["results"]:
+            results.append({**entry, "project": name})
+
+    return json_result({
+        "all_projects": True,
+        "query": query,
+        "regex": regex,
+        "results": results,
+        "count": len(results),
+        "truncated": truncated,
+    })
 
 
 @mcp.tool(structured_output=False)
@@ -2794,18 +3037,55 @@ async def get_directory_tree(
     max_depth: int = 3,
     max_entries: int = 500,
     project: str | None = None,
+    all_projects: bool = False,
 ) -> str:
-    """A bounded nested directory tree, skipping excluded directories."""
+    """A bounded nested directory tree, skipping excluded directories.
+
+    When ``all_projects=True`` the tree is built for every loaded project and
+    returned as a ``projects`` list (each entry carries the project name and
+    its own tree).
+    """
 
     state = ctx.request_context.lifespan_context
-    return await _filesystem_call(
-        state,
-        project,
-        fstools.get_directory_tree,
-        path=path,
-        max_depth=max_depth,
-        max_entries=max_entries,
-    )
+
+    if not all_projects:
+        return await _filesystem_call(
+            state,
+            project,
+            fstools.get_directory_tree,
+            path=path,
+            max_depth=max_depth,
+            max_entries=max_entries,
+        )
+
+    with state.lock:
+        try:
+            selected = _selected_runtimes(state, project, all_projects=True)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        runs = [(runtime.name, runtime.root) for runtime in selected]
+
+    projects: list[dict[str, Any]] = []
+
+    for name, root in runs:
+        try:
+            result = await asyncio.to_thread(
+                fstools.get_directory_tree,
+                root,
+                path=path,
+                max_depth=max_depth,
+                max_entries=max_entries,
+            )
+        except fstools.FilesystemError as exc:
+            return json_result({"error": str(exc), "project": name})
+        projects.append({**result, "project": name})
+
+    return json_result({
+        "all_projects": True,
+        "path": path,
+        "projects": projects,
+        "count": len(projects),
+    })
 
 
 @mcp.tool(structured_output=False)
