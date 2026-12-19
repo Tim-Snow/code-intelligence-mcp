@@ -12,8 +12,8 @@ from watchdog.events import FileSystemEvent, FileSystemEventHandler
 from watchdog.observers import Observer
 
 from code_intelligence.discovery import (
+    ALL_LANGUAGES,
     EXCLUDED_DIRS,
-    LANGUAGES,
     discover_file,
     discover_files,
 )
@@ -299,19 +299,26 @@ class ProjectWatcher:
             path = project.root / relative_path
             relative = Path(relative_path)
 
-            if any(part in EXCLUDED_DIRS for part in relative.parts[:-1]):
+            excluded = EXCLUDED_DIRS | project.excluded_dirs
+            if any(part in excluded for part in relative.parts[:-1]):
+                # File is under an excluded directory: _update_file will
+                # call discover_file (returns None here) and remove any
+                # stale index records if the file was previously indexed.
+                with project_lock(
+                    project.index_path, exclusive=False, blocking=False
+                ):
+                    self._update_file(project_name, project, relative_path)
                 return
 
             if path.is_dir() and not path.is_symlink():
-                if relative.name not in EXCLUDED_DIRS:
-                    self._enqueue_tree(project_name, project, relative_path)
+                self._enqueue_tree(project_name, project, relative_path)
                 return
 
             if not path.exists():
                 # This may have been a directory with indexed files.
                 self._enqueue_tree(project_name, project, relative_path)
 
-            if relative.suffix.lower() not in LANGUAGES:
+            if relative.suffix.lower() not in ALL_LANGUAGES:
                 return
 
             with project_lock(
@@ -322,11 +329,22 @@ class ProjectWatcher:
     def _enqueue_tree(self, project_name: str, project, directory: str):
         """Queue files under a directory whose index may be out of date."""
         prefix = "" if directory == "." else f"{directory}/"
+        excluded = EXCLUDED_DIRS | project.excluded_dirs
         states = project.lexical_store.file_states(project_name)
+
+        if any(part in excluded for part in directory.split("/")):
+            # An excluded ancestor is never indexed, but files indexed
+            # underneath it (e.g. after a config change) must be reconciled
+            # away.
+            for indexed in sorted(states):
+                if indexed.startswith(prefix):
+                    self.enqueue(project_name, project.root / indexed)
+            return
+
         on_disk = {}
         path = project.root / directory
         if path.is_dir():
-            for source_file in discover_files(path):
+            for source_file in discover_files(path, excluded):
                 on_disk[prefix + source_file.relative_path] = source_file.path
 
         candidates = {
@@ -345,7 +363,7 @@ class ProjectWatcher:
 
     def _update_file(self, project_name: str, project, relative_path: str):
         path = project.root / relative_path
-        source_file = discover_file(project.root, path)
+        source_file = discover_file(project.root, path, project.excluded_dirs)
         known_hash = project.lexical_store.file_hash(
             project_name, relative_path
         )

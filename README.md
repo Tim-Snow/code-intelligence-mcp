@@ -11,6 +11,7 @@ Designed for local development with Ollama, Qdrant and SQLite. No cloud embeddin
 - **Automatic indexing** — indexes projects at startup and updates indexes when files are created, modified, moved or deleted.
 - **Symbol-aware chunking** — extracts functions, classes and other code structures where supported.
 - **Multiple languages** — TypeScript, TSX, Rust, Go, Java, Kotlin and Python.
+- **Documentation intelligence** — indexes README files, Markdown, ADRs, guides and YAML/JSON configuration; search results are typed by chunk kind (`readme`, `api-spec`, `adr`, `guide`, `note`).
 - **Local embeddings** — uses Ollama for embedding generation.
 - **Persistent indexes** — stores vector and lexical indexes locally.
 - **Test and build execution** — runs the project's own tests and builds, with structured failure entries and per-file coverage.
@@ -142,10 +143,17 @@ projects:
       - python
       - rust
     index_path: data/indexes/my-project
+    # Optional: extra directory names to skip (in addition to built-in
+    # exclusions such as .git and node_modules), e.g. puzzle or fixture data:
+    # excluded_dirs: [res]
     enabled: true
 ```
 
 The `languages` field documents the languages associated with a project. Actual file discovery is based on the configured supported file extensions.
+
+Excluded directories are never indexed. Changing a project's `excluded_dirs` triggers a re-reconciliation: files that became excluded are removed from both indexes, and files that became included are indexed.
+
+Projects whose root is inside a git repository additionally respect git's ignore rules: untracked files matching a `.gitignore` pattern (root or nested, plus `.git/info/exclude` and global excludes) are not indexed, while files that git already tracks always are. Projects outside a repository fall back to the excluded-dirs list only.
 
 The server periodically reconciles project configuration changes. Newly enabled projects are loaded and watched; disabled projects are unloaded but their indexes are retained for later re-enabling. Removing a project deletes its Qdrant collection and unloads its runtime. Root changes trigger incremental reconciliation, while changing `index_path` rebuilds the vector index at the new location. A project rename is treated as removal of the old name and addition of the new name.
 
@@ -215,6 +223,18 @@ The server is intended for use on a trusted local network. Keep its network expo
 | `get_symbol` | Retrieve a symbol and its source. |
 | `get_file_structure` | Inspect the structure of a source file. |
 | `index_status` | Inspect project indexing status, vector/lexical count consistency, health status, watcher queue depth and indexing metrics. |
+
+### Documentation intelligence
+
+Search the project's documentation and configuration content — README files, Markdown, ADRs, guides and YAML/JSON configuration files (chunked within a fixed character budget so long files remain indexable):
+
+| Tool | Purpose |
+| --- | --- |
+| `search_docs` | Search documentation and configuration content; `kind` filters to `readme`, `api-spec`, `adr`, `guide` or `note`. |
+| `get_readme` | Read the project README from the index. |
+| `get_config` | List the project's indexed YAML/JSON configuration files, or read one by path or key. |
+| `search_adrs` | Search indexed Architecture Decision Records (ADRs). |
+| `list_docs` | List indexed documentation and configuration files, optionally by kind. |
 
 ### Code navigation
 
@@ -466,10 +486,9 @@ The actual source tree may contain additional modules.
 
 ### Documentation intelligence
 
-- Index README files, Markdown, ADRs, API specifications and design notes.
-- `search_docs`
-- `get_document`
-- `find_configuration`
+- [x] Index README files, Markdown, ADRs, API specifications and design notes (Markdown, MDX, YAML, JSON and plain text).
+- [x] `search_docs`
+- [x] `get_readme` and `get_config` (readme and configuration access)
 - `explain_architecture`
 - `find_related_decisions`
 
@@ -498,6 +517,7 @@ The actual source tree may contain additional modules.
 
 - Task with goal, it creates plan, hands off to top candidate agents (code/asset/thinking)
 - Delegate to use free limits of claude/chatgpt/etc
+- shared memory
 
 ### Containerise
 
@@ -509,6 +529,10 @@ The actual source tree may contain additional modules.
 
 - languages array in projects.yaml should not be required
 - index_path in projects.yaml should not be required
+- launch indexing blocks MCP connection, needs refactor to non blocking loading of modules
+- godfiles need splitting
+- db cleanup dead cache
+- launch reindexing already indexed files?
 
 ## Design direction
 

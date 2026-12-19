@@ -58,14 +58,18 @@ class FixtureVectorStore:
     def __init__(self, corpus):
         self.corpus = corpus
 
-    def search(self, vector, limit=10, project=None):
+    def search(self, vector, limit=10, project=None, kinds=None):
         by_name = {item["symbol_name"]: item for item in self.corpus}
         names = vector
-        return [
-            {**by_name[name], "score": 1.0 - rank * 0.01}
-            for rank, name in enumerate(names[:limit])
-            if name in by_name
-        ]
+        results = []
+        for rank, name in enumerate(names[:limit]):
+            if name not in by_name:
+                continue
+            item = by_name[name]
+            if kinds is not None and item.get("symbol_kind") not in kinds:
+                continue
+            results.append({**item, "score": 1.0 - rank * 0.01})
+        return results
 
 
 def make_chunk(symbol_name, file_path, source):

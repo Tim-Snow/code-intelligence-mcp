@@ -20,7 +20,8 @@ from pathlib import Path
 import yaml
 
 from code_intelligence.chunking.ast import extract_chunks
-from code_intelligence.discovery import discover_files
+from code_intelligence.chunking.docs import extract_doc_chunks
+from code_intelligence.discovery import DOC_LANGUAGE_SET, discover_files
 from code_intelligence.embedding import OllamaEmbedder
 from code_intelligence.retrieval.hybrid import HybridRetriever, fuse
 from code_intelligence.storage.lexical import LexicalStore
@@ -199,17 +200,23 @@ def print_weights(rows: list[dict]):
 def build_lexical_index(project: str, root: Path, database: Path) -> LexicalStore:
     store = LexicalStore(database)
     for source_file in discover_files(root):
-        store.replace_file(
-            project,
-            source_file.relative_path,
-            extract_chunks(
+        if source_file.language in DOC_LANGUAGE_SET:
+            chunks = extract_doc_chunks(
                 path=source_file.path,
                 relative_path=source_file.relative_path,
                 language=source_file.language,
                 source=source_file.path.read_bytes(),
                 project=project,
-            ),
-        )
+            )
+        else:
+            chunks = extract_chunks(
+                path=source_file.path,
+                relative_path=source_file.relative_path,
+                language=source_file.language,
+                source=source_file.path.read_bytes(),
+                project=project,
+            )
+        store.replace_file(project, source_file.relative_path, chunks)
     return store
 
 

@@ -4,7 +4,9 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from code_intelligence.chunking.ast import extract_chunks
+from code_intelligence.chunking.docs import extract_doc_chunks
 from code_intelligence.chunking.edges import extract_edges
+from code_intelligence.discovery import DOC_LANGUAGE_SET
 from code_intelligence.embedding import OllamaEmbedder
 from code_intelligence.storage.lexical import LexicalStore
 from code_intelligence.storage.qdrant import CodeVectorStore
@@ -22,17 +24,30 @@ def index_file(
 ):
     source = file_path.read_bytes()
 
-    chunks = extract_chunks(
-        path=file_path,
-        relative_path=relative_path,
-        language=language,
-        source=source,
-        project=project,
-    )
+    if language in DOC_LANGUAGE_SET:
+        # Documentation and configuration files chunk by structure
+        # (headings, top-level keys, paragraphs); they carry no symbol
+        # edges.
+        chunks = extract_doc_chunks(
+            path=file_path,
+            relative_path=relative_path,
+            language=language,
+            source=source,
+            project=project,
+        )
+        edges, imports = [], []
+    else:
+        chunks = extract_chunks(
+            path=file_path,
+            relative_path=relative_path,
+            language=language,
+            source=source,
+            project=project,
+        )
 
-    # Symbol edges are cheap and deterministic; extract them before the
-    # commit lock so the critical section only performs store writes.
-    edges, imports = extract_edges(source, language, relative_path)
+        # Symbol edges are cheap and deterministic; extract them before the
+        # commit lock so the critical section only performs store writes.
+        edges, imports = extract_edges(source, language, relative_path)
 
     # Embed before modifying either index.
     embedded = embedder.embed_chunks(chunks)

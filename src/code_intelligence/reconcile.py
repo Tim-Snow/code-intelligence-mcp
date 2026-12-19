@@ -66,12 +66,19 @@ def _records(rows) -> dict[str, Counter]:
     return grouped
 
 
-def check_project(project, root, index_path, vector_store, lexical_store):
+def check_project(
+    project,
+    root,
+    index_path,
+    vector_store,
+    lexical_store,
+    excluded_dirs: frozenset[str] = frozenset(),
+):
     """Compare stores, recorded state and sources without changing them.
 
     Returns ``(report, files, current_hashes)``.
     """
-    files = discover_files(root)
+    files = discover_files(root, excluded_dirs)
     states = lexical_store.file_states(project)
     manifest = load_manifest(Path(index_path) / MANIFEST_FILENAME)
     lexical = _records(lexical_store.file_records(project))
@@ -127,6 +134,7 @@ def reconcile_project(
     embedder,
     dimensions: int,
     on_indexed: Callable[[str, int], None] | None = None,
+    excluded_dirs: frozenset[str] = frozenset(),
 ) -> ConsistencyReport:
     """Repair the index file by file and persist metadata and manifest.
 
@@ -134,7 +142,7 @@ def reconcile_project(
     """
     index_path = Path(index_path)
     report, files, current = check_project(
-        project, root, index_path, vector_store, lexical_store
+        project, root, index_path, vector_store, lexical_store, excluded_dirs
     )
 
     if report.diverged:

@@ -118,6 +118,8 @@ Discovery excludes generated, dependency and version-control directories.
 
 Examples include `.git`, `.venv`, `node_modules`, `target`, `build`, `dist` and `vendor`.
 
+When the project root is inside a git repository, discovery also applies git's ignore rules. The batch path (`discover_files`) resolves the repository toplevel once (`git rev-parse --show-toplevel`) and lists the non-ignored paths from that toplevel (`git ls-files --cached --others --exclude-standard -z`), then filters the walk: a path — or any directory prefix of it — in that set is indexable. The single-file path (`discover_file`) asks `git check-ignore -q`. Tracked files are always indexable, even when a pattern now matches them; untracked files matching a pattern are skipped. Roots outside a repository, and any git failure or timeout, fall back to excluded-dirs filtering only.
+
 A maximum file-size limit prevents unexpectedly large files from being indexed.
 
 ## Chunking and parsing

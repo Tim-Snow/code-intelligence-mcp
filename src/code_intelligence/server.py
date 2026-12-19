@@ -31,6 +31,7 @@ from code_intelligence.watcher import ProjectWatcher
 from code_intelligence.locking import project_lock
 from code_intelligence import navigation as nav
 from code_intelligence.chunking.flow import function_flows
+from code_intelligence.chunking.docs import DOC_CHUNK_KINDS
 from code_intelligence import dataflow
 from code_intelligence import git as gitops
 from code_intelligence.git import GitError
@@ -38,6 +39,7 @@ from code_intelligence import commit_message as commitmsg
 from code_intelligence import filesystem_tools as fstools
 from code_intelligence import execution as execops
 from code_intelligence.execution import ExecutionError
+from code_intelligence.discovery import validate_excluded_dirs
 from code_intelligence.question_maintainer import QuestionMaintainer
 from code_intelligence.reconcile import reconcile_project
 
@@ -63,6 +65,7 @@ class ProjectRuntime:
     indexed_files_total: int = 0
     indexed_chunks_total: int = 0
     failed_files_total: int = 0
+    excluded_dirs: frozenset[str] = frozenset()
     index_lock: threading.RLock = field(default_factory=threading.RLock)
 
 def initialize_project_index(
@@ -75,6 +78,13 @@ def initialize_project_index(
 ) -> ProjectRuntime:
     root = Path(config["path"]).resolve()
     index_path = Path(config["index_path"]).resolve()
+    excluded_dirs = validate_excluded_dirs(config.get("excluded_dirs"))
+    if excluded_dirs:
+        logger.info(
+            "Project '%s' excludes directory(ies): %s",
+            name,
+            ", ".join(sorted(excluded_dirs)),
+        )
 
     if not root.is_dir():
         raise ValueError(f"Project directory does not exist: {root}")
@@ -119,6 +129,7 @@ def initialize_project_index(
             index_path=index_path,
             vector_store=vector_store,
             lexical_store=lexical_store,
+            excluded_dirs=excluded_dirs,
             retriever=HybridRetriever(
                 embedder=embedder,
                 vector_store=vector_store,
@@ -142,6 +153,7 @@ def initialize_project_index(
                 embedder,
                 dimensions,
                 on_indexed=on_indexed,
+                excluded_dirs=excluded_dirs,
             )
         except Exception:
             lexical_store.close()
@@ -358,8 +370,14 @@ async def reconcile_project_config(
         was_enabled = old_config.get("enabled", True)
         is_enabled = new_config.get("enabled", True)
         active = name in state.projects
+        # Exclusion changes need no rebuild: reconciliation removes files
+        # that became excluded and indexes any that became included.
+        excluded_changed = (
+            frozenset(old_config.get("excluded_dirs") or ())
+            != frozenset(new_config.get("excluded_dirs") or ())
+        )
 
-        if old_paths != new_paths and active:
+        if (old_paths != new_paths or excluded_changed) and active:
             await _unload_project(
                 state, watcher, name,
                 delete_collection=(old_paths[1] != new_paths[1]),
@@ -648,12 +666,19 @@ def search_code(
     ctx: Context[AppContext],
     project: str | None = None,
     limit: int = 10,
+    kinds: str | None = None,
 ) -> str:
-    """Search indexed source code using hybrid semantic and lexical retrieval."""
+    """Search indexed source code using hybrid semantic and lexical retrieval.
+
+    Optionally restrict results to chunk kinds with ``kinds`` — a
+    comma-separated list such as "readme,adr,api-spec" (documentation)
+    or "function,class" (code symbols).
+    """
 
     state = ctx.request_context.lifespan_context
 
     limit = max(1, min(limit, 30))
+    kind_set = _parse_kinds(kinds)
 
     with state.lock:
         try:
@@ -668,6 +693,7 @@ def search_code(
                 limit=limit,
                 candidate_limit=max(40, limit * 4),
                 lexical_weight=state.lexical_weight,
+                kinds=kind_set,
             )
 
     output = []
@@ -696,6 +722,320 @@ def search_code(
         "project": runtime.name,
         "count": len(output),
         "results": output,
+    })
+
+
+def _parse_kinds(kinds: str | None) -> set[str] | None:
+    """Parse a comma-separated kinds argument into a set, or None."""
+    if not kinds:
+        return None
+    parsed = {part.strip() for part in kinds.split(",") if part.strip()}
+    return parsed or None
+
+
+@mcp.tool()
+def search_docs(
+    query: str,
+    ctx: Context[AppContext],
+    project: str | None = None,
+    kind: str | None = None,
+    limit: int = 10,
+) -> str:
+    """Search indexed documentation and configuration content.
+
+    ``kind`` optionally restricts results to one chunk kind:
+    "readme", "api-spec", "adr", "guide" or "note".
+    """
+
+    state = ctx.request_context.lifespan_context
+
+    limit = max(1, min(limit, 30))
+
+    if kind:
+        kind_set = {kind}
+    else:
+        kind_set = set(DOC_CHUNK_KINDS)
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+
+        with runtime.index_lock:
+            results = runtime.retriever.search(
+                query=query,
+                project=runtime.name,
+                limit=limit,
+                candidate_limit=max(40, limit * 4),
+                lexical_weight=state.lexical_weight,
+                kinds=kind_set,
+            )
+
+    output = []
+
+    for result in results:
+        source = result.get("source", "")
+
+        output.append({
+            "symbol_id": result.get("symbol_id"),
+            "symbol_name": result.get("symbol_name"),
+            "symbol_kind": result.get("symbol_kind"),
+            "language": result.get("language"),
+            "file_path": result.get("file_path"),
+            "start_line": result.get("start_line"),
+            "end_line": result.get("end_line"),
+            "preview": source[:1200],
+        })
+
+    return json_result({
+        "query": query,
+        "project": runtime.name,
+        "kind": kind,
+        "count": len(output),
+        "results": output,
+    })
+
+
+@mcp.tool()
+def get_readme(
+    ctx: Context[AppContext],
+    project: str | None = None,
+) -> str:
+    """Read the project README from the indexed documentation chunks."""
+
+    state = ctx.request_context.lifespan_context
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+
+        rows = runtime.lexical_store.fetchall(
+            """
+            SELECT
+                file_path,
+                symbol_name,
+                symbol_kind,
+                start_line,
+                end_line,
+                source
+            FROM code_chunks_fts
+            WHERE project = ? AND symbol_kind = 'readme'
+            ORDER BY file_path ASC, start_line ASC
+            """,
+            (runtime.name,),
+        )
+
+    if not rows:
+        return json_result({
+            "project": runtime.name,
+            "error": "No README found in the index.",
+        })
+
+    first_file = rows[0]["file_path"]
+    sections = [dict(row) for row in rows if row["file_path"] == first_file]
+
+    content_parts = [
+        f"<!-- {section['symbol_name']} (lines {section['start_line']}-{section['end_line']}) -->\n{section['source']}"
+        for section in sections
+    ]
+
+    return json_result({
+        "project": runtime.name,
+        "file_path": first_file,
+        "sections": len(sections),
+        "content": "\n\n".join(content_parts)[:50_000],
+    })
+
+
+@mcp.tool()
+def get_config(
+    ctx: Context[AppContext],
+    project: str | None = None,
+    name: str | None = None,
+) -> str:
+    """Read a project configuration file (YAML/JSON) from the index.
+
+    Omit ``name`` to list all indexed configuration files with their
+    top-level keys. Provide ``name`` (a file path or key) to return
+    its full content.
+    """
+
+    state = ctx.request_context.lifespan_context
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+
+        rows = runtime.lexical_store.fetchall(
+            """
+            SELECT
+                file_path,
+                symbol_name,
+                symbol_kind,
+                start_line,
+                end_line,
+                source
+            FROM code_chunks_fts
+            WHERE project = ?
+                AND language IN ('yaml', 'json')
+                AND symbol_kind <> 'api-spec'
+            ORDER BY file_path ASC, start_line ASC
+            """,
+            (runtime.name,),
+        )
+
+    if not rows:
+        return json_result({
+            "project": runtime.name,
+            "error": "No configuration files found in the index.",
+        })
+
+    if name:
+        matched = [
+            row for row in rows
+            if row["file_path"] == name or row["symbol_name"].lower() == name.lower()
+        ]
+
+        if not matched:
+            matched = [row for row in rows if name in row["file_path"]]
+
+        if not matched:
+            return json_result({
+                "project": runtime.name,
+                "error": f"Configuration file or key '{name}' not found.",
+            })
+
+        return json_result({
+            "project": runtime.name,
+            "file_path": matched[0]["file_path"],
+            "key": matched[0]["symbol_name"],
+            "content": matched[0]["source"][:50_000],
+        })
+
+    files: dict[str, dict] = {}
+    for row in rows:
+        fp = row["file_path"]
+        if fp not in files:
+            files[fp] = {"file_path": fp, "keys": []}
+        files[fp]["keys"].append(row["symbol_name"])
+
+    return json_result({
+        "project": runtime.name,
+        "count": len(files),
+        "files": list(files.values()),
+    })
+
+
+@mcp.tool()
+def search_adrs(
+    query: str,
+    ctx: Context[AppContext],
+    project: str | None = None,
+    limit: int = 10,
+) -> str:
+    """Search indexed Architecture Decision Records (ADRs)."""
+
+    state = ctx.request_context.lifespan_context
+
+    limit = max(1, min(limit, 30))
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+
+        with runtime.index_lock:
+            results = runtime.retriever.search(
+                query=query,
+                project=runtime.name,
+                limit=limit,
+                candidate_limit=max(40, limit * 4),
+                lexical_weight=state.lexical_weight,
+                kinds={"adr"},
+            )
+
+    output = []
+
+    for result in results:
+        source = result.get("source", "")
+
+        output.append({
+            "symbol_id": result.get("symbol_id"),
+            "symbol_name": result.get("symbol_name"),
+            "file_path": result.get("file_path"),
+            "start_line": result.get("start_line"),
+            "end_line": result.get("end_line"),
+            "preview": source[:1200],
+        })
+
+    return json_result({
+        "query": query,
+        "project": runtime.name,
+        "count": len(output),
+        "results": output,
+    })
+
+
+@mcp.tool()
+def list_docs(
+    ctx: Context[AppContext],
+    project: str | None = None,
+    kind: str | None = None,
+    limit: int = 50,
+) -> str:
+    """List indexed documentation and configuration files.
+
+    ``kind`` optionally filters to one chunk kind: "readme", "api-spec",
+    "adr", "guide" or "note".
+    """
+
+    state = ctx.request_context.lifespan_context
+
+    limit = max(1, min(limit, 200))
+
+    if kind:
+        kind_set = {kind}
+    else:
+        kind_set = set(DOC_CHUNK_KINDS)
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result({"error": str(exc)})
+
+        placeholders = ",".join("?" for _ in kind_set)
+        params: list = [runtime.name, *sorted(kind_set)]
+
+        rows = runtime.lexical_store.fetchall(
+            f"""
+            SELECT
+                file_path,
+                symbol_kind,
+                language,
+                COUNT(*) AS chunk_count,
+                MIN(start_line) AS first_line,
+                MAX(end_line) AS last_line
+            FROM code_chunks_fts
+            WHERE project = ? AND symbol_kind IN ({placeholders})
+            GROUP BY file_path, symbol_kind, language
+            ORDER BY file_path ASC
+            LIMIT ?
+            """,
+            (*params, limit),
+        )
+
+    return json_result({
+        "project": runtime.name,
+        "kind": kind,
+        "count": len(rows),
+        "files": [dict(row) for row in rows],
     })
 
 

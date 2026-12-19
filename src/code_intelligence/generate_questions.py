@@ -17,7 +17,7 @@ from pathlib import Path
 import httpx
 import yaml
 
-from code_intelligence.discovery import LANGUAGES
+from code_intelligence.discovery import ALL_LANGUAGES
 from code_intelligence.evaluate_retrieval import (
     BASE_DIR,
     LOCAL_DIR,
@@ -69,7 +69,7 @@ POINTS_AT_CODE = re.compile(
 
 # Paths are indexed, so naming one hands keyword search the answer.
 NAMES_A_FILE = re.compile(
-    r"\w/\w+/|\b[\w-]+\.(" + "|".join(s.lstrip(".") for s in LANGUAGES) + r")\b"
+    r"\w/\w+/|\b[\w-]+\.(" + "|".join(s.lstrip(".") for s in ALL_LANGUAGES) + r")\b"
 )
 
 
@@ -161,7 +161,7 @@ def generate_cases(
         prompt = PROMPT.format(
             kind=symbol["symbol_kind"],
             topic=topic_words(symbol["file_path"]) or "none",
-            language=LANGUAGES.get(Path(symbol["file_path"]).suffix, "unknown"),
+            language=ALL_LANGUAGES.get(Path(symbol["file_path"]).suffix, "unknown"),
             source=symbol["source"][:MAX_SOURCE_CHARS],
         )
         question = clean_question(ask(prompt), symbol["symbol_name"])

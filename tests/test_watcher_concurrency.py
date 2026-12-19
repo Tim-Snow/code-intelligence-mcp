@@ -18,6 +18,7 @@ class DummyRuntime:
     def __init__(self, root):
         self.root = root
         self.index_path = root / ".index"
+        self.excluded_dirs = frozenset()
         self.vector_store = DummyStore()
         self.lexical_store = DummyStore()
         self.metrics_lock = Lock()

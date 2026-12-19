@@ -27,6 +27,7 @@ class HybridRetriever:
         limit: int = 10,
         candidate_limit: int = 40,
         lexical_weight: float = 1.0,
+        kinds: set[str] | None = None,
     ) -> list[dict]:
 
         # Generate the query embedding.
@@ -37,12 +38,14 @@ class HybridRetriever:
             vector=vector,
             limit=candidate_limit,
             project=project,
+            kinds=kinds,
         )
 
         lexical_results = self.lexical_store.search(
             query=query,
             project=project,
             limit=candidate_limit,
+            kinds=kinds,
         )
 
         return fuse(
