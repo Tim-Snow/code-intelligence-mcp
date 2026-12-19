@@ -27,6 +27,14 @@ logger = logging.getLogger("code-intelligence.reconcile")
 MANIFEST_FILENAME = "file_manifest.json"
 
 
+class IndexingStopped(Exception):
+    """Raised when reconciliation is asked to stop before it has finished.
+
+    Files already indexed are kept; files not yet reached stay pending in
+    ``file_state`` and are repaired by the next reconciliation.
+    """
+
+
 @dataclass
 class ConsistencyReport:
     """Differences between the two stores and the source tree."""
@@ -135,11 +143,21 @@ def reconcile_project(
     dimensions: int,
     on_indexed: Callable[[str, int], None] | None = None,
     excluded_dirs: frozenset[str] = frozenset(),
+    stop_check: Callable[[], None] | None = None,
+    on_progress: Callable[[int, int], None] | None = None,
 ) -> ConsistencyReport:
     """Repair the index file by file and persist metadata and manifest.
 
+    ``stop_check`` may raise ``IndexingStopped`` between files to abort an
+    in-flight reconciliation; already-indexed files are kept.
+    ``on_progress(done, total)`` is called after each repaired file.
+
     Returns the report describing what was wrong before the repair.
     """
+    def stopped():
+        if stop_check is not None:
+            stop_check()
+
     index_path = Path(index_path)
     report, files, current = check_project(
         project, root, index_path, vector_store, lexical_store, excluded_dirs
@@ -174,11 +192,18 @@ def reconcile_project(
             on_indexed(source_file.relative_path, count)
 
     for relative_path in sorted(report.orphaned):
+        stopped()
         remove_file(project, relative_path, vector_store, lexical_store)
 
+    total = len(report.stale)
+    done = 0
     for source_file in files:
         if source_file.relative_path in report.stale:
+            stopped()
             index(source_file)
+            done += 1
+            if on_progress is not None:
+                on_progress(done, total)
 
     # Safety net for differences the per-file repair cannot reach, such as
     # points without a usable file path: rebuild the whole project.
@@ -197,6 +222,7 @@ def reconcile_project(
         lexical_store.delete_project(project)
         for source_file in files:
             if source_file.relative_path in current:
+                stopped()
                 index(source_file)
 
     # Backfill or refresh edge extraction for files that need it: those that
@@ -215,6 +241,7 @@ def reconcile_project(
         for source_file in files:
             if source_file.relative_path not in edge_work:
                 continue
+            stopped()
             try:
                 update_file_edges(
                     project,
