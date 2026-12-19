@@ -551,10 +551,8 @@ The actual source tree may contain additional modules.
 
 - languages array in projects.yaml should not be required
 - index_path in projects.yaml should not be required
-- launch indexing blocks MCP connection, needs refactor to non blocking loading of modules
 - godfiles need splitting
 - db cleanup dead cache
-- launch reindexing already indexed files?
 
 ## Design direction
 
