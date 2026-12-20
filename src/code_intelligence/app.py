@@ -59,6 +59,7 @@ class AppContext:
     watcher: ProjectWatcher | None = None
     lexical_weight: float = 1.0
     git_timeout: int = gitops.DEFAULT_TIMEOUT
+    git_write_enabled: bool = False
     execution_timeout: int = execops.DEFAULT_TIMEOUT
     db_timeout: int = databaseops.DEFAULT_TIMEOUT
     db_max_query_rows: int = databaseops.DEFAULT_MAX_QUERY_ROWS

@@ -338,6 +338,135 @@ async def git_branch_context(
     })
 
 
+_WRITE_DISABLED = (
+    "Write-side git operations are disabled; set git.write.enabled: true "
+    "in config/indexing.yaml and restart the server."
+)
+
+
+def _write_gate(state: AppContext) -> dict | None:
+    """Return the disabled-operation error payload, or None when enabled."""
+    if not getattr(state, "git_write_enabled", False):
+        return {"error": _WRITE_DISABLED}
+    return None
+
+
+@register
+async def git_stage(
+    ctx: Context[AppContext],
+    paths: list[str] | None = None,
+    all: bool = False,
+    project: str | None = None,
+) -> str:
+    """Stage files into the index and report the resulting status.
+
+    Requires either ``paths`` (relative to the project root) or
+    ``all: true`` (stage every change, including tracked deletions).
+    Disabled unless ``git.write.enabled`` is set in ``indexing.yaml``.
+    ``files`` mirrors ``git_status`` output so the staged state can be
+    verified before committing.
+    """
+
+    state = ctx.request_context.lifespan_context
+    disabled = _write_gate(state)
+    if disabled:
+        return json_result(disabled)
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        try:
+            result = await asyncio.to_thread(
+                gitops.stage,
+                runtime.root,
+                paths=paths,
+                all=all,
+                timeout=state.git_timeout,
+            )
+        except GitError as exc:
+            return json_result({"error": str(exc), "project": runtime.name})
+
+    return json_result({"project": runtime.name, **result})
+
+
+@register
+async def git_commit(
+    ctx: Context[AppContext],
+    message: str,
+    project: str | None = None,
+) -> str:
+    """Commit the staged changes with ``message``.
+
+    Refuses when nothing is staged; unstaged and untracked changes are
+    left untouched. Returns the new commit's summary (hash, author, date,
+    message, per-file statistics). Disabled unless ``git.write.enabled``
+    is set in ``indexing.yaml``.
+    """
+
+    state = ctx.request_context.lifespan_context
+    disabled = _write_gate(state)
+    if disabled:
+        return json_result(disabled)
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        try:
+            result = await asyncio.to_thread(
+                gitops.commit,
+                runtime.root,
+                message,
+                timeout=state.git_timeout,
+            )
+        except GitError as exc:
+            return json_result({"error": str(exc), "project": runtime.name})
+
+    return json_result({"project": runtime.name, **result})
+
+
+@register
+async def git_checkout(
+    ctx: Context[AppContext],
+    ref: str,
+    create: bool = False,
+    project: str | None = None,
+) -> str:
+    """Switch branches; ``create: true`` creates a new branch at HEAD.
+
+    ``ref`` must be an existing branch or revision unless ``create`` is
+    set. Returns the new current branch and HEAD commit; the filesystem
+    watcher reconciles the index with the new worktree contents. Disabled
+    unless ``git.write.enabled`` is set in ``indexing.yaml``.
+    """
+
+    state = ctx.request_context.lifespan_context
+    disabled = _write_gate(state)
+    if disabled:
+        return json_result(disabled)
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        try:
+            result = await asyncio.to_thread(
+                gitops.checkout,
+                runtime.root,
+                ref,
+                create=create,
+                timeout=state.git_timeout,
+            )
+        except GitError as exc:
+            return json_result({"error": str(exc), "project": runtime.name})
+
+    return json_result({"project": runtime.name, **result})
+
+
 @register
 async def generate_conventional_commit_message(
     ctx: Context[AppContext],

@@ -1,9 +1,12 @@
-"""Read-only git intelligence queries over a project's repository.
+"""Git intelligence queries over a project's repository.
 
 Every query runs the ``git`` binary in a subprocess constrained to the
-project root. Only a fixed set of read-only subcommands is ever invoked
-and user-supplied refs and paths are validated before use, so no
-arbitrary git arguments or shell strings can reach the process.
+project root. Only a fixed set of subcommands is ever invoked and
+user-supplied refs and paths are validated before use, so no arbitrary
+git arguments or shell strings can reach the process. The read-only
+queries are always available; the write operations (``stage``, ``commit``,
+``checkout``) are exposed to MCP callers only when ``git.write.enabled``
+is set in ``indexing.yaml``.
 """
 
 from __future__ import annotations
@@ -593,3 +596,74 @@ def _recent_commits(
         )
     total = int(_git(root, ["rev-list", "--count", "HEAD"], timeout=timeout).strip() or "0")
     return commits, total
+
+
+def stage(
+    root: Path,
+    paths: list[str] | None = None,
+    all: bool = False,
+    *,
+    timeout: int = DEFAULT_TIMEOUT,
+) -> dict:
+    """Stage files into the index and report the resulting status.
+
+    Requires either an explicit ``paths`` list or ``all=True`` (stage every
+    change in the repository, including deletions of tracked files).
+    """
+    validated = [validate_relative_path(path) for path in (paths or [])]
+    if not validated and not all:
+        raise GitError("Provide paths to stage, or set all=True.")
+    args = ["add"]
+    if all:
+        args.append("-A")
+    else:
+        args.extend(["--", *validated])
+    _git(root, args, timeout=timeout)
+    return status(root, limit=1000, timeout=timeout)
+
+
+def commit(
+    root: Path,
+    message: str,
+    *,
+    timeout: int = DEFAULT_TIMEOUT,
+) -> dict:
+    """Commit the staged changes with ``message``.
+
+    Refuses to commit when nothing is staged. Returns the new commit's
+    summary; unstaged and untracked changes are left untouched.
+    """
+    message = str(message)
+    if not message.strip():
+        raise GitError("Commit message must not be empty.")
+    returncode, _, _ = _run_git(
+        root, ["diff", "--cached", "--quiet"], timeout=timeout
+    )
+    if returncode == 0:
+        raise GitError("No staged changes; stage files first with git_stage.")
+    _git(root, ["commit", "-m", message], timeout=timeout)
+    return commit_summary(root, revision="HEAD", timeout=timeout)
+
+
+def checkout(
+    root: Path,
+    ref: str,
+    create: bool = False,
+    *,
+    timeout: int = DEFAULT_TIMEOUT,
+) -> dict:
+    """Switch branches: ``ref`` must exist unless ``create`` is set.
+
+    Returns the new current branch and its HEAD commit. The filesystem
+    watcher reconciles the index with the new worktree contents.
+    """
+    ref = str(ref).strip()
+    if not ref or ref.startswith("-"):
+        raise GitError(f"Invalid branch or revision: {ref!r}")
+    if create:
+        _git(root, ["switch", "-c", ref], timeout=timeout)
+    else:
+        validate_ref(root, ref, timeout=timeout)
+        _git(root, ["switch", ref], timeout=timeout)
+    head = _git(root, ["rev-parse", "HEAD"], timeout=timeout).strip()
+    return {"branch": ref, "commit": head}

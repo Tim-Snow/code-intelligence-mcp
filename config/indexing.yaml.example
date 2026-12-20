@@ -48,6 +48,10 @@ qdrant:
 # Optional: git tool limits (git_status, git_diff, ...).
 # git:
 #   timeout: 30            # seconds per git invocation
+#   # Opt in to the write-side git tools (git_stage, git_commit,
+#   # git_checkout). Off by default; the read-only tools are unaffected.
+#   write:
+#     enabled: false
 
 # Optional: chat model for the generate_conventional_commit_message tool. It reads the diff
 # and writes the Conventional Commits message. Without a model, with an

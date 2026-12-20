@@ -279,9 +279,10 @@ These are best-effort heuristics: import-path matching and symbol resolution are
 
 ## Git intelligence
 
-`git.py` implements the seven read-only git tools (`git_status`, `git_diff`, `git_log`, `git_blame`, `git_changed_files`, `git_commit_summary`, `git_branch_context`) as subprocess calls to the system `git` binary, one function per tool taking the project root.
+`git.py` implements the ten git tools (`git_status`, `git_diff`, `git_log`, `git_blame`, `git_changed_files`, `git_commit_summary`, `git_branch_context`, `git_stage`, `git_commit`, `git_checkout`) as subprocess calls to the system `git` binary, one function per tool taking the project root.
 
-- Argument lists only — never a shell — and only a fixed allowlist of read-only subcommands (`status`, `diff`, `log`, `blame`, `branch`, `for-each-ref`, `show`, `rev-parse`). There is no free-form git invocation path.
+- Argument lists only — never a shell — and only a fixed allowlist of subcommands (`status`, `diff`, `log`, `blame`, `branch`, `for-each-ref`, `show`, `rev-parse`; write tools add `add`, `commit` and `switch`). There is no free-form git invocation path.
+- The three write tools (`git_stage`, `git_commit`, `git_checkout`) are off by default and enabled with `git.write.enabled: true` under the optional `git:` section of `indexing.yaml`; handlers refuse with an explanatory error while disabled. `commit` checks `git diff --cached --quiet` first and refuses when nothing is staged; `checkout` validates the ref (creating a branch skips validation) and leaves index reconciliation to the watcher, which sees the changed worktree files as filesystem events.
 - Refs are validated with `git rev-parse --verify --quiet <ref>^{commit}` and file paths must be relative without `..`, keeping every invocation constrained to the project root.
 - Every run is bounded by a timeout (default 30 s, configurable via the optional `git:` section of `indexing.yaml`); exceeding it raises `GitError` rather than returning partial data, and result payloads carry `truncated` flags where bounded lists are sliced by their `limit` parameter.
 - The MCP handlers run the blocking calls via `asyncio.to_thread` while holding the application lock, matching the other tool conventions.
@@ -322,7 +323,7 @@ After a successful write, the handler reindexes the file through the shared `ind
 
 ## MCP tool results
 
-Every MCP tool handler lives in `code_intelligence/tools/` (one module per domain: search, docs, adr, symbols, filesystem, git, database, diagnostics, graph, flow, reports) and is annotated `-> str`, returning a JSON string built by `json_result`. All 66 tools are registered as **unstructured** tools: `@mcp.tool(structured_output=False)`.
+Every MCP tool handler lives in `code_intelligence/tools/` (one module per domain: search, docs, adr, symbols, filesystem, git, database, diagnostics, graph, flow, reports) and is annotated `-> str`, returning a JSON string built by `json_result`. All 72 tools are registered as **unstructured** tools: `@mcp.tool(structured_output=False)`.
 
 This is deliberate, and it removes a redundant double copy on the wire. The `mcp` SDK's `func_metadata` auto-detects structured output from the `-> str` return annotation: it synthesises a `{"result": str}` output model, so `convert_result` would validate the string against that model and emit it in *both* `content` (a `TextContent` holding the JSON string) and `structuredContent` (the same string nested under `result`) — plus an `outputSchema` that only ever wrapped a string. Passing `structured_output=False` makes `func_metadata` return a `FuncMetadata` with no `output_model`/`output_schema`, so `convert_result` returns `CallToolResult(content=...)` only — no `structuredContent` key and no advertised `outputSchema`. The JSON payload clients read in `content` is unchanged; only the redundant structured echo and the meaningless output schema are dropped.
 

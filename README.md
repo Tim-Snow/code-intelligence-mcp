@@ -194,6 +194,7 @@ qdrant:
 | `server.allowed_hosts` | Host headers accepted by DNS rebinding protection (default `localhost:<port>` and `127.0.0.1:<port>`; add the LAN address clients use). |
 | `server.allowed_origins` | Origin headers accepted in addition to allowed hosts (default none). |
 | `git.timeout` | Timeout in seconds per git tool invocation (default 30). |
+| `git.write.enabled` | Enables the write-side git tools (`git_stage`, `git_commit`, `git_checkout`); default `false`. The read-only git tools are unaffected. |
 | `commit_message.model` | Ollama chat model that reads the diff and writes the Conventional Commits message for `generate_conventional_commit_message`; unset or unreachable falls back to the built-in heuristic (named in `fallback_reason`). |
 | `commit_message.base_url` | Ollama endpoint for commit message drafting (default `http://localhost:11434`). |
 | `commit_message.timeout` | Request timeout in seconds for commit message drafting (default 60). |
@@ -273,7 +274,7 @@ Read-only navigation over the precomputed symbol-edge index (best-effort; treat 
 
 ### Git intelligence
 
-Read-only inspection of the project's git repository (requires git on `PATH` and a repository at the project root):
+Inspection of the project's git repository (requires git on `PATH` and a repository at the project root), plus opt-in write operations:
 
 | Tool | Purpose |
 | --- | --- |
@@ -285,8 +286,11 @@ Read-only inspection of the project's git repository (requires git on `PATH` and
 | `git_commit_summary` | One commit: subject, body, author, date and file-level change statistics. |
 | `git_branch_context` | Current branch, upstream and ahead/behind, all branches, recent commits. |
 | `generate_conventional_commit_message` | Draft a Conventional Commits message from staged, unstaged or base changes (LLM-drafted, heuristic fallback); nothing is committed. |
+| `git_stage` | Stage files (`paths` list, or `all: true` for every change) and report the resulting status. Disabled unless `git.write.enabled` is set. |
+| `git_commit` | Commit the staged changes with a message and return the commit summary; unstaged and untracked changes are untouched. Disabled unless `git.write.enabled` is set. |
+| `git_checkout` | Switch branches (`create: true` creates a new one at HEAD); the watcher reconciles the index afterwards. Disabled unless `git.write.enabled` is set. |
 
-All refs and paths are validated, output is bounded, and each invocation runs under a fixed timeout (configurable via the `git:` section of `indexing.yaml`).
+All refs and paths are validated, output is bounded, and each invocation runs under a fixed timeout (configurable via the `git:` section of `indexing.yaml`). The three write tools are off by default; enable them with `git.write.enabled: true` under the same section and restart the server.
 
 ### Test and build execution
 
@@ -537,7 +541,6 @@ The actual source tree may contain additional modules.
 
 ### MCP tools
 
-- Optional write-side git operations (stage, commit, checkout) behind configuration; the git tools are read-only, so commits fall back to the client's shell.
 - Configurable scan caps for `search_text` and `db_search_sql` (currently fixed at 2000 files).
 
 ### Analysis quality

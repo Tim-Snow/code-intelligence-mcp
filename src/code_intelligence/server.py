@@ -120,6 +120,9 @@ from code_intelligence.tools.git import (  # noqa: E402,F401
     git_changed_files,
     git_commit_summary,
     git_branch_context,
+    git_stage,
+    git_commit,
+    git_checkout,
     generate_conventional_commit_message,
 )
 

@@ -476,6 +476,9 @@ async def app_lifespan(
 
     git_settings = indexing.get("git") or {}
     git_timeout = int(git_settings.get("timeout", gitops.DEFAULT_TIMEOUT))
+    git_write_enabled = bool(
+        (git_settings.get("write") or {}).get("enabled", False)
+    )
 
     execution_settings = indexing.get("execution") or {}
     execution_timeout = int(
@@ -596,6 +599,7 @@ async def app_lifespan(
                 (indexing.get("retrieval") or {}).get("lexical_weight", 1.0)
             ),
             git_timeout=git_timeout,
+            git_write_enabled=git_write_enabled,
             execution_timeout=execution_timeout,
             db_timeout=db_timeout,
             db_max_query_rows=db_max_query_rows,
