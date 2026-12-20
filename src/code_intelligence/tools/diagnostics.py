@@ -51,8 +51,16 @@ def index_status(
             watcher_status = (
                 state.watcher.status(runtime.name) if state.watcher else None
             )
+            metadata_chunk_count = (
+                metadata.get("chunk_count") if metadata else None
+            )
+            metadata_matches = (
+                metadata_chunk_count is None
+                or metadata_chunk_count == vector_count
+            )
+            counts_match = vector_count == lexical_count and metadata_matches
             degraded = (
-                vector_count != lexical_count
+                not counts_match
                 or unsynced_files > 0
                 or metrics["state"] == "error"
                 or metrics["last_error"] is not None
@@ -66,7 +74,8 @@ def index_status(
                 "vector_count": vector_count,
                 "lexical_count": lexical_count,
                 "edge_count": edge_count,
-                "counts_match": vector_count == lexical_count,
+                "counts_match": counts_match,
+                "metadata_matches": metadata_matches,
                 "unsynced_files": unsynced_files,
                 "health": "degraded" if degraded else "healthy",
                 "metadata": metadata,

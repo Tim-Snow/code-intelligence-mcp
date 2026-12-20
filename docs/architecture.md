@@ -219,7 +219,7 @@ A failure between the two writes can leave them inconsistent. Recovery relies on
 
 The watcher retries failed operations with bounded exponential backoff. After it gives up, the file stays pending (if a store write had started) and is repaired at the next reconciliation. A single file that fails during startup reconciliation still fails startup.
 
-`index_status` reports counts, `counts_match`, `unsynced_files`, recent success/error metrics and watcher queue counts. It does not run the full comparison; use `index_project --verify`.
+`index_status` reports counts, `counts_match` (vector and lexical counts plus the persisted metadata `chunk_count`), `metadata_matches`, `unsynced_files`, recent success/error metrics and watcher queue counts. It does not run the full comparison; use `index_project --verify`.
 
 ## Hybrid retrieval
 
