@@ -27,6 +27,11 @@ DEFAULT_MAX_QUERY_ROWS = 200
 DB_EXTENSIONS = {".db", ".sqlite", ".sqlite3", ".db3"}
 _SQLITE_MAGIC = b"SQLite format 3\x00"
 
+#: Display name of the project's own lexical index store. The file lives in
+#: the index directory (outside the project root), so it is not discovered
+#: by the walk; it is offered as a synthetic entry marked ``index_store``.
+INDEX_DATABASE_NAME = "lexical.db"
+
 MAX_DISCOVERED = 500
 MAX_TABLES = 200
 MAX_VIEWS = 200
@@ -108,6 +113,31 @@ def _is_sqlite_file(path: Path) -> bool:
             return handle.read(len(_SQLITE_MAGIC)) == _SQLITE_MAGIC
     except OSError:
         return False
+
+
+def _index_lexical_path(index_path: Path | None) -> Path | None:
+    """Path of the project's own lexical index database, or None."""
+    if index_path is None:
+        return None
+    candidate = Path(index_path) / INDEX_DATABASE_NAME
+    return candidate if candidate.is_file() else None
+
+
+def _display_path(root: Path, path: Path, index_path: Path | None) -> str:
+    """Report a database path relative to the root.
+
+    The index lexical store lives outside the root and is reported under
+    its stable synthetic name instead.
+    """
+    idx = _index_lexical_path(index_path)
+    if idx is not None and path == idx:
+        return INDEX_DATABASE_NAME
+    try:
+        return path.relative_to(Path(root).resolve()).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
 def discover_databases(
     root: Path,
     excluded_dirs: frozenset[str] = frozenset(),
@@ -116,9 +146,12 @@ def discover_databases(
     """List SQLite database files under the project root.
 
     Returns ``{"databases": [...], "truncated": bool}`` where each entry
-    carries ``path`` (relative to the root) and ``size_bytes``. Files with a
-    database extension that do not carry the SQLite magic header are
-    ignored, as are files under the project's index directory.
+    carries ``path`` (relative to the root), ``size_bytes`` and
+    ``index_store``. Files with a database extension that do not carry the
+    SQLite magic header are ignored, as are files under the project's index
+    directory. The index's own ``lexical.db`` is appended as a synthetic
+    entry (``path`` ``lexical.db``, ``index_store`` true) when it exists,
+    after the discovered files and subject to the same discovery cap.
     """
     databases: list[dict] = []
     truncated = False
@@ -140,6 +173,21 @@ def discover_databases(
             {
                 "path": path.relative_to(Path(root).resolve()).as_posix(),
                 "size_bytes": size,
+                "index_store": False,
+            }
+        )
+
+    idx = _index_lexical_path(index_path)
+    if idx is not None and len(databases) < MAX_DISCOVERED:
+        try:
+            size = idx.stat().st_size
+        except OSError:
+            size = None
+        databases.append(
+            {
+                "path": INDEX_DATABASE_NAME,
+                "size_bytes": size,
+                "index_store": True,
             }
         )
     return {"databases": databases, "truncated": truncated}
@@ -153,9 +201,11 @@ def resolve_database(
 ) -> Path:
     """Resolve the ``database`` argument to one discovered file path.
 
-    With ``database`` set it must match a discovered relative path exactly;
-    otherwise the single discovered database is used. Ambiguity and missing
-    matches raise :class:`DatabaseError` naming the available candidates.
+    With ``database`` set it must match a discovered relative path exactly
+    (the index lexical store is matched by its synthetic name
+    ``lexical.db``); otherwise the single discovered database is used.
+    Ambiguity and missing matches raise :class:`DatabaseError` naming the
+    available candidates.
     """
     found = discover_databases(root, excluded_dirs, index_path)["databases"]
     if not found:
@@ -163,11 +213,18 @@ def resolve_database(
             "No SQLite database files found under the project root "
             "(looked for .db, .sqlite, .sqlite3 and .db3 files with a SQLite header)."
         )
+    idx = _index_lexical_path(index_path)
+
+    def _abs(entry: dict) -> Path:
+        if entry.get("index_store") and idx is not None:
+            return idx
+        return Path(root).resolve() / entry["path"]
+
     if database:
         requested = Path(str(database).replace("\\", "/")).as_posix()
         for entry in found:
             if entry["path"] == requested:
-                return Path(root).resolve() / entry["path"]
+                return _abs(entry)
         available = ", ".join(entry["path"] for entry in found)
         raise DatabaseError(
             f"Unknown database '{database}'. Available databases: {available}"
@@ -177,7 +234,7 @@ def resolve_database(
         raise DatabaseError(
             f"Project has multiple databases; specify one. Available: {available}"
         )
-    return Path(root).resolve() / found[0]["path"]
+    return _abs(found[0])
 
 
 def _connect(path: Path, timeout: int) -> sqlite3.Connection:
@@ -246,7 +303,7 @@ def inspect_schema(
         views = [row[0] for row in view_rows[:MAX_VIEWS]]
 
         return {
-            "database": path.relative_to(Path(root).resolve()).as_posix(),
+            "database": _display_path(root, path, index_path),
             "tables": tables,
             "views": views,
             "truncated": tables_truncated or views_truncated,
@@ -290,7 +347,7 @@ def relationships(
             if truncated:
                 break
         return {
-            "database": path.relative_to(Path(root).resolve()).as_posix(),
+            "database": _display_path(root, path, index_path),
             "relationships": found,
             "truncated": truncated,
         }
@@ -558,7 +615,7 @@ def run_query(
         truncated = len(rows_raw) > cap
         rows = [[_json_safe(cell) for cell in row] for row in rows_raw[:cap]]
         return {
-            "database": path.relative_to(Path(root).resolve()).as_posix(),
+            "database": _display_path(root, path, index_path),
             "columns": columns,
             "rows": rows,
             "row_count": len(rows),
@@ -593,7 +650,7 @@ def explain_query(
             for row in rows[:MAX_QUERY_PLAN_ROWS]
         ]
         return {
-            "database": path.relative_to(Path(root).resolve()).as_posix(),
+            "database": _display_path(root, path, index_path),
             "plan": plan,
             "truncated": truncated,
         }

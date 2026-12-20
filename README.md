@@ -304,11 +304,11 @@ The runner is detected from the project-root manifest (Cargo.toml, go.mod, Pytho
 
 ### Database intelligence
 
-Read-only inspection of SQLite database files discovered under the project root (`.db`, `.sqlite`, `.sqlite3`, `.db3` with a SQLite header; excluded directories and the project's index directory are skipped). No external database server or driver is required:
+Read-only inspection of SQLite database files discovered under the project root (`.db`, `.sqlite`, `.sqlite3`, `.db3` with a SQLite header; excluded directories and the project's index directory are skipped). The project's own index `lexical.db` is also offered, as a synthetic entry (`path` `lexical.db`, `index_store: true`), so the server's lexical store is queryable like any other database. No external database server or driver is required:
 
 | Tool | Purpose |
 | --- | --- |
-| `db_list_databases` | List discovered SQLite database files (paged), with sizes. |
+| `db_list_databases` | List discovered SQLite database files (paged), with sizes, plus the project's own index `lexical.db` (`index_store: true`). |
 | `db_inspect_schema` | Inspect tables with columns, indexes and primary keys, plus views. `database` selects one file; with several databases and no `database`, the available candidates are listed. |
 | `db_relationships` | Foreign-key relationships between tables, with ON UPDATE/ON DELETE actions. |
 | `db_migrations` | Migration scripts found by convention (`migrations`/`alembic` directories, Flyway `V<n>__*.sql`, numbered `NNN_name.sql`, `*.up.sql`/`*.down.sql` pairs), each with a best-effort framework label (paged). |
@@ -530,7 +530,6 @@ The actual source tree may contain additional modules.
 
 ### MCP tools
 
-- Visibility into the server's own lexical store via the `db_*` tools; the index SQLite file lives outside project roots, so it is not discoverable.
 - Optional write-side git operations (stage, commit, checkout) behind configuration; the git tools are read-only, so commits fall back to the client's shell.
 - Configurable scan caps for `search_text` and `db_search_sql` (currently fixed at 2000 files).
 

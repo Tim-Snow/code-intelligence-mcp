@@ -125,13 +125,17 @@ def _call(handler, state, **kwargs) -> dict:
 
 def test_discover_databases(project):
     result = dbops.discover_databases(project.root, index_path=project.index_path)
-    assert [entry["path"] for entry in result["databases"]] == ["data/app.db"]
+    assert [entry["path"] for entry in result["databases"]] == ["data/app.db", "lexical.db"]
     assert result["databases"][0]["size_bytes"] > 0
+    assert result["databases"][0]["index_store"] is False
+    assert result["databases"][1]["index_store"] is True
     assert result["truncated"] is False
 
 
 def test_inspect_schema(project):
-    result = dbops.inspect_schema(project.root, index_path=project.index_path)
+    result = dbops.inspect_schema(
+        project.root, "data/app.db", index_path=project.index_path
+    )
     tables = {table["name"]: table for table in result["tables"]}
     assert set(tables) == {"users", "orders"}
     assert [column["name"] for column in tables["users"]["columns"]] == ["id", "name"]
@@ -143,7 +147,9 @@ def test_inspect_schema(project):
 
 
 def test_relationships(project):
-    result = dbops.relationships(project.root, index_path=project.index_path)
+    result = dbops.relationships(
+        project.root, "data/app.db", index_path=project.index_path
+    )
     assert result["relationships"] == [
         {
             "table": "orders",
@@ -190,7 +196,10 @@ def test_search_sql_empty_query(project):
 
 def test_run_query_read_only(project):
     result = dbops.run_query(
-        project.root, "SELECT name FROM users ORDER BY name", index_path=project.index_path
+        project.root,
+        "SELECT name FROM users ORDER BY name",
+        database="data/app.db",
+        index_path=project.index_path,
     )
     assert result["columns"] == ["name"]
     assert result["rows"] == [["alice"], ["bob"]]
@@ -202,6 +211,7 @@ def test_run_query_row_cap(project):
     result = dbops.run_query(
         project.root,
         "SELECT id FROM users ORDER BY id",
+        database="data/app.db",
         max_rows=1,
         index_path=project.index_path,
     )
@@ -222,7 +232,10 @@ def test_run_query_rejects_writes(project):
 
 def test_run_query_trailing_semicolon(project):
     result = dbops.run_query(
-        project.root, "SELECT COUNT(*) FROM users;", index_path=project.index_path
+        project.root,
+        "SELECT COUNT(*) FROM users;",
+        database="data/app.db",
+        index_path=project.index_path,
     )
     assert result["rows"] == [[2]]
 
@@ -231,6 +244,7 @@ def test_explain_query(project):
     result = dbops.explain_query(
         project.root,
         "SELECT * FROM orders WHERE user_id = 1",
+        database="data/app.db",
         index_path=project.index_path,
     )
     details = " ".join(row["detail"] for row in result["plan"])
@@ -267,8 +281,9 @@ def test_handler_db_list_databases_paged(project):
         server_db_list_databases, _state(project), limit=1, offset=0
     )
     assert payload["count"] == 1
-    assert payload["total_available"] == 1
-    assert payload["truncated"] is False
+    assert payload["total_available"] == 2
+    # A second database exists beyond the page, so the page is truncated.
+    assert payload["truncated"] is True
     assert payload["databases"][0]["path"] == "data/app.db"
 
 
@@ -290,14 +305,18 @@ def test_handler_db_search_sql_paged(project):
 
 
 def test_handler_db_inspect_schema(project):
-    payload = _call(server_db_inspect_schema, _state(project))
+    payload = _call(
+        server_db_inspect_schema, _state(project), database="data/app.db"
+    )
     assert payload["project"] == "proj"
     assert payload["database"] == "data/app.db"
     assert {table["name"] for table in payload["tables"]} == {"users", "orders"}
 
 
 def test_handler_db_relationships(project):
-    payload = _call(server_db_relationships, _state(project))
+    payload = _call(
+        server_db_relationships, _state(project), database="data/app.db"
+    )
     assert payload["relationships"][0]["references_table"] == "users"
 
 
@@ -306,6 +325,7 @@ def test_handler_db_explain(project):
         server_db_explain,
         _state(project),
         sql="SELECT * FROM orders WHERE user_id = 1",
+        database="data/app.db",
     )
     assert payload["plan"]
     assert "detail" in payload["plan"][0]
