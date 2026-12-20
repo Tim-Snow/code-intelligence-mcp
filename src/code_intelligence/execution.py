@@ -4,7 +4,7 @@ Runner commands are selected from a fixed set of templates based on the
 manifests present at the project root (``Cargo.toml``, ``go.mod``, Python
 markers, ``package.json``, ``pom.xml``, ``build.gradle``). Commands run in
 a subprocess constrained to the project root with a hard timeout (the whole
-process group is killed) and bounded captured output. Only a relative file
+process group is killed) and full captured output. Only a relative file
 path or test-name fragment can be supplied by the caller, so no shell
 strings or arbitrary arguments can reach the process.
 """
@@ -26,7 +26,6 @@ from pathlib import Path
 from code_intelligence.discovery import EXCLUDED_DIRS
 
 DEFAULT_TIMEOUT = 600
-DEFAULT_MAX_OUTPUT_BYTES = 100_000
 
 MAX_FAILURE_DETAILS_CHARS = 2000
 MAX_FAILURES = 100
@@ -113,10 +112,6 @@ def validate_file_path(path: str) -> str:
     if not posix or posix == ".":
         raise ExecutionError("File path must not be empty.")
     return posix
-
-
-def _bound(text: str, max_chars: int) -> tuple[str, bool]:
-    return (text[:max_chars], len(text) > max_chars)
 
 
 def _run(
@@ -269,22 +264,19 @@ def _execute(
     *,
     runner: Runner,
     timeout: int,
-    max_output_bytes: int,
 ) -> dict:
     started = time.monotonic()
     returncode, stdout, stderr = _run(root, cmd, timeout=timeout)
     duration = time.monotonic() - started
-    stdout_b, t1 = _bound(stdout, max_output_bytes)
-    stderr_b, t2 = _bound(stderr, max_output_bytes)
     return {
         "runner": runner.kind,
         "command": cmd,
         "exit_code": returncode,
         "success": returncode == 0,
         "duration_s": round(duration, 2),
-        "stdout": stdout_b,
-        "stderr": stderr_b,
-        "truncated": t1 or t2,
+        "stdout": stdout,
+        "stderr": stderr,
+        "truncated": False,
     }
 
 
@@ -293,7 +285,6 @@ def run_tests(
     *,
     file_path: str | None = None,
     timeout: int = DEFAULT_TIMEOUT,
-    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> dict:
     """Run the project's test suite, optionally scoped to one file."""
     runner = _require_runner(root)
@@ -302,23 +293,18 @@ def run_tests(
         if not (root / file_path).is_file():
             raise ExecutionError(f"File not found in project: {file_path}")
     cmd = _test_command(root, runner, file_path)
-    return _execute(
-        root, cmd, runner=runner, timeout=timeout, max_output_bytes=max_output_bytes
-    )
+    return _execute(root, cmd, runner=runner, timeout=timeout)
 
 
 def run_build(
     root: Path,
     *,
     timeout: int = DEFAULT_TIMEOUT,
-    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> dict:
     """Compile/build the project without running its tests."""
     runner = _require_runner(root)
     cmd = _build_command(root, runner)
-    return _execute(
-        root, cmd, runner=runner, timeout=timeout, max_output_bytes=max_output_bytes
-    )
+    return _execute(root, cmd, runner=runner, timeout=timeout)
 
 
 # --- Failure parsers (pure, unit-testable) ---------------------------------
@@ -631,7 +617,6 @@ def get_test_failures(
     *,
     file_path: str | None = None,
     timeout: int = DEFAULT_TIMEOUT,
-    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> dict:
     """Run the tests and parse failing tests into structured entries.
 
@@ -651,10 +636,7 @@ def get_test_failures(
         os.close(report_fd)
         cmd = [*cmd, "--junitxml", report_path]
         try:
-            result = _execute(
-                root, cmd, runner=runner, timeout=timeout,
-                max_output_bytes=max_output_bytes,
-            )
+            result = _execute(root, cmd, runner=runner, timeout=timeout)
             try:
                 summary, failures = parse_junit(
                     Path(report_path).read_text(encoding="utf-8")
@@ -670,16 +652,10 @@ def get_test_failures(
         directory = str(Path(file_path).parent) if file_path else ""
         cmd = ["go", "test", "-count", "1", "-json"]
         cmd.append(directory if directory else "./...")
-        result = _execute(
-            root, cmd, runner=runner, timeout=timeout,
-            max_output_bytes=max_output_bytes,
-        )
+        result = _execute(root, cmd, runner=runner, timeout=timeout)
         summary, failures = parse_go_json(result["stdout"] + result["stderr"])
     else:
-        result = run_tests(
-            root, file_path=file_path, timeout=timeout,
-            max_output_bytes=max_output_bytes,
-        )
+        result = run_tests(root, file_path=file_path, timeout=timeout)
         combined = (
             result["stdout"]
             + (("\n" if result["stdout"] and result["stderr"] else "")
@@ -696,8 +672,8 @@ def get_test_failures(
         "summary": summary,
         "failure_count": len(failures),
         "failures": failures,
-        "output": (result["stdout"] + "\n" + result["stderr"])[:max_output_bytes],
-        "truncated": result["truncated"],
+        "output": result["stdout"] + "\n" + result["stderr"],
+        "truncated": False,
     }
 
 
@@ -714,7 +690,6 @@ def get_coverage(
     *,
     file_path: str | None = None,
     timeout: int = DEFAULT_TIMEOUT,
-    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> dict:
     """Run the tests under ``coverage`` and report per-file coverage.
 
@@ -756,13 +731,10 @@ def get_coverage(
     json_fd, json_out = tempfile.mkstemp(suffix=".json")
     os.close(json_fd)
     try:
-        run_result = _execute(
-            root, run_cmd, runner=runner, timeout=timeout,
-            max_output_bytes=max_output_bytes,
-        )
+        run_result = _execute(root, run_cmd, runner=runner, timeout=timeout)
         json_result = _execute(
             root, [*prefix, "-m", "coverage", "json", "-o", json_out],
-            runner=runner, timeout=timeout, max_output_bytes=max_output_bytes,
+            runner=runner, timeout=timeout,
         )
         data = json.loads(Path(json_out).read_text(encoding="utf-8"))
     finally:
@@ -822,6 +794,6 @@ def get_coverage(
             + (("\n" if run_result["stdout"] or run_result["stderr"] else "")
             )
             + (json_result["stdout"] + json_result["stderr"])
-        )[:max_output_bytes],
-        "truncated": run_result["truncated"] or json_result["truncated"],
+        ),
+        "truncated": False,
     }

@@ -174,7 +174,6 @@ class AppContext:
     lexical_weight: float = 1.0
     git_timeout: int = gitops.DEFAULT_TIMEOUT
     execution_timeout: int = execops.DEFAULT_TIMEOUT
-    execution_max_output_bytes: int = execops.DEFAULT_MAX_OUTPUT_BYTES
     commit_message_model: str | None = None
     commit_message_base_url: str = "http://localhost:11434"
     commit_message_timeout: float = 60
@@ -572,11 +571,6 @@ async def app_lifespan(
     execution_timeout = int(
         execution_settings.get("timeout", execops.DEFAULT_TIMEOUT)
     )
-    execution_max_output_bytes = int(
-        execution_settings.get(
-            "max_output_bytes", execops.DEFAULT_MAX_OUTPUT_BYTES
-        )
-    )
 
     diagnostics_settings = indexing.get("diagnostics") or {}
     diagnostics_max_entries = int(
@@ -670,7 +664,6 @@ async def app_lifespan(
             ),
             git_timeout=git_timeout,
             execution_timeout=execution_timeout,
-            execution_max_output_bytes=execution_max_output_bytes,
             commit_message_model=commit_message_model,
             commit_message_base_url=commit_message_base_url,
             commit_message_timeout=commit_message_timeout,
@@ -3002,7 +2995,6 @@ async def _execution_call(state: AppContext, project: str | None, fn, **kwargs) 
                 fn,
                 runtime.root,
                 timeout=state.execution_timeout,
-                max_output_bytes=state.execution_max_output_bytes,
                 **kwargs,
             )
         except ExecutionError as exc:
@@ -3023,7 +3015,7 @@ async def _execution_call_paged(
 ) -> str:
     """Resolve the project, run a test/build tool and page its result list.
 
-    Unlike ``_execution_call`` (which returns the tool's full bounded payload),
+    Unlike ``_execution_call`` (which returns the tool's full payload),
     this extracts the tool's flat result list (``list_key``), pages it with the
     shared ``clamp``/``paginate``/``envelope`` helpers and returns the uniform
     pagination envelope alongside the tool's other fields. ``total_key`` names
@@ -3042,7 +3034,6 @@ async def _execution_call_paged(
             fn,
             runtime.root,
             timeout=state.execution_timeout,
-            max_output_bytes=state.execution_max_output_bytes,
             **kwargs,
         )
     except ExecutionError as exc:
@@ -3073,7 +3064,7 @@ async def run_tests(
 
     Detects the runner from the project root (Cargo.toml, go.mod, Python
     project files, package.json, pom.xml or build.gradle) and returns the
-    exit code, pass/fail status, duration and bounded stdout/stderr. The
+    exit code, pass/fail status, duration and full stdout/stderr. The
     command runs in the project root and is killed on timeout.
     """
 
@@ -3106,7 +3097,7 @@ async def run_build(
 
     Uses the detected runner (cargo check, go build, compileall, npm run
     build, mvn compile or gradle assemble) and reports exit status plus
-    bounded compiler output.
+    full compiler output.
     """
 
     state = ctx.request_context.lifespan_context

@@ -195,7 +195,6 @@ qdrant:
 | `commit_message.timeout` | Request timeout in seconds for commit message drafting (default 60). |
 | `commit_message.max_diff_chars` | Maximum diff characters included in the commit message prompt (default 8000). |
 | `execution.timeout` | Timeout in seconds per test/build tool invocation (default 600). |
-| `execution.max_output_bytes` | Maximum command output captured per execution tool call (default 100000). |
 | `diagnostics.max_log_entries` | Log entries kept in the in-memory ring buffer (default 500). |
 | `diagnostics.max_log_message_chars` | Maximum characters per captured log message (default 1000). |
 | `diagnostics.capture_level` | Minimum logging level captured into the ring buffer (default `DEBUG`). |

@@ -2,8 +2,9 @@
 
 Every tool resolves its paths relative to the project root and rejects
 anything that escapes it, including ``..`` traversal and symlinks pointing
-outside the root. Walks skip the same directories the indexer skips and all
-outputs are bounded with an explicit ``truncated`` flag. No shell commands,
+outside the root. Walks skip the same directories the indexer skips and
+line-range reads report an explicit ``truncated`` flag when the range does
+not reach the end of the file. No shell commands,
 no writes: only reads, stats and directory iteration.
 """
 
@@ -15,7 +16,6 @@ from pathlib import Path
 
 from code_intelligence.discovery import EXCLUDED_DIRS, MAX_FILE_SIZE
 
-DEFAULT_MAX_OUTPUT_BYTES = 20000
 MAX_SCAN_FILES = 2000
 
 _BINARY_PROBE_SIZE = 8192
@@ -176,7 +176,6 @@ def read_file(
     path: str,
     start_line: int | None = None,
     end_line: int | None = None,
-    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> dict:
     """Read a text file, optionally a 1-based inclusive line range."""
     target = resolve_within_root(root, path)
@@ -227,9 +226,7 @@ def read_file(
         end = min(end_line, total_lines)
 
     content = "\n".join(lines[start - 1 : end])
-    truncated = len(content) > max_output_bytes
-    if truncated:
-        content = content[:max_output_bytes]
+    truncated = end < total_lines
 
     return {
         "path": rel,
@@ -241,11 +238,7 @@ def read_file(
     }
 
 
-def read_files(
-    root: Path,
-    files: list,
-    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
-) -> dict:
+def read_files(root: Path, files: list) -> dict:
     """Read several files; each entry is ``{path, start_line?, end_line?}``.
 
     Failures on individual files do not abort the batch: each result
@@ -254,35 +247,29 @@ def read_files(
     if not isinstance(files, list) or not files:
         raise FilesystemError("files must be a non-empty list.")
 
-    budget = max(1, int(max_output_bytes))
     results: list[dict] = []
-    truncated = False
-
     for spec in files:
         if not isinstance(spec, dict) or "path" not in spec:
             results.append({"path": str(spec), "error": "Each entry needs a 'path'."})
             continue
         path = str(spec["path"])
-        if budget <= 0:
-            truncated = True
-            break
         try:
             result = read_file(
                 root,
                 path,
                 start_line=spec.get("start_line"),
                 end_line=spec.get("end_line"),
-                max_output_bytes=budget,
             )
         except FilesystemError as exc:
             results.append({"path": path, "error": str(exc)})
             continue
-        budget -= len(result["content"])
-        if result.get("truncated"):
-            truncated = True
         results.append(result)
 
-    return {"files": results, "count": len(results), "truncated": truncated}
+    return {
+        "files": results,
+        "count": len(results),
+        "truncated": any(r.get("truncated") for r in results),
+    }
 
 
 def find_files(root: Path, pattern: str, limit: int = 200) -> dict:
