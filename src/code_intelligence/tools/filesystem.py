@@ -199,9 +199,10 @@ async def search_text(
 ) -> str:
     """Search file lines for a literal string or a validated regular expression.
 
-    ``results`` is paged with ``limit``/``offset``. When ``all_projects=True``
-    the search runs against every loaded project and ``results`` is the merged
-    list (each entry carries a ``project`` field).
+    ``results`` is paged with ``limit``/``offset``. At most the configured
+    ``filesystem.max_scan_files`` files are opened per scan. When
+    ``all_projects=True`` the search runs against every loaded project and
+    ``results`` is the merged list (each entry carries a ``project`` field).
     """
 
     state = ctx.request_context.lifespan_context
@@ -218,6 +219,7 @@ async def search_text(
             regex=regex,
             case_sensitive=case_sensitive,
             path=path,
+            max_scan_files=state.filesystem_max_scan_files,
         )
 
     limit, offset = clamp(limit, offset)
@@ -241,6 +243,7 @@ async def search_text(
                 case_sensitive=case_sensitive,
                 path=path,
                 limit=fetch_count,
+                max_scan_files=state.filesystem_max_scan_files,
             )
         except fstools.FilesystemError as exc:
             return json_result({"error": str(exc), "project": name})

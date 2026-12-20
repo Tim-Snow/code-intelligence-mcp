@@ -70,15 +70,17 @@ def _walk_candidate_files(
     excluded_dirs: frozenset[str],
     index_path: Path | None,
     accept,
+    max_scan_files: int = MAX_SCAN_FILES,
 ):
     """Walk ``root`` pruning excluded directories, yielding accepted files.
 
     ``accept`` is a callable ``(path, relative_parts) -> bool``. Yields
     ``(path, relative_parts)`` pairs in sorted directory order, bounded by
-    :data:`MAX_SCAN_FILES`.
+    ``max_scan_files`` (default :data:`MAX_SCAN_FILES`).
     """
     root = Path(root).resolve()
     index_root = Path(index_path).resolve() if index_path else None
+    max_scan_files = max(1, int(max_scan_files))
     seen = 0
     for dirpath, dirnames, filenames in os.walk(root):
         current = Path(dirpath)
@@ -97,7 +99,7 @@ def _walk_candidate_files(
             if not _is_excluded(relative_parts + (name,), excluded_dirs)
         )
         for name in sorted(filenames):
-            if seen >= MAX_SCAN_FILES:
+            if seen >= max_scan_files:
                 return
             path = current / name
             parts = relative_parts + (name,)
@@ -490,13 +492,16 @@ def search_sql(
     excluded_dirs: frozenset[str] = frozenset(),
     index_path: Path | None = None,
     max_results: int = 50,
+    max_scan_files: int = MAX_SCAN_FILES,
 ) -> dict:
     """Search SQL statements in ``.sql`` files and migration scripts.
 
     Files are split into statements on ``;`` (comments stripped) and matched
     against ``query`` — a case-insensitive literal substring, or a regular
-    expression when ``regex=True``. Returns at most ``max_results`` matches,
-    each with file, line range, statement kind and the statement text (capped).
+    expression when ``regex=True``. At most ``max_scan_files`` candidate
+    files are scanned (default :data:`MAX_SCAN_FILES`). Returns at most
+    ``max_results`` matches, each with file, line range, statement kind and
+    the statement text (capped).
     """
     if not query:
         raise DatabaseError("Search query must not be empty.")
@@ -520,7 +525,9 @@ def search_sql(
 
     matches: list[dict] = []
     capped = False
-    for path, _parts in _walk_candidate_files(resolved_root, excluded_dirs, index_path, accept):
+    for path, _parts in _walk_candidate_files(
+        resolved_root, excluded_dirs, index_path, accept, max_scan_files
+    ):
         if len(matches) >= max_results:
             capped = True
             break

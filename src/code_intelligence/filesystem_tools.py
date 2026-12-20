@@ -367,16 +367,19 @@ def search_text(
     case_sensitive: bool = False,
     path: str | None = None,
     limit: int = 100,
+    max_scan_files: int = MAX_SCAN_FILES,
 ) -> dict:
     """Search file lines for a literal string or a validated regular expression.
 
     Scans are bounded: excluded directories are skipped, symlinks are not
     followed, files larger than the indexer cap or binary files are ignored,
-    and at most ``MAX_SCAN_FILES`` files are opened.
+    and at most ``max_scan_files`` files are opened (capped by the caller,
+    default :data:`MAX_SCAN_FILES`).
     """
     query = str(query)
     if not query:
         raise FilesystemError("query must not be empty.")
+    max_scan_files = max(1, int(max_scan_files))
 
     flags = 0 if case_sensitive else re.IGNORECASE
     if regex:
@@ -450,7 +453,7 @@ def search_text(
             if (_file_size(item) or 0) > MAX_FILE_SIZE:
                 continue
             files_scanned += 1
-            if files_scanned > MAX_SCAN_FILES:
+            if files_scanned > max_scan_files:
                 scan_truncated = True
                 break
             if not scan(item):

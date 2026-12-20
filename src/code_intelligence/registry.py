@@ -21,11 +21,12 @@ from mcp.server import MCPServer
 
 from code_intelligence.app import AppContext, ProjectRuntime
 from code_intelligence.background_indexing import BackgroundIndexer
+from code_intelligence import commit_message as cmops
 from code_intelligence import database as databaseops
 from code_intelligence import diagnostics as diagops
 from code_intelligence import execution as execops
+from code_intelligence import filesystem_tools as fstools
 from code_intelligence import git as gitops
-from code_intelligence import commit_message as cmops
 from code_intelligence.constants import (
     DEFAULT_OLLAMA_BASE_URL,
     DEFAULT_QDRANT_TIMEOUT,
@@ -490,6 +491,14 @@ async def app_lifespan(
     db_max_query_rows = int(
         database_settings.get("max_query_rows", databaseops.DEFAULT_MAX_QUERY_ROWS)
     )
+    db_max_scan_files = int(
+        database_settings.get("max_scan_files", databaseops.MAX_SCAN_FILES)
+    )
+
+    filesystem_settings = indexing.get("filesystem") or {}
+    filesystem_max_scan_files = int(
+        filesystem_settings.get("max_scan_files", fstools.MAX_SCAN_FILES)
+    )
 
     diagnostics_settings = indexing.get("diagnostics") or {}
     diagnostics_max_entries = int(
@@ -603,6 +612,8 @@ async def app_lifespan(
             execution_timeout=execution_timeout,
             db_timeout=db_timeout,
             db_max_query_rows=db_max_query_rows,
+            db_max_scan_files=db_max_scan_files,
+            filesystem_max_scan_files=filesystem_max_scan_files,
             commit_message_model=commit_message_model,
             commit_message_base_url=commit_message_base_url,
             commit_message_timeout=commit_message_timeout,

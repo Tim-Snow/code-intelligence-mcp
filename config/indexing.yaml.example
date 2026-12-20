@@ -74,6 +74,11 @@ qdrant:
 # database:
 #   timeout: 30             # seconds per query/EXPLAIN invocation (default 30)
 #   max_query_rows: 200     # default row cap for db_query (default 200, max 1000)
+#   max_scan_files: 2000    # file scan cap for db_search_sql (default 2000)
+
+# Optional: filesystem tool limits (search_text).
+# filesystem:
+#   max_scan_files: 2000    # files opened per search_text scan (default 2000)
 
 # Optional: runtime diagnostics tools (get_recent_logs, search_logs,
 # get_application_errors, get_service_status, inspect_process,

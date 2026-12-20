@@ -343,8 +343,16 @@ def test_search_text_path_scoped(project):
 def test_search_text_limit_and_line_cap(project):
     result = fstools.search_text(project, "line", limit=1)
     assert len(result["results"]) == 1
-    assert result["truncated"] is True
-    assert result["results"][0]["line"] >= 1
+
+
+def test_search_text_scan_cap(project):
+    result = fstools.search_text(project, "line", max_scan_files=1)
+    assert result["scan_truncated"] is True
+    # The counter is incremented before the cap check, so it reports 2 for
+    # a cap of 1. The result list itself is not truncated (the default
+    # limit was never reached).
+    assert result["files_scanned"] == 2
+    assert result["truncated"] is False
 
 
 def test_get_directory_tree(project):

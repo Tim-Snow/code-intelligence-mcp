@@ -196,8 +196,9 @@ async def db_search_sql(
 
     Statements are split on ``;`` with comments stripped and matched against
     ``query``: a case-insensitive literal substring, or a regular expression
-    when ``regex=True``. Each match carries file, line range, statement kind
-    and the (capped) statement text. ``matches`` is paged with
+    when ``regex=True``. At most the configured ``database.max_scan_files``
+    candidate files are scanned. Each match carries file, line range,
+    statement kind and the (capped) statement text. ``matches`` is paged with
     ``limit``/``offset``; ``total_available`` is ``None`` when the scan hit
     its result cap.
     """
@@ -221,6 +222,7 @@ async def db_search_sql(
                 runtime.excluded_dirs,
                 runtime.index_path,
                 fetch_count,
+                state.db_max_scan_files,
             )
         except DatabaseError as exc:
             return _db_error(exc, runtime.name)

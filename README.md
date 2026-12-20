@@ -202,6 +202,8 @@ qdrant:
 | `execution.timeout` | Timeout in seconds per test/build tool invocation (default 600). |
 | `database.timeout` | Timeout in seconds per database query/EXPLAIN invocation (default 30). |
 | `database.max_query_rows` | Default maximum rows returned by `db_query` (default 200; hard cap 1000). |
+| `database.max_scan_files` | Files scanned per `db_search_sql` invocation (default 2000). |
+| `filesystem.max_scan_files` | Files opened per `search_text` scan (default 2000). |
 | `diagnostics.max_log_entries` | Log entries kept in the in-memory ring buffer (default 500). |
 | `diagnostics.max_log_message_chars` | Maximum characters per captured log message (default 1000). |
 | `diagnostics.capture_level` | Minimum logging level captured into the ring buffer (default `DEBUG`). |
@@ -320,7 +322,7 @@ Read-only inspection of SQLite database files discovered under the project root 
 | `db_query` | Run one read-only statement (SELECT/WITH/PRAGMA/EXPLAIN). The connection itself is read-only, writes are refused, results are capped at `max_rows` (default `database.max_query_rows`) with a `truncated` flag. |
 | `db_explain` | `EXPLAIN QUERY PLAN` rows for one read-only statement. |
 
-Queries run under the `database.timeout` deadline (configurable via the `database:` section of `indexing.yaml`); results are bounded with explicit `truncated` flags.
+Queries run under the `database.timeout` deadline (configurable via the `database:` section of `indexing.yaml`); `db_search_sql` scans at most `database.max_scan_files` files (default 2000). Results are bounded with explicit `truncated` flags.
 
 ### Runtime diagnostics
 
@@ -356,7 +358,7 @@ Inspection of the project source tree, constrained to the project root (paths th
 | `delete_file` | Delete one file or symlink and remove its records from both indexes (idempotent no-op if never indexed). |
 | `append_file` | Append text to an existing file; an optional `anchor` must match the current end of the file (trailing newlines ignored), and the file is reindexed afterwards when indexable. |
 
-Paths are relative to the project root (an optional `project` argument selects it when several are loaded). Indexer-excluded directories (`.git`, `node_modules`, `venv`, …) are skipped, binary files are rejected, and every output is bounded with an explicit `truncated` flag. In `find_files`, patterns that already contain `**` are used as written. In `read_file`/`read_files`, `truncated` is true only when the requested `end_line` was clamped to the end of the file, and `more_after` is true when the file has content beyond the returned range. In `search_text`, at most 2000 files are opened per search; `scan_truncated` is true when that cap was reached.
+Paths are relative to the project root (an optional `project` argument selects it when several are loaded). Indexer-excluded directories (`.git`, `node_modules`, `venv`, …) are skipped, binary files are rejected, and every output is bounded with an explicit `truncated` flag. In `find_files`, patterns that already contain `**` are used as written. In `read_file`/`read_files`, `truncated` is true only when the requested `end_line` was clamped to the end of the file, and `more_after` is true when the file has content beyond the returned range. In `search_text`, at most `filesystem.max_scan_files` files are opened per search (default 2000); `scan_truncated` is true when that cap was reached.
 
 Search results are references to source code, not a replacement for reading the actual source files. Agents should inspect relevant code before making changes.
 
@@ -538,10 +540,6 @@ code-intelligence/
 The actual source tree may contain additional modules.
 
 ## Roadmap
-
-### MCP tools
-
-- Configurable scan caps for `search_text` and `db_search_sql` (currently fixed at 2000 files).
 
 ### Analysis quality
 

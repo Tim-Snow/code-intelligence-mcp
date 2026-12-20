@@ -12,11 +12,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from code_intelligence import commit_message as cmops
 from code_intelligence import database as databaseops
 from code_intelligence import diagnostics as diagops
 from code_intelligence import execution as execops
+from code_intelligence import filesystem_tools as fstools
 from code_intelligence import git as gitops
-from code_intelligence import commit_message as cmops
 from code_intelligence.constants import DEFAULT_QDRANT_URL
 from code_intelligence.embedding import OllamaEmbedder
 from code_intelligence.retrieval.hybrid import HybridRetriever
@@ -63,6 +64,8 @@ class AppContext:
     execution_timeout: int = execops.DEFAULT_TIMEOUT
     db_timeout: int = databaseops.DEFAULT_TIMEOUT
     db_max_query_rows: int = databaseops.DEFAULT_MAX_QUERY_ROWS
+    db_max_scan_files: int = databaseops.MAX_SCAN_FILES
+    filesystem_max_scan_files: int = fstools.MAX_SCAN_FILES
     commit_message_model: str | None = None
     commit_message_base_url: str = cmops.DEFAULT_BASE_URL
     commit_message_timeout: float = cmops.DEFAULT_TIMEOUT

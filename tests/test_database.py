@@ -115,6 +115,7 @@ def _state(project) -> SimpleNamespace:
         projects={"proj": runtime},
         db_timeout=30,
         db_max_query_rows=200,
+        db_max_scan_files=2000,
     )
 
 
@@ -192,6 +193,15 @@ def test_search_sql_regex_and_kinds(project):
 def test_search_sql_empty_query(project):
     with pytest.raises(DatabaseError):
         dbops.search_sql(project.root, "", index_path=project.index_path)
+
+
+def test_search_sql_scan_cap(project):
+    full = dbops.search_sql(project.root, "alter table", index_path=project.index_path)
+    assert [match["file"] for match in full["matches"]] == ["migrations/0002_add_totals.sql"]
+    capped = dbops.search_sql(
+        project.root, "alter table", max_scan_files=1, index_path=project.index_path
+    )
+    assert capped["matches"] == []
 
 
 def test_run_query_read_only(project):
