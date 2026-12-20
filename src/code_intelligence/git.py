@@ -99,6 +99,32 @@ def validate_ref(root: Path, ref: str, *, timeout: int) -> str:
 
 
 
+def _tracking_counts(
+    root: Path, ref: str, *, timeout: int
+) -> tuple[int | None, int | None]:
+    """Ahead/behind counts of ``ref`` relative to its upstream.
+
+    Returns ``(None, None)`` when the ref has no upstream; never raises
+    in that case.
+    """
+    returncode, _, _ = _run_git(
+        root,
+        ["rev-parse", "--verify", "--quiet", f"{ref}@{{upstream}}^{{commit}}"],
+        timeout=timeout,
+    )
+    if returncode != 0:
+        return None, None
+    output = _git(
+        root,
+        ["rev-list", "--left-right", "--count", f"{ref}...{ref}@{{upstream}}"],
+        timeout=timeout,
+    ).strip()
+    parts = output.split("\t")
+    if len(parts) != 2:
+        return None, None
+    return int(parts[0]), int(parts[1])
+
+
 def status(
     root: Path,
     *,
@@ -141,6 +167,10 @@ def status(
             if len(rest) >= 2 and rest.startswith('"') and rest.endswith('"'):
                 rest = rest[1:-1]
             files.append({"status": code, "path": rest, "old_path": old_path})
+    if upstream is not None:
+        h_ahead, h_behind = _tracking_counts(root, "HEAD", timeout=timeout)
+        if h_ahead is not None:
+            ahead, behind = h_ahead, h_behind
     limit = _clamp(limit, 1000)
     counts = {
         "staged": sum(1 for item in files if item["status"][0] not in " ?"),
@@ -494,6 +524,10 @@ def branch_context(
         if track_match:
             ahead = int(track_match.group(1))
             behind = int(track_match.group(2) or 0)
+        if parts[3]:
+            h_ahead, h_behind = _tracking_counts(root, parts[0], timeout=timeout)
+            if h_ahead is not None:
+                ahead, behind = h_ahead, h_behind
         branches.append(
             {
                 "name": parts[0],

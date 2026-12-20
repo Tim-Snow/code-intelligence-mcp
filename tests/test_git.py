@@ -254,6 +254,51 @@ def test_branch_context_upstream(repo):
     assert main["ahead"] == 2
 
 
+def _set_upstream(repo, at):
+    """Point branch.main at a fake origin/tracking ref created at ``at``."""
+    _run(repo, "branch", "-f", "tracking", at)
+    _run(repo, "remote", "add", "origin", "/tmp/nonexistent-origin")
+    _run(repo, "symbolic-ref", "refs/remotes/origin/tracking", "refs/heads/tracking")
+    _run(repo, "config", "branch.main.remote", "origin")
+    _run(repo, "config", "branch.main.merge", "refs/heads/tracking")
+
+
+def test_status_upstream_ahead(repo):
+    _set_upstream(repo, "HEAD~2")
+    result = gitops.status(repo)
+    assert result["upstream"] == "origin/tracking"
+    assert result["ahead"] == 2
+    assert result["behind"] == 0
+
+
+def test_status_upstream_behind(repo):
+    _set_upstream(repo, "HEAD")
+    _run(repo, "checkout", "-q", "tracking")
+    (repo / "e.py").write_text("five = 5\n")
+    _run(repo, "add", "e.py")
+    _run(repo, "commit", "-q", "-m", "upstream extra commit")
+    _run(repo, "checkout", "-q", "main")
+    result = gitops.status(repo)
+    assert result["ahead"] == 0
+    assert result["behind"] == 1
+
+
+def test_branch_context_upstream_behind(repo):
+    _set_upstream(repo, "HEAD")
+    _run(repo, "checkout", "-q", "tracking")
+    (repo / "e.py").write_text("five = 5\n")
+    _run(repo, "add", "e.py")
+    _run(repo, "commit", "-q", "-m", "upstream extra commit")
+    _run(repo, "checkout", "-q", "main")
+    result = gitops.branch_context(repo)
+    assert result["upstream"] == "origin/tracking"
+    assert result["ahead"] == 0
+    assert result["behind"] == 1
+    main = next(b for b in result["branches"] if b["name"] == "main")
+    assert main["ahead"] == 0
+    assert main["behind"] == 1
+
+
 def test_path_traversal_rejected(repo):
     with pytest.raises(GitError, match="relative"):
         gitops.diff(repo, file_path="../outside")
