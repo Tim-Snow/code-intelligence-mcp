@@ -83,9 +83,12 @@ from code_intelligence.tools.docs import (  # noqa: E402,F401
     get_readme,
     get_config,
     get_doc_config,
-    search_adrs,
     list_docs,
     explain_architecture,
+)
+
+from code_intelligence.tools.adr import (  # noqa: E402,F401
+    search_adrs,
     find_related_decisions,
 )
 

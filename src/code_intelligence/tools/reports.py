@@ -15,7 +15,7 @@ from code_intelligence.app import (
 from code_intelligence.chunking.docs import DOC_CHUNK_KINDS
 from code_intelligence.retrieval.hybrid import is_test_chunk
 from code_intelligence.tools._shared import register
-from code_intelligence.tools.docs import adr_record_rows
+from code_intelligence.tools.adr import adr_record_rows
 
 
 # Section bounds for the investigate_symbol report. Kept small enough that
