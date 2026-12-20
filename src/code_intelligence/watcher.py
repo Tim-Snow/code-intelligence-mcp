@@ -305,6 +305,14 @@ class ProjectWatcher:
                     task.add_done_callback(self._task_done)
 
                 await asyncio.sleep(0.2)
+        except Exception:
+            # Without this, the task exception is only reported by asyncio
+            # on shutdown (or never, if the task is garbage collected), and
+            # the pending queue silently stops draining.
+            logger.exception(
+                "Watcher event loop crashed; pending events will stop draining."
+            )
+            raise
         finally:
             if self.tasks:
                 await asyncio.gather(*list(self.tasks), return_exceptions=True)

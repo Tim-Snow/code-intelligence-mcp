@@ -1,9 +1,11 @@
 """Recovery and cross-process coordination. Runs without Qdrant or Ollama."""
 
 import asyncio
+import logging
 import subprocess
 import sys
 import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -441,6 +443,42 @@ def test_watcher_enqueue_drops_churn_under_excluded_dirs(env):
     watcher.enqueue(PROJECT, env.root / "res" / "scratch.bin")
     assert set(watcher.pending) == {(PROJECT, "res/scratch.bin")}
     watcher.executor.shutdown()
+
+
+def test_watcher_run_loop_drains_pending_backlog(env):
+    watcher = make_watcher(env)
+    for name in ("f1.py", "f2.py", "f3.py", "f4.py"):
+        # Timestamps already past the debounce window.
+        watcher.pending[(PROJECT, name)] = time.monotonic() - 5.0
+
+    async def scenario():
+        task = asyncio.create_task(watcher.run())
+        for _ in range(100):
+            await asyncio.sleep(0.05)
+            if not watcher.pending:
+                break
+        watcher.stop_event.set()
+        await task
+
+    asyncio.run(scenario())
+
+    assert watcher.pending == {}
+    assert watcher.tasks == {}
+
+
+def test_watcher_run_loop_crash_is_logged(env, monkeypatch, caplog):
+    watcher = make_watcher(env)
+
+    def boom(_delay):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(asyncio, "sleep", boom)
+
+    with caplog.at_level(logging.ERROR, logger="code-intelligence.watcher"):
+        with pytest.raises(RuntimeError, match="boom"):
+            asyncio.run(watcher.run())
+
+    assert "Watcher event loop crashed" in caplog.text
 
 
 def test_watcher_ignores_deletes_under_git_directory(
