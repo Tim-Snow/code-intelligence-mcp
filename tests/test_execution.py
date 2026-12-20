@@ -382,7 +382,8 @@ def test_get_coverage_live(python_project):
     _link_venv(python_project)
     _skip_if_no_coverage()
     result = execops.get_coverage(python_project)
-    assert result["runner"] == "pytest"
+    assert result["language"] == "python"
+    assert result["scope"] == "project"
     assert result["tests_success"] is False  # the failing test still runs
     assert 0 < result["summary"]["percent"] < 100
     files = {Path(f["file"]).name: f for f in result["files"]}
