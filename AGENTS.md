@@ -280,6 +280,23 @@ Keep this file focused on instructions that affect how an agent should work in t
 
 Update documentation when behaviour, configuration or architecture changes.
 
+## Commit messages
+
+Use Conventional Commits: `type(scope): description`, type in
+feat/fix/docs/refactor/perf/test/build/chore/ci/revert. Subject at most 72
+characters and at least 15; body lines at most 100. Write real newlines,
+never literal `\n` sequences (pass the message with `git commit -F file` or
+multi-line quoting rather than single-line escaping). Keep the body to the
+reason and the notable consequences, not a restatement of the diff.
+
+A tracked hook enforces this: `scripts/git-hooks/commit-msg`, activated with
+`git config core.hooksPath scripts/git-hooks` (documented in the README
+Development section). Re-run that command after a fresh clone.
+
+Record significant architectural decisions as MADR records in `docs/adr/`
+(numbered, `Accepted`/`Proposed`/etc.), authored from the history that made
+them; see `docs/adr/template.md`.
+
 ## Completion report
 
 When finishing a task, briefly state:

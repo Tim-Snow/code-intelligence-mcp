@@ -1,0 +1,36 @@
+#!/bin/sh
+# commit-msg validation: enforce the repository commit message convention.
+#
+# Rules:
+#   - No literal backslash-n sequences (message written on one shell line).
+#   - Conventional prefix: type(scope)?: description.
+#   - Subject at least 15 characters and at most 72 characters.
+#   - Body lines at most 100 characters.
+# Merge, revert and fixup commits are exempt.
+
+MSG_FILE="$1"
+subject=$(head -n 1 "$MSG_FILE")
+
+case "$subject" in
+    Merge*|Revert*|fixup!*|squash!*) exit 0 ;;
+esac
+
+fail() {
+    echo "commit-msg: $1" >&2
+    exit 1
+}
+
+grep -qF '\n' "$MSG_FILE" && \
+    fail "message contains a literal backslash-n; write real newlines (use git commit -F file)"
+
+printf '%s' "$subject" | grep -E '^(feat|fix|docs|refactor|perf|test|build|chore|ci|revert)([(][a-z0-9._-]+[)])?: .+$' || \
+    fail "subject must be Conventional Commits: type(scope): description"
+
+subject_len=$(printf '%s' "$subject" | wc -m)
+[ "$subject_len" -ge 15 ] || fail "subject too short (minimum 15 chars)"
+[ "$subject_len" -le 72 ] || fail "subject too long (maximum 72 chars)"
+
+long_line=$(tail -n +2 "$MSG_FILE" | awk '{ if (length($0) > 100) { print NR; exit } }')
+[ -n "$long_line" ] && fail "body line $long_line is longer than 100 characters"
+
+exit 0

@@ -422,6 +422,13 @@ Compile-check the source:
 python -m compileall -q src
 ```
 
+Enable the commit-message hook (enforces Conventional Commits, real
+newlines, subject and body length limits):
+
+```bash
+git config core.hooksPath scripts/git-hooks
+```
+
 Check service logs:
 
 ```bash
