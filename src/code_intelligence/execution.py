@@ -209,6 +209,10 @@ def _test_command(root: Path, runner: Runner, file_path: str | None) -> list[str
     return cmd
 
 
+# Test directories are not source code; builds and coverage target sources.
+_TEST_SOURCE_DIRS = frozenset({"test", "tests"})
+
+
 def _python_source_dirs(root: Path) -> list[str]:
     dirs = []
     try:
@@ -217,6 +221,8 @@ def _python_source_dirs(root: Path) -> list[str]:
         return [str(root)]
     for child in children:
         if not child.is_dir() or child.name in EXCLUDED_DIRS:
+            continue
+        if child.name in _TEST_SOURCE_DIRS:
             continue
         try:
             if any(path.suffix in (".py", ".pyi") for path in child.rglob("*.py*")):
@@ -304,7 +310,11 @@ def run_build(
     """Compile/build the project without running its tests."""
     runner = _require_runner(root)
     cmd = _build_command(root, runner)
-    return _execute(root, cmd, runner=runner, timeout=timeout)
+    result = _execute(root, cmd, runner=runner, timeout=timeout)
+    if runner.kind == "pytest":
+        # Python projects build with compileall, not pytest; report what ran.
+        result["runner"] = "compileall"
+    return result
 
 
 # --- Failure parsers (pure, unit-testable) ---------------------------------

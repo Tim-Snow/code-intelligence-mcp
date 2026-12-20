@@ -324,7 +324,22 @@ def test_run_build_python(python_project):
     _link_venv(python_project)
     result = execops.run_build(python_project)
     assert result["success"] is True
-    assert result["runner"] == "pytest"
+    assert result["runner"] == "compileall"
+
+
+def test_build_scope_excludes_test_dirs(tmp_path):
+    root = tmp_path / "proj"
+    (root / "pkg").mkdir(parents=True)
+    (root / "tests").mkdir()
+    (root / "pyproject.toml").write_text("[project]\nname = \"demo\"\n")
+    (root / "pkg" / "app.py").write_text("def add(a, b):\n    return a + b\n")
+    (root / "tests" / "test_app.py").write_text("def test_ok():\n    assert 1\n")
+    dirs = execops._python_source_dirs(root)
+    assert str(root / "pkg") in dirs
+    assert str(root / "tests") not in dirs
+    cmd = execops._build_command(root, execops.Runner("pytest", "python"))
+    assert str(root / "tests") not in cmd
+    assert any("pkg" in part for part in cmd)
 
 
 @pytest.mark.skipif(not PYTEST_AVAILABLE, reason="no venv pytest")
