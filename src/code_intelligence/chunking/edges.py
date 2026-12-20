@@ -154,6 +154,10 @@ def _py_import_edges(node) -> list[tuple[str, str]]:
     if node.type == "import_statement":
         pairs = []
         for child in node.named_children:
+            if child.type == "comment":
+                # Trailing comments (e.g. ``# noqa``) are named children of
+                # the statement; they are not import bindings.
+                continue
             name = _py_import_name(child)
             pairs.append((name, name))
         return pairs
@@ -164,6 +168,8 @@ def _py_import_edges(node) -> list[tuple[str, str]]:
         module_id = module.id if module is not None else None
         pairs = []
         for child in node.named_children:
+            if child.type == "comment":
+                continue
             if module_id is not None and child.id == module_id:
                 continue
             pairs.append((path, _py_import_name(child)))

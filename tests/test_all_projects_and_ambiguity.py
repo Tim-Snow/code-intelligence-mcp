@@ -128,6 +128,35 @@ def test_search_code_all_projects_merges_and_tags():
     assert projects == {"alpha", "beta"}
 
 
+def test_search_code_all_projects_interleaves_round_robin():
+    # Round-robin: with two results per project the merged page alternates,
+    # so a dominant first project cannot fill the whole page.
+    def _two_row_runtime(name: str) -> SimpleNamespace:
+        rows = [_row_for(name, name), {**_row_for(name, name), "symbol_name": f"second_{name}"}]
+        retriever = SimpleNamespace(search=lambda **_kwargs: rows)
+        return SimpleNamespace(
+            name=name,
+            index_lock=threading.RLock(),
+            retriever=retriever,
+            lexical_store=SimpleNamespace(
+                fetchall=lambda _sql, _params: rows,
+                fetchone=lambda _sql, _params: {"total": 2},
+            ),
+            root=Path("."),
+        )
+
+    state = server.AppContext(
+        projects={"alpha": _two_row_runtime("alpha"), "beta": _two_row_runtime("beta")},
+        embedder=object(),
+        lock=threading.RLock(),
+        configured_projects={},
+    )
+    ctx = SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
+    payload = _payload(server.search_code, "q", ctx, all_projects=True, limit=4)
+    order = [row["project"] for row in payload["results"]]
+    assert order == ["alpha", "beta", "alpha", "beta"]
+
+
 def test_find_symbol_all_projects_merges_and_tags():
     ctx = _make_ctx(["alpha", "beta"], {})
     payload = _payload(server.find_symbol, "main", ctx, all_projects=True)

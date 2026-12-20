@@ -69,6 +69,13 @@ def test_python_aliased_from_import_extracts_original_symbol():
     assert ("helper", "helper") in pairs
 
 
+def test_python_trailing_comments_are_not_import_names():
+    # ``# noqa`` comments are named children of import statements in the
+    # Python grammar; they must not surface as import bindings.
+    pairs = import_pairs(b"import os  # noqa\nfrom x import y  # noqa\n", "python")
+    assert pairs == [("os", "os"), ("x", "y")]
+
+
 def test_python_calls_are_attributed_to_enclosing_function():
     edges, _ = extract_edges(PY_SRC, "python", "file")
     by_callee = {e.dst_name: e for e in edges if e.edge_type == "call"}

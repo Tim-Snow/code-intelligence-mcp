@@ -6,6 +6,7 @@ The ``verbose`` flag gates ``symbol_id`` and retrieval diagnostics.
 """
 
 import json
+import sqlite3
 import threading
 from types import SimpleNamespace
 
@@ -785,8 +786,40 @@ def test_get_readme_full_keeps_legacy_dump():
     assert "pip install" in payload["content"]
 
 
+def _explain_architecture_ctx() -> SimpleNamespace:
+    """Fake ctx whose lexical store returns rows matching the handler's queries."""
+    count_row = {"symbol_kind": "readme", "chunk_count": 2, "file_count": 1}
+    section_row = {
+        "file_path": "README.md",
+        "symbol_name": "Install",
+        "start_line": 5,
+        "end_line": 10,
+    }
+    lexical_store = SimpleNamespace(
+        fetchall=lambda sql, params: (
+            [count_row]
+            if "COUNT(*) AS chunk_count" in sql
+            else ([section_row] if "start_line" in sql else [])
+        )
+    )
+    runtime = SimpleNamespace(
+        name="proj",
+        index_lock=threading.RLock(),
+        root="proj",
+        retriever=SimpleNamespace(search=lambda **_: []),
+        lexical_store=lexical_store,
+    )
+    state = server.AppContext(
+        projects={"proj": runtime},
+        embedder=object(),
+        lock=threading.RLock(),
+        configured_projects={},
+    )
+    return SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
+
+
 def test_explain_architecture_payload_shape():
-    payload = _payload(server.explain_architecture, _make_ctx())
+    payload = _payload(server.explain_architecture, _explain_architecture_ctx())
     assert payload["project"] == "proj"
     assert "doc_kinds" in payload
     assert "readme" in payload
@@ -794,7 +827,64 @@ def test_explain_architecture_payload_shape():
     for key in ("files", "truncated"):
         assert key in payload["adrs"]
         assert key in payload["guides"]
+        assert key in payload["notes"]
     assert "hint" in payload
+
+
+def _sqlite_row(mapping: dict) -> sqlite3.Row:
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    select = ", ".join(f"? AS {key}" for key in mapping)
+    return conn.execute(f"SELECT {select}", tuple(mapping.values())).fetchone()
+
+
+def test_explain_architecture_handles_sqlite_row_records():
+    # Regression: the handler once used row.get(...) on sqlite3.Row records,
+    # which only dicts support; dict-based fakes masked the crash.
+    count_row = _sqlite_row(
+        {"symbol_kind": "readme", "chunk_count": 2, "file_count": 1}
+    )
+    section_row = _sqlite_row(
+        {
+            "file_path": "README.md",
+            "symbol_name": "Install",
+            "start_line": 5,
+            "end_line": 10,
+        }
+    )
+    lexical_store = SimpleNamespace(
+        fetchall=lambda sql, params: (
+            [count_row]
+            if "COUNT(*) AS chunk_count" in sql
+            else ([section_row] if "start_line" in sql else [])
+        )
+    )
+    runtime = SimpleNamespace(
+        name="proj",
+        index_lock=threading.RLock(),
+        root="proj",
+        retriever=SimpleNamespace(search=lambda **_: []),
+        lexical_store=lexical_store,
+    )
+    state = server.AppContext(
+        projects={"proj": runtime},
+        embedder=object(),
+        lock=threading.RLock(),
+        configured_projects={},
+    )
+    ctx = SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
+    payload = _payload(server.explain_architecture, ctx)
+    assert payload["doc_kinds"]["readme"]["chunks"] == 2
+    assert payload["doc_kinds"]["readme"]["files"] == 1
+    assert payload["readme"]["file_path"] == "README.md"
+    assert payload["readme"]["sections"][0]["name"] == "Install"
+
+
+def test_find_related_decisions_title_is_the_record_heading():
+    # The record's first section heading is its title, not the title of the
+    # section the hit happened to match.
+    payload = _payload(server.find_related_decisions, "q", _make_ctx())
+    assert payload["decisions"][0]["title"] == _SAMPLE_ROW["symbol_name"]
 
 
 def test_find_related_decisions_envelope_fields():

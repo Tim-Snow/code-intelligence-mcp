@@ -126,3 +126,54 @@ def test_result_bytes_serialization() -> None:
     assert _result_bytes(_text_result("hello")) > len("hello")
     assert _result_bytes({"a": 1}) == len('{"a": 1}'.encode("utf-8"))
     assert _result_bytes(object()) == 0
+
+
+def test_register_wrapper_logs_sync_tool_failure(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Import server first: register() lazily imports code_intelligence.server,
+    # and importing the tools package before the server module would otherwise
+    # hit a partially-initialized-module circular import.
+    import code_intelligence.server  # noqa: F401
+    from code_intelligence.tools import _shared
+
+    def boom():
+        """Tool docstring."""
+        raise RuntimeError("kaboom")
+
+    wrapped = _shared.register(boom)
+    assert wrapped.__name__ == "boom"
+    assert wrapped.__doc__ == "Tool docstring."
+    with caplog.at_level(logging.WARNING, logger="code-intelligence"):
+        with pytest.raises(RuntimeError, match="kaboom"):
+            wrapped()
+    assert any(
+        record.name == "code-intelligence"
+        and "tool_failure tool=boom" in record.getMessage()
+        and "error=RuntimeError" in record.getMessage()
+        and record.exc_info is not None
+        for record in caplog.records
+    )
+
+
+async def test_register_wrapper_logs_async_tool_failure(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import code_intelligence.server  # noqa: F401
+    from code_intelligence.tools import _shared
+
+    async def boom():
+        """Tool docstring."""
+        raise ValueError("async kaboom")
+
+    wrapped = _shared.register(boom)
+    assert wrapped.__name__ == "boom"
+    with caplog.at_level(logging.WARNING, logger="code-intelligence"):
+        with pytest.raises(ValueError, match="async kaboom"):
+            await wrapped()
+    assert any(
+        record.name == "code-intelligence"
+        and "tool_failure tool=boom" in record.getMessage()
+        and "error=ValueError" in record.getMessage()
+        for record in caplog.records
+    )

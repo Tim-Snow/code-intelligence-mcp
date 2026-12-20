@@ -166,10 +166,12 @@ def trace_symbol(
 
     Hop N lists the call edges pointing at the symbols traced at hop N-1,
     each attributed to the enclosing symbol when the call site lies inside a
-    definition in that file. Tracing stops early when a hop has no callers or
-    no new caller symbols remain (cycles); it also stops after ``max_depth``
-    hops. Returns ``{"max_depth", "count", "truncated", "hops"}``;
-    ``truncated`` means a bound was hit, so the graph may continue.
+    definition in that file. Repeated call sites of one caller are collapsed
+    into a single entry whose ``src_lines`` lists every distinct line. Tracing
+    stops early when a hop has no callers or no new caller symbols remain
+    (cycles); it also stops after ``max_depth`` hops. Returns
+    ``{"max_depth", "count", "truncated", "hops"}``; ``truncated`` means a
+    bound was hit, so the graph may continue.
     """
 
     max_depth = max(1, min(int(max_depth), 10))
@@ -189,33 +191,37 @@ def trace_symbol(
 
     for depth in range(max_depth):
         callers: list[dict] = []
-        seen_rows: set[tuple] = set()
+        seen_rows: dict[tuple, dict] = {}
         next_targets: set[str] = set()
         for target in sorted(targets):
             rows = store.edges_for_name(project, target, edge_type="call", limit=limit)
             if len(rows) >= limit:
                 truncated = True
             for row in rows:
-                caller = {
-                    "target_symbol": target,
-                    "src_file": row["src_file"],
-                    "src_line": row["src_line"],
-                    "caller_symbol": _enclosing_symbol(
-                        definitions_for(row["src_file"]), row["src_line"]
-                    ),
-                }
-                key = (
-                    caller["target_symbol"],
-                    caller["src_file"],
-                    caller["src_line"],
-                    caller["caller_symbol"],
+                caller_name = _enclosing_symbol(
+                    definitions_for(row["src_file"]), row["src_line"]
                 )
-                if key in seen_rows:
-                    continue
-                seen_rows.add(key)
-                callers.append(caller)
-                if caller["caller_symbol"] is not None:
-                    next_targets.add(caller["caller_symbol"])
+                # Collapse every call site of one caller into a single entry
+                # so repeated calls (e.g. several assertions in one test) do
+                # not flood the trace.
+                key = (target, row["src_file"], caller_name)
+                entry = seen_rows.get(key)
+                if entry is None:
+                    entry = {
+                        "target_symbol": target,
+                        "src_file": row["src_file"],
+                        "src_lines": [],
+                        "caller_symbol": caller_name,
+                    }
+                    seen_rows[key] = entry
+                    callers.append(entry)
+                line = row["src_line"]
+                if line is not None and line not in entry["src_lines"]:
+                    entry["src_lines"].append(line)
+                if caller_name is not None:
+                    next_targets.add(caller_name)
+        for entry in callers:
+            entry["src_lines"].sort()
 
         if not callers:
             break
@@ -517,9 +523,13 @@ def call_cycles(store: LexicalStore, project: str, limit: int = 20) -> dict:
     recursion). Edges to names with no local definition (builtins, library
     targets) are sinks and cannot close a cycle. Multi-member components are
     reported with their members sorted; a symbol calling itself is a
-    one-element cycle. Falls back to file-level cycles when the index carries
-    no attributed edges. Returns ``{"granularity", "count", "truncated",
-    "cycles"}``.
+    one-element cycle. Caveat: one-element cycles on common method names
+    (``clear``, ``fetchall``, ``close``, ``__init__``) are frequently
+    name-attribution collisions with same-named library methods (e.g.
+    ``cursor.fetchall()`` inside ``fetchall``) rather than true recursion;
+    treat them as candidates to verify in the source. Falls back to file-level
+    cycles when the index carries no attributed edges. Returns
+    ``{"granularity", "count", "truncated", "cycles"}``.
     """
 
     limit = max(1, min(limit, 1000))
@@ -700,6 +710,7 @@ def graph_summary(
             entry["kind"] = kind
 
     node_list = []
+    defined_names = set(definitions)
     for name in sorted(nodes, key=lambda n: (n != symbol_name, n)):
         entry = definitions.get(name, {"name": name, "files": set(), "kind": None})
         node_list.append(
@@ -707,6 +718,9 @@ def graph_summary(
                 "name": name,
                 "files": sorted(entry["files"]),
                 "kind": entry["kind"],
+                # Names without a local definition are builtin or library
+                # targets; ``defined`` lets consumers filter that noise.
+                "defined": name in defined_names,
             }
         )
 

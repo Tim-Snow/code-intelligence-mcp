@@ -221,7 +221,9 @@ def graph_summary(
     the total node count (bounded by 1000); ``edge_limit`` caps the returned
     edge count during the walk (bounded by 2000) and ``edges_truncated`` is
     true when that cap was the bound that cut the walk short. Nodes include
-    their definition files and kind when indexed.
+    their definition files and kind when indexed, plus a ``defined`` flag:
+    names with ``defined=False`` are builtin or library targets with no local
+    definition and can be filtered out to reduce noise.
     """
     state = ctx.request_context.lifespan_context
 
@@ -320,7 +322,8 @@ def entry_points(
     Code symbols (or files) that have outgoing call edges but no incoming
     ones: code only reachable from outside the index, such as CLI entry
     points, ``main``-style functions and test modules. Documentation sections
-    (readme, api-spec, adr, guide, note) are excluded.
+    (readme, api-spec, adr, guide, note), anonymous closures and
+    underscore-prefixed private helpers are excluded.
 
     When ``all_projects=True`` the list is merged across every loaded project
     and each entry carries a ``project`` field.
@@ -419,8 +422,11 @@ def call_cycles(
     cycle. Call edges are attributed by name: an edge is only counted when
     the callee name resolves to a single definition, so same-named symbols in
     different files (name collisions) and same-name cross-module delegation
-    do not fabricate cycles. Falls back to file-level cycles when the index
-    carries no symbol attribution.
+    do not fabricate cycles. Caveat: one-element cycles on common method names
+    (``clear``, ``fetchall``, ``close``, ``__init__``) are often attribution
+    collisions with same-named library methods, not true recursion — verify
+    in the source before acting. Falls back to file-level cycles when the
+    index carries no symbol attribution.
     """
     state = ctx.request_context.lifespan_context
 
@@ -561,10 +567,11 @@ def trace_symbol(
     """Trace who calls ``symbol_name``, and who calls those callers.
 
     Follows the precomputed call edges for up to ``max_depth`` hops (1 to 10).
-    Each hop lists the calling file and line, plus the enclosing symbol when
-    the call site lies inside a defined function or method. The trace stops
-    early on cycles or when a symbol has no callers, so a non-truncated
-    result is the complete caller chain up to ``max_depth``.
+    Each hop lists callers collapsed per calling file and enclosing symbol,
+    with every distinct call line in ``src_lines`` (repeated calls do not
+    produce duplicate rows). The trace stops early on cycles or when a symbol
+    has no callers, so a non-truncated result is the complete caller chain up
+    to ``max_depth``.
     """
     state = ctx.request_context.lifespan_context
 

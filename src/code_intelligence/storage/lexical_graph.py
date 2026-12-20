@@ -273,7 +273,11 @@ class LexicalGraphQueries:
         from outside the index (module entry, CLI, tests, ...). Documentation
         chunks (readme, api-spec, adr, guide, note) are excluded: their
         sections are never call targets, so they would otherwise be reported
-        as spurious entry points.
+        as spurious entry points. Anonymous closures (``<anonymous-closure>``)
+        and underscore-prefixed private helpers are excluded as a heuristic:
+        their incoming edges are frequently routed through dispatch tables or
+        comprehension scopes that name-based attribution cannot see, so
+        listing them as entry points is mostly noise.
         """
         limit = max(1, min(limit, 1000))
         placeholders = ",".join("?" for _ in DOC_CHUNK_KINDS)
@@ -282,6 +286,8 @@ class LexicalGraphQueries:
             "FROM code_chunks_fts c "
             "WHERE c.project = ? "
             f"AND c.symbol_kind NOT IN ({placeholders}) "
+            "AND c.symbol_name <> '<anonymous-closure>' "
+            "AND c.symbol_name NOT LIKE '\\_%' ESCAPE '\\' "
             "AND NOT EXISTS ("
             "    SELECT 1 FROM symbol_edges e "
             "    WHERE e.project = c.project "

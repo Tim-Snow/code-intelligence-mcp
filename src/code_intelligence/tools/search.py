@@ -48,9 +48,11 @@ def search_code(
     ``symbol_id``, ``rrf_score``, ``semantic_rank`` and ``lexical_rank``.
 
     When ``all_projects=True`` the search runs against every loaded project
-    and ``results`` is the merged, per-project list (each row carries a
-    ``project`` field). Omitting ``project`` with several projects loaded
-    returns an ``error`` plus an ``available_projects`` hint.
+    and ``results`` is the merged list: projects are interleaved round-robin
+    (each keeps its own ranked order) so no single project dominates the page
+    and each row carries a ``project`` field. Omitting ``project`` with
+    several projects loaded returns an ``error`` plus an ``available_projects``
+    hint.
     """
 
     state = ctx.request_context.lifespan_context
@@ -59,7 +61,7 @@ def search_code(
     kind_set = _parse_kinds(kinds)
     fetch_count = offset + limit
 
-    output: list[dict[str, Any]] = []
+    per_project: list[list[dict[str, Any]]] = []
     first_runtime: ProjectRuntime | None = None
 
     with state.lock:
@@ -82,6 +84,7 @@ def search_code(
                     exclude_tests=exclude_tests,
                 )
 
+            rows: list[dict[str, Any]] = []
             for result in results:
                 source = result.get("source", "")
 
@@ -106,7 +109,21 @@ def search_code(
                 if all_projects:
                     row["project"] = runtime.name
 
-                output.append(row)
+                rows.append(row)
+            per_project.append(rows)
+
+    if all_projects:
+        # Round-robin across projects so one project cannot dominate the
+        # merged page; each project keeps its own ranked order.
+        output: list[dict[str, Any]] = []
+        depth = 0
+        while any(depth < len(rows) for rows in per_project):
+            for rows in per_project:
+                if depth < len(rows):
+                    output.append(rows[depth])
+            depth += 1
+    else:
+        output = [row for rows in per_project for row in rows]
 
     page = paginate(output, offset, limit)
     total_available = len(output) if len(output) < fetch_count else None

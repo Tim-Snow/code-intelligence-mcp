@@ -507,9 +507,9 @@ def explain_architecture(
 
     Composes bounded, deterministic listings from the index: chunk/file
     counts per documentation kind, a README section index, one row per ADR
-    record and one row per guide. ``max_items`` caps each listing. Use
-    ``search_docs``, ``get_readme`` and ``search_adrs`` for content-level
-    lookup.
+    record, one row per guide and one row per note (e.g. architecture docs).
+    ``max_items`` caps each listing. Use ``search_docs``, ``get_readme`` and
+    ``search_adrs`` for content-level lookup.
     """
 
     state = ctx.request_context.lifespan_context
@@ -555,11 +555,12 @@ def explain_architecture(
         readme_rows = _listing_rows("readme")
         adr_rows = _listing_rows("adr")
         guide_rows = _listing_rows("guide")
+        note_rows = _listing_rows("note")
 
     doc_kinds = {
-        str(row.get("symbol_kind")): {
-            "chunks": row.get("chunk_count"),
-            "files": row.get("file_count"),
+        str(row["symbol_kind"]): {
+            "chunks": row["chunk_count"],
+            "files": row["file_count"],
         }
         for row in count_rows
     }
@@ -617,6 +618,7 @@ def explain_architecture(
         "readme": readme,
         "adrs": _file_listings(adr_rows),
         "guides": _file_listings(guide_rows),
+        "notes": _file_listings(note_rows),
         "hint": "Use search_docs / get_readme / search_adrs for content-level lookup.",
     })
 
@@ -656,12 +658,12 @@ def find_related_decisions(
     """Find Architecture Decision Records related to a topic or component.
 
     Hybrid-searches indexed ADR chunks for ``query`` and groups hits by
-    record file: each ``decisions`` row carries the best-matching section
-    (``title``, ``preview``), the record's section count and, when the
-    record has a MADR-style Status section, its ``status``. ``related_docs``
-    adds the top non-ADR documentation sections matching the same query
-    (guides, notes, README, API specs). Pass ``verbose=True`` to include
-    ``symbol_id``.
+    record file: each ``decisions`` row carries the record ``title`` (its
+    first section heading), the best-matching section ``preview``, the
+    record's section count and, when the record has a MADR-style Status
+    section, its ``status``. ``related_docs`` adds the top non-ADR
+    documentation sections matching the same query (guides, notes, README,
+    API specs). Pass ``verbose=True`` to include ``symbol_id``.
     """
 
     state = ctx.request_context.lifespan_context
@@ -716,13 +718,16 @@ def find_related_decisions(
             )
 
         status = None
+        title = None
         for sibling in siblings:
-            status = _adr_status(str(sibling["source"]))
-            if status is not None:
-                break
+            if title is None:
+                # The record's first section heading is its title.
+                title = str(sibling["symbol_name"])
+            if status is None:
+                status = _adr_status(str(sibling["source"]))
 
         row = {
-            "title": result.get("symbol_name"),
+            "title": title or result.get("symbol_name"),
             "file_path": file_path,
             "start_line": result.get("start_line"),
             "end_line": result.get("end_line"),

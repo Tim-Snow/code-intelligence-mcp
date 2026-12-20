@@ -183,7 +183,7 @@ def test_trace_symbol_follows_caller_chain(trace_store):
         {
             "target_symbol": "base",
             "src_file": "core.py",
-            "src_line": 5,
+            "src_lines": [5],
             "caller_symbol": "helper",
         }
     ]
@@ -191,11 +191,27 @@ def test_trace_symbol_follows_caller_chain(trace_store):
         {
             "target_symbol": "helper",
             "src_file": "app.py",
-            "src_line": 3,
+            "src_lines": [3],
             "caller_symbol": "run",
         }
     ]
     assert hop2["callers"][0]["caller_symbol"] == "main"
+
+
+def test_trace_symbol_collapses_repeated_call_sites(trace_store):
+    # Several call sites of one caller produce a single entry listing every
+    # distinct line, instead of flooding the hop with duplicate rows.
+    trace_store.replace_file_edges(
+        PROJECT, "more.py", [
+            EdgeStub("more.py", 2, "helper", "call"),
+            EdgeStub("more.py", 7, "helper", "call"),
+        ], [],
+    )
+    result = nav.trace_symbol(trace_store, PROJECT, "helper", max_depth=1)
+    more = [c for c in result["hops"][0]["callers"] if c["src_file"] == "more.py"]
+    assert len(more) == 1
+    assert more[0]["src_lines"] == [2, 7]
+    assert more[0]["caller_symbol"] is None
 
 
 def test_trace_symbol_stops_without_callers(trace_store):
@@ -348,6 +364,22 @@ def test_entry_points_lists_unreferenced_symbols(graph_store):
     result = nav.entry_points(graph_store, PROJECT)
     assert result["granularity"] == "symbol"
     assert [e["symbol_name"] for e in result["entries"]] == ["main"]
+
+
+def test_entry_points_excludes_closures_and_private_helpers(tmp_path):
+    # Anonymous closures and underscore-prefixed helpers are heuristic noise:
+    # their incoming edges are often invisible to name-based attribution.
+    db = LexicalStore(tmp_path / "lexical.db")
+    db.replace_file_edges(PROJECT, "cli.py", [EdgeStub("cli.py", 2, "worker", "call")], [])
+    db.replace_file(PROJECT, "cli.py", [
+        _chunk("cli.py", "main", "function", 1, 3),
+        _chunk("cli.py", "_helper", "function", 4, 6),
+        _chunk("cli.py", "<anonymous-closure>", "function", 7, 9),
+    ])
+    result = nav.entry_points(db, PROJECT)
+    assert result["granularity"] == "symbol"
+    assert [e["symbol_name"] for e in result["entries"]] == ["main"]
+    db.close()
 
 
 def test_entry_points_excludes_documentation_chunks(tmp_path):
@@ -559,6 +591,18 @@ def test_graph_summary_bidirectional(subgraph_store):
     assert helper["files"] == ["core.py"]
     assert helper["kind"] == "function"
     assert result["nodes"][0]["name"] == "helper"
+    # Every node is locally defined in this subgraph.
+    assert all(n["defined"] is True for n in result["nodes"])
+
+
+def test_graph_summary_marks_undefined_names(edge_type_store):
+    # ``config`` is referenced but never defined in the fixture: builtins and
+    # library targets are flagged so consumers can filter the noise.
+    result = nav.graph_summary(edge_type_store, PROJECT, "center", max_depth=3)
+    by_name = {n["name"]: n for n in result["nodes"]}
+    assert by_name["config"]["defined"] is False
+    assert by_name["center"]["defined"] is True
+    assert by_name["leaf"]["defined"] is True
 
 
 def test_graph_summary_depth_cutoff_is_truncated(subgraph_store):
