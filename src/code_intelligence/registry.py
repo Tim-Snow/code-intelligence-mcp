@@ -591,6 +591,7 @@ async def app_lifespan(
                 name: dict(config)
                 for name, config in projects_config.get("projects", {}).items()
             },
+            indexer=indexer,
             lexical_weight=float(
                 (indexing.get("retrieval") or {}).get("lexical_weight", 1.0)
             ),

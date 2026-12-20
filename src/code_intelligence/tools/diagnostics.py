@@ -1,6 +1,7 @@
 """diagnostics MCP tool handlers."""
 from __future__ import annotations
 
+import asyncio
 import os
 import platform
 import time
@@ -19,7 +20,9 @@ from code_intelligence.app import (
 )
 from code_intelligence.diagnostics import DiagnosticsError
 from code_intelligence.dispatch import _execution_call, _execution_call_paged
+from code_intelligence.locking import project_lock
 from code_intelligence.pagination import clamp, envelope, paginate
+from code_intelligence.reconcile import MANIFEST_FILENAME
 from code_intelligence.storage.metadata import load_index_metadata
 from code_intelligence.tools._shared import register
 
@@ -108,6 +111,84 @@ def index_status(
         "project_count": len(output),
         "watcher": state.watcher.status() if state.watcher else None,
         "projects": output,
+    })
+
+
+@register
+async def reindex_project(
+    ctx: Context[AppContext],
+    project: str | None = None,
+    full: bool = False,
+    wait: bool = True,
+    timeout: float = 600.0,
+) -> str:
+    """Queue whole-project reconciliation (or a full rebuild) on the background indexer.
+
+    Reconciliation is hash-based: unchanged files cost only a comparison, so
+    this is also the cross-store repair path. ``full=True`` forgets the
+    recorded state first (manifest, lexical rows, vector collection contents)
+    so every source file is re-embedded. ``wait=True`` (default) blocks until
+    the job finishes or ``timeout`` seconds elapse; when ``wait`` is false, or
+    the wait times out, the job keeps running and ``index_status`` reports its
+    progress. A job already queued or running for the project is reused.
+    """
+
+    state = ctx.request_context.lifespan_context
+    indexer = state.indexer
+    if indexer is None:
+        return json_result({"error": "Background indexer is not available."})
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        name = runtime.name
+
+    if full:
+        # Forget recorded state under the exclusive lock so an interrupted
+        # rebuild cannot be mistaken for a complete index (same semantics as
+        # `index_project --full`).
+        with project_lock(runtime.index_path, exclusive=True):
+            (runtime.index_path / MANIFEST_FILENAME).unlink(missing_ok=True)
+            runtime.lexical_store.rebuild([])
+            runtime.vector_store.reset()
+
+    runtime.index_state = "indexing"
+    runtime.index_error = None
+    indexer.submit(name, runtime, state.embedder)
+
+    requested = "full" if full else "reconcile"
+    if not wait:
+        return json_result(
+            {"project": name, "requested": requested, "queued": True}
+        )
+
+    finished = await asyncio.to_thread(indexer.wait_project, name, timeout)
+
+    with runtime.index_lock:
+        vector_count = runtime.vector_store.count()
+        lexical_count = runtime.lexical_store.count(name)
+    with runtime.metrics_lock:
+        indexing = {
+            "state": runtime.index_state,
+            "done": runtime.index_done,
+            "total": runtime.index_total,
+            "error": runtime.index_error,
+            "last_indexed_at": runtime.last_indexed_at,
+            "last_error": runtime.last_error,
+        }
+
+    return json_result({
+        "project": name,
+        "requested": requested,
+        "queued": True,
+        "finished": finished,
+        "timed_out": not finished,
+        "vector_count": vector_count,
+        "lexical_count": lexical_count,
+        "counts_match": vector_count == lexical_count,
+        "indexing": indexing,
     })
 
 

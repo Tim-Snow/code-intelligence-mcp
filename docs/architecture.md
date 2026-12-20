@@ -229,6 +229,8 @@ While the server runs, `registry.run_periodic_consistency_repair` re-submits eve
 
 `index_status` reports counts, `counts_match` (vector and lexical counts plus the persisted metadata `chunk_count`), `metadata_matches`, `unsynced_files`, recent success/error metrics and watcher queue counts. It does not run the full comparison; use `index_project --verify`.
 
+The `reindex_project` MCP tool queues whole-project reconciliation (or a full rebuild, which first forgets the manifest, lexical rows and vector contents under the exclusive project lock) on the `BackgroundIndexer`. An in-flight or queued job for the project is reused. With `wait=true` it blocks until the job finishes or `timeout` seconds elapse and then reports counts, `counts_match` and the indexing metrics; with `wait=false`, or after a timeout, the job keeps running and `index_status` reports its progress.
+
 ## Hybrid retrieval
 
 The retriever combines:
@@ -452,7 +454,6 @@ Learn
 Potential additions include:
 
 - Deeper call-graph and data-flow analysis: cross-function propagation exists (`dataflow_trace`), but dynamic scoping, aliasing and operator semantics inside composite arguments remain unresolved.
-- MCP-triggered reconciliation and repair (currently CLI-only via `index_project`).
 
 The initial approach is to keep these capabilities as modular tools in one MCP server.
 

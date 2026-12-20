@@ -231,6 +231,7 @@ The server is intended for use on a trusted local network. Keep its network expo
 | `get_symbol` | Retrieve a symbol and its source. |
 | `get_file_structure` | Inspect the structure of a source file. |
 | `index_status` | Inspect project indexing status, vector/lexical count consistency, health status, watcher queue depth and indexing metrics. |
+| `reindex_project` | Queue whole-project reconciliation or a full rebuild on the background indexer (the MCP equivalent of `index_project`); optionally fire-and-forget or bounded-wait. |
 
 ### Documentation intelligence
 
@@ -376,6 +377,8 @@ python -m code_intelligence.index_project <project> --full    # rebuild from scr
 Run these from the same working directory as the server if `index_path` is relative; absolute paths are safer.
 
 It is safe to run them while the server is running: a per-project file lock makes the watcher defer its updates until the command finishes. Searches still work, but may return partial results during `--full`. After upgrading, restart the server first, because older versions do not take the lock.
+
+The same operations are available over MCP as the `reindex_project` tool (reconcile/repair and `full` rebuild, with fire-and-forget or bounded-wait semantics).
 
 Startup and manual indexing compare Qdrant, SQLite and the source files, and repair only the files that differ. `index_status` reports `unsynced_files`: updates that started but have not reached both stores.
 
@@ -527,7 +530,6 @@ The actual source tree may contain additional modules.
 
 ### MCP tools
 
-- MCP-triggered reindex/reconcile/repair. Currently only the `index_project` CLI offers this; needs locking and timeout design for a long-running tool.
 - Visibility into the server's own lexical store via the `db_*` tools; the index SQLite file lives outside project roots, so it is not discoverable.
 - Optional write-side git operations (stage, commit, checkout) behind configuration; the git tools are read-only, so commits fall back to the client's shell.
 - Configurable scan caps for `search_text` and `db_search_sql` (currently fixed at 2000 files).

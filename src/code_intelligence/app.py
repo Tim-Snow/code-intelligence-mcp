@@ -74,6 +74,8 @@ class AppContext:
     diagnostics_max_log_entries: int = diagops.DEFAULT_MAX_LOG_ENTRIES
     diagnostics_max_log_message_chars: int = diagops.DEFAULT_MAX_LOG_MESSAGE_CHARS
     diagnostics_capture_level: str = "DEBUG"
+    # Whole-project reconciliation queue (set by the application lifespan).
+    indexer: Any = None
 
 
 def json_result(data: Any) -> str:
