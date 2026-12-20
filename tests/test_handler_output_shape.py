@@ -591,12 +591,47 @@ def test_data_flow_envelope(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# Docs list handlers (get_config list mode + list_docs)
+# Docs list handlers (get_doc_config list mode + list_docs)
 # ---------------------------------------------------------------------------
 
-def test_get_config_list_envelope_offset_zero():
+def test_get_config_returns_live_project_config():
     ctx = _make_ctx()
-    payload = _payload(server.get_config, ctx, "proj", limit=10, offset=0)
+    ctx.request_context.lifespan_context.configured_projects["proj"] = {
+        "path": "/repo/proj",
+        "index_path": "/indexes/proj",
+        "languages": ["python"],
+        "enabled": True,
+    }
+    payload = _payload(server.get_config, ctx, "proj")
+    assert payload["project"] == "proj"
+    assert payload["config"]["path"] == "/repo/proj"
+    assert payload["config"]["index_path"] == "/indexes/proj"
+    assert payload["config"]["enabled"] is True
+
+
+def test_get_config_falls_back_to_runtime_without_config_entry():
+    runtime = SimpleNamespace(
+        name="proj",
+        root="/repo/proj",
+        index_path="/indexes/proj",
+    )
+    state = server.AppContext(
+        projects={"proj": runtime},
+        embedder=object(),
+        lock=threading.RLock(),
+        configured_projects={},
+    )
+    ctx = SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
+    payload = _payload(server.get_config, ctx, "proj")
+    assert payload["project"] == "proj"
+    assert payload["config"]["path"] == "/repo/proj"
+    assert payload["config"]["index_path"] == "/indexes/proj"
+    assert payload["config"]["enabled"] is True
+
+
+def test_get_doc_config_list_envelope_offset_zero():
+    ctx = _make_ctx()
+    payload = _payload(server.get_doc_config, ctx, "proj", limit=10, offset=0)
     _assert_envelope_fields(payload)
     assert payload["count"] == 1
     assert payload["total_available"] == 1
@@ -604,9 +639,9 @@ def test_get_config_list_envelope_offset_zero():
     assert payload["files"]
 
 
-def test_get_config_list_envelope_past_end():
+def test_get_doc_config_list_envelope_past_end():
     ctx = _make_ctx()
-    payload = _payload(server.get_config, ctx, "proj", limit=10, offset=99)
+    payload = _payload(server.get_doc_config, ctx, "proj", limit=10, offset=99)
     _assert_envelope_fields(payload)
     assert payload["count"] == 0
     assert payload["total_available"] == 1

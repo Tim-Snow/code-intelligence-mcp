@@ -939,6 +939,7 @@ from code_intelligence.tools.search import (
     search_docs,
     get_readme,
     get_config,
+    get_doc_config,
     search_adrs,
     list_docs,
     find_symbol,

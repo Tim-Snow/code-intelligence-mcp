@@ -245,11 +245,54 @@ def get_readme(
 def get_config(
     ctx: Context[AppContext],
     project: str | None = None,
+) -> str:
+    """Read a project's configuration entry from the live server config.
+
+    Returns the resolved project's entry as recorded in the server's
+    ``config/projects.yaml`` (source path, index path, languages,
+    excluded directories, enabled state and any other configured keys).
+    When no entry exists in the live configuration, values derived from
+    the loaded runtime are returned instead.
+
+    For the project's *indexed* YAML/JSON configuration files (doc
+    chunks stored in the index), use ``get_doc_config`` instead.
+    """
+
+    state = ctx.request_context.lifespan_context
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+
+        entry = state.configured_projects.get(runtime.name)
+        if entry:
+            return json_result({"project": runtime.name, "config": dict(entry)})
+
+        # No live configuration entry: fall back to runtime-derived values.
+        return json_result({
+            "project": runtime.name,
+            "config": {
+                "path": str(runtime.root),
+                "index_path": str(runtime.index_path),
+                "enabled": True,
+            },
+        })
+
+
+@register
+def get_doc_config(
+    ctx: Context[AppContext],
+    project: str | None = None,
     name: str | None = None,
     limit: int = 50,
     offset: int = 0,
 ) -> str:
-    """Read a project configuration file (YAML/JSON) from the index.
+    """Read indexed YAML/JSON configuration files from the project index.
+
+    These are configuration *document* chunks stored in the index, not
+    the server's live project configuration (see ``get_config``).
 
     Omit ``name`` to list indexed configuration files with their
     top-level keys. Provide ``name`` (a file path or key) to return
