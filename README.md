@@ -489,16 +489,6 @@ The actual source tree may contain additional modules.
 
 ## Roadmap
 
-### MCP tool ergonomics & observability
-
-**Structure**
-
-- Split the single ~2800-line `server.py` (54 `@mcp.tool` handlers) into `tools/{search,filesystem,git,diagnostics,graph}.py` behind one shared decorator that applies the compact-output and logging concerns uniformly — turns those into a one-line change instead of ~54 edits (see also "Tech debt → godfiles need splitting").
-
-**Known gaps (not yet fixed)**
-
-- `project` is required on multi-project setups, but the error does not list the available projects.
-
 ### Languages
 
 - C(pp)

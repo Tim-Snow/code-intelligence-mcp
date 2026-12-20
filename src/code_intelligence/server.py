@@ -6,6 +6,8 @@ import logging
 import os
 import platform
 import sys
+if __name__ == "__main__":
+    sys.modules.setdefault("code_intelligence.server", sys.modules["__main__"])
 import threading
 import time
 from datetime import datetime, timezone
