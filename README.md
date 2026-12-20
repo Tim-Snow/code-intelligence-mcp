@@ -369,6 +369,8 @@ systemctl --user stop code-intelligence.service
 journalctl --user -u code-intelligence.service -f
 ```
 
+`stop` waits for in-flight indexing work (watcher tasks and background reconciliation) to drain before the process exits. The local unit sets `TimeoutStopSec=30` so a slow drain ends in a timely SIGKILL rather than the 90-second default; interrupted files are repaired by the next startup reconciliation.
+
 ## Development
 
 Activate the virtual environment:

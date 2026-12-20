@@ -75,7 +75,7 @@ During startup, enabled projects are initialized and their indexes are reconcile
 
 The filesystem watcher and configuration monitor are then started.
 
-During shutdown, background tasks and the watcher are stopped before the underlying stores are closed.
+During shutdown, background tasks and the watcher are stopped before the underlying stores are closed. Shutdown is not instantaneous: in-flight indexing work drains first, and a single embedding request can hold a worker for up to `embedding.timeout` seconds. Reconciliation stop checks run between files, so a stopped reconcile job finishes its current file before exiting. When running as a systemd service, set `TimeoutStopSec` (the local unit uses 30) so a slow drain ends in a timely SIGKILL; interrupted files remain pending in `file_state` and are repaired by the next reconciliation.
 
 ## Project configuration
 
