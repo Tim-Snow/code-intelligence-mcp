@@ -316,13 +316,13 @@ Read-only inspection of the project source tree, constrained to the project root
 | `read_file` | File content, optionally a 1-based inclusive line range. |
 | `read_files` | Read several files in one request; per-file errors do not abort the batch. |
 | `get_file_info` | Size, type, timestamps and word/line/character counts. |
-| `find_files` | Glob-based file discovery. |
+| `find_files` | Glob-based file discovery; wildcards match at any depth by default (`recursive=True`), set `recursive=False` to limit matches to one directory level. |
 | `search_text` | Line-based literal or regular expression search. |
 | `get_directory_tree` | Bounded nested directory tree. |
 | `file_exists` | Check whether a path exists (paths outside the root report `exists: false`). |
 | `get_project_roots` | Configured projects, their source roots, index paths and load state. |
 
-Paths are relative to the project root (an optional `project` argument selects it when several are loaded). Indexer-excluded directories (`.git`, `node_modules`, `venv`, …) are skipped, binary files are rejected, and every output is bounded with an explicit `truncated` flag.
+Paths are relative to the project root (an optional `project` argument selects it when several are loaded). Indexer-excluded directories (`.git`, `node_modules`, `venv`, …) are skipped, binary files are rejected, and every output is bounded with an explicit `truncated` flag. In `find_files`, patterns that already contain `**` are used as written.
 
 Search results are references to source code, not a replacement for reading the actual source files. Agents should inspect relevant code before making changes.
 

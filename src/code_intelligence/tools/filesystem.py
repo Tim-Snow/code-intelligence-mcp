@@ -89,10 +89,17 @@ async def find_files(
     pattern: str,
     limit: int = 200,
     offset: int = 0,
+    recursive: bool = True,
     project: str | None = None,
     all_projects: bool = False,
 ) -> str:
     """Find files matching a glob pattern, skipping excluded directories.
+
+    Wildcards match at any depth by default (``recursive=True``): ``*.py``
+    is expanded to ``**/*.py``. Set ``recursive=False`` to limit matches
+    to the exact directory level of the pattern. Patterns containing ``**``
+    are used as written. ``expanded_pattern`` reports the pattern actually
+    globbed.
 
     ``files`` is paged with ``limit``/``offset``. When ``all_projects=True``
     the search runs against every loaded project and ``files`` is the merged
@@ -110,6 +117,7 @@ async def find_files(
             limit=limit,
             offset=offset,
             pattern=pattern,
+            recursive=recursive,
         )
 
     limit, offset = clamp(limit, offset)
@@ -126,7 +134,11 @@ async def find_files(
     for name, root in runs:
         try:
             result = await asyncio.to_thread(
-                fstools.find_files, root, pattern=pattern, limit=fetch_count
+                fstools.find_files,
+                root,
+                pattern=pattern,
+                limit=fetch_count,
+                recursive=recursive,
             )
         except fstools.FilesystemError as exc:
             return json_result({"error": str(exc), "project": name})

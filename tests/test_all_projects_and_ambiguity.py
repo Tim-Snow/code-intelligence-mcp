@@ -215,6 +215,33 @@ def test_find_files_single_project_unchanged(project_roots):
     assert payload["count"] == 1
 
 
+def test_find_files_recursive_flag_threads_through(project_roots):
+    (project_roots["alpha"] / "pkg").mkdir()
+    (project_roots["alpha"] / "pkg" / "sub.py").write_text("x = 1\n")
+    ctx = _make_ctx(list(project_roots), project_roots)
+
+    recursive = asyncio.run(
+        _async_payload(server.find_files, ctx, pattern="*.py", project="alpha")
+    )
+    assert {entry["path"] for entry in recursive["files"]} == {
+        "module.py",
+        "pkg/sub.py",
+    }
+    assert recursive["expanded_pattern"] == "**/*.py"
+
+    flat = asyncio.run(
+        _async_payload(
+            server.find_files,
+            ctx,
+            pattern="*.py",
+            project="alpha",
+            recursive=False,
+        )
+    )
+    assert {entry["path"] for entry in flat["files"]} == {"module.py"}
+    assert flat["expanded_pattern"] == "*.py"
+
+
 def test_search_text_all_projects_merges(project_roots):
     ctx = _make_ctx(list(project_roots), project_roots)
     payload = asyncio.run(

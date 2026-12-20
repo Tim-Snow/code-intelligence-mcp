@@ -262,6 +262,43 @@ def test_find_files_pattern_validation(project):
         fstools.find_files(project, "")
 
 
+def test_find_files_bare_star_is_recursive(project):
+    # No .py file at the fixture root: bare *.py used to return 0 hits.
+    result = fstools.find_files(project, "*.py")
+    paths = {entry["path"] for entry in result["files"]}
+    assert paths == {"src/app.py", "src/lib/util.py"}
+
+
+def test_find_files_recursive_false(project):
+    result = fstools.find_files(project, "*.py", recursive=False)
+    assert result["files"] == []
+    result = fstools.find_files(project, "src/*.py", recursive=False)
+    paths = {entry["path"] for entry in result["files"]}
+    assert paths == {"src/app.py"}
+
+
+def test_find_files_dir_prefix_recursive(project):
+    result = fstools.find_files(project, "src/*.py")
+    paths = {entry["path"] for entry in result["files"]}
+    assert paths == {"src/app.py", "src/lib/util.py"}
+
+
+def test_find_files_explicit_double_star_unchanged(project):
+    result = fstools.find_files(project, "**/util.py")
+    paths = {entry["path"] for entry in result["files"]}
+    assert paths == {"src/lib/util.py"}
+    assert result["expanded_pattern"] == "**/util.py"
+
+
+def test_find_files_payload_fields(project):
+    result = fstools.find_files(project, "*.py")
+    assert result["recursive"] is True
+    assert result["expanded_pattern"] == "**/*.py"
+    result = fstools.find_files(project, "src/*.py", recursive=False)
+    assert result["recursive"] is False
+    assert result["expanded_pattern"] == "src/*.py"
+
+
 def test_search_text_literal(project):
     result = fstools.search_text(project, "def helper")
     files = {entry["file"] for entry in result["results"]}

@@ -276,8 +276,36 @@ def read_files(root: Path, files: list) -> dict:
     }
 
 
-def find_files(root: Path, pattern: str, limit: int = 200) -> dict:
-    """Find files matching a glob pattern, skipping excluded directories."""
+def _expand_recursive_pattern(pattern: str) -> str:
+    """Expand a non-recursive glob so wildcards match at any depth.
+
+    ``Path.glob`` treats ``*`` as non-recursive, so a bare ``*.py`` only
+    matches root-level files. With a trailing wildcard component the
+    pattern is prefixed with ``**/`` (``*.py`` -> ``**/*.py``) and
+    wildcard components elsewhere are rewritten to ``**``
+    (``a/*/b.py`` -> ``a/**/b.py``). Patterns already containing ``**``
+    or with no wildcards are returned unchanged.
+    """
+    if "**" in pattern or "*" not in pattern:
+        return pattern
+    parts = [part for part in pattern.split("/") if part]
+    expanded: list[str] = []
+    for index, part in enumerate(parts):
+        if index == len(parts) - 1:
+            expanded.append(f"**/{part}" if "*" in part else part)
+        else:
+            expanded.append("**" if "*" in part else part)
+    return "/".join(expanded)
+
+
+def find_files(root: Path, pattern: str, limit: int = 200, recursive: bool = True) -> dict:
+    """Find files matching a glob pattern, skipping excluded directories.
+
+    With ``recursive=True`` (the default) wildcard components match at any
+    depth: ``*.py`` is expanded to ``**/*.py``. ``recursive=False`` limits
+    matches to the exact directory level (plain ``Path.glob`` semantics).
+    Patterns already containing ``**`` are used as written.
+    """
     normalized = str(pattern).replace("\\", "/").strip()
     parts = Path(normalized).parts
     if not normalized or Path(normalized).is_absolute() or ".." in parts:
@@ -287,9 +315,10 @@ def find_files(root: Path, pattern: str, limit: int = 200) -> dict:
 
     root_resolved = root.resolve()
     limit = _clamp(limit, 1000)
+    expanded = _expand_recursive_pattern(normalized) if recursive else normalized
 
     try:
-        candidates = sorted(root_resolved.glob(normalized))
+        candidates = sorted(root_resolved.glob(expanded))
     except (OSError, ValueError) as exc:
         raise FilesystemError(f"Invalid glob pattern: {exc}") from None
 
@@ -306,6 +335,8 @@ def find_files(root: Path, pattern: str, limit: int = 200) -> dict:
 
     return {
         "pattern": normalized,
+        "recursive": recursive,
+        "expanded_pattern": expanded,
         "files": matches[:limit],
         "count": len(matches[:limit]),
         "truncated": truncated,
