@@ -19,6 +19,17 @@ qdrant:
   url: http://localhost:6333
   timeout: 60
 
+# Optional: MCP server bind settings. Defaults bind 0.0.0.0:8000 and allow
+# only localhost origins; add the LAN address your clients use to
+# allowed_hosts (DNS rebinding protection rejects other Host headers).
+# server:
+#   host: 0.0.0.0
+#   port: 8000
+#   allowed_hosts:
+#     - localhost:8000
+#     - 127.0.0.1:8000
+#   allowed_origins: []
+
 # Optional: automatically generate and maintain evaluation question sets.
 # Uncomment and set a local chat model to enable.
 # question_generation:

@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import logging
 import sys
+from pathlib import Path
 
 if __name__ == "__main__":
     sys.modules.setdefault("code_intelligence.server", sys.modules["__main__"])
 
+import yaml
 from mcp.server.transport_security import TransportSecuritySettings
 
 from code_intelligence import dataflow  # noqa: F401  (compat re-export)
@@ -26,6 +28,7 @@ from code_intelligence.app import (  # noqa: F401  (compat re-exports)
     json_result,
     resolve_project,
 )
+from code_intelligence.constants import BASE_DIR
 from code_intelligence.registry import (  # noqa: F401
     app_lifespan,
     reconcile_project_config,
@@ -34,6 +37,35 @@ from code_intelligence.storage.qdrant import collection_name_for  # noqa: F401
 
 from code_intelligence.tool_logging import ToolDispatchLogger
 from mcp.server import MCPServer
+
+
+SERVER_CONFIG_PATH = BASE_DIR / "config" / "indexing.yaml"
+DEFAULT_BIND_HOST = "0.0.0.0"
+DEFAULT_BIND_PORT = 8000
+
+
+def load_server_settings(path: Path = SERVER_CONFIG_PATH) -> dict:
+    """Resolve the server bind settings from the ``server:`` section of the
+    indexing configuration, falling back to safe loopback-friendly defaults.
+    """
+    section: dict = {}
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        raw = {}
+    if isinstance(raw, dict) and isinstance(raw.get("server"), dict):
+        section = raw["server"]
+
+    port = int(section.get("port", DEFAULT_BIND_PORT))
+    return {
+        "host": str(section.get("host", DEFAULT_BIND_HOST)),
+        "port": port,
+        "allowed_hosts": list(
+            section.get("allowed_hosts")
+            or [f"localhost:{port}", f"127.0.0.1:{port}"]
+        ),
+        "allowed_origins": list(section.get("allowed_origins") or []),
+    }
 
 
 mcp = MCPServer(
@@ -150,20 +182,17 @@ def main() -> None:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
 
+    settings = load_server_settings()
     transport_security = TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
-        allowed_hosts=[
-            "192.168.1.28:8000",
-            "localhost:8000",
-            "127.0.0.1:8000",
-        ],
-        allowed_origins=[],
+        allowed_hosts=settings["allowed_hosts"],
+        allowed_origins=settings["allowed_origins"],
     )
 
     mcp.run(
         transport="streamable-http",
-        host="0.0.0.0",
-        port=8000,
+        host=settings["host"],
+        port=settings["port"],
         streamable_http_path="/mcp",
         transport_security=transport_security,
     )

@@ -188,6 +188,10 @@ qdrant:
 | `timeout` | Embedding request timeout in seconds. |
 | `qdrant.url` | Standalone Qdrant server endpoint (see `compose.yaml`). |
 | `qdrant.timeout` | Qdrant request timeout in seconds. |
+| `server.host` | Bind address for the MCP HTTP server (default `0.0.0.0`). |
+| `server.port` | Bind port for the MCP HTTP server (default `8000`). |
+| `server.allowed_hosts` | Host headers accepted by DNS rebinding protection (default `localhost:<port>` and `127.0.0.1:<port>`; add the LAN address clients use). |
+| `server.allowed_origins` | Origin headers accepted in addition to allowed hosts (default none). |
 | `git.timeout` | Timeout in seconds per git tool invocation (default 30). |
 | `commit_message.model` | Ollama chat model that reads the diff and writes the Conventional Commits message for `generate_conventional_commit_message`; unset or unreachable falls back to the built-in heuristic (named in `fallback_reason`). |
 | `commit_message.base_url` | Ollama endpoint for commit message drafting (default `http://localhost:11434`). |
@@ -546,7 +550,6 @@ The actual source tree may contain additional modules.
 
 ### Tech debt
 
-- **Hard-coded network settings in `server.py`.** The server binds `0.0.0.0:8000` and `allowed_hosts` includes the LAN address `192.168.1.28:8000` with an empty `allowed_origins` list. Host, port and allowed hosts/origins are not configurable through `indexing.yaml` or the environment.
 - **Compatibility shim in `server.py`.** `server.py` re-exports `dataflow`, `navigation` and `app` symbols purely so legacy `server.<name>` references and test patches keep working. This shim should be retired once callers and tests import from the owning modules.
 - **Name-based edge attribution in navigation/graph tools.** Call, reference and import edges are keyed by symbol name, so same-named symbols defined in different files merge into one identity; results only flag `ambiguous` rather than resolving to a specific definition. Same-name cross-module delegation and collisions with library methods can produce false edges (e.g. one-element `call_cycles`).
 - **Cross-store updates are not transactional.** Qdrant and SQLite writes for a file replacement are separate operations; a crash between them can leave stale or missing records until the next startup/manual reconciliation repairs them.
