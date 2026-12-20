@@ -567,9 +567,9 @@ def test_data_flow_envelope(tmp_path, monkeypatch):
         "end_line": 2,
     }
     flows = [{"line": i, "kind": "use"} for i in range(4)]
-    from code_intelligence.tools import graph as graph_tools
+    from code_intelligence.tools import flow as flow_tools
 
-    monkeypatch.setattr(graph_tools, "function_flows", lambda *a, **k: (flows, False))
+    monkeypatch.setattr(flow_tools, "function_flows", lambda *a, **k: (flows, False))
 
     lexical_store = SimpleNamespace(fetchone=lambda _sql, _params: row)
     runtime = SimpleNamespace(

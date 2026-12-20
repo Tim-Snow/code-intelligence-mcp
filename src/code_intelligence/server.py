@@ -146,15 +146,12 @@ from code_intelligence.tools.diagnostics import (  # noqa: E402,F401
 )
 
 from code_intelligence.tools.graph import (  # noqa: E402,F401
-    data_flow,
-    dataflow_trace,
     graph_summary,
     explain_module,
     entry_points,
     hotspots,
     call_cycles,
     impact,
-    investigate_symbol,
     trace_symbol,
     callers,
     callees,
@@ -162,6 +159,15 @@ from code_intelligence.tools.graph import (  # noqa: E402,F401
     references_out,
     importees,
     importers,
+)
+
+from code_intelligence.tools.flow import (  # noqa: E402,F401
+    data_flow,
+    dataflow_trace,
+)
+
+from code_intelligence.tools.reports import (  # noqa: E402,F401
+    investigate_symbol,
 )
 
 

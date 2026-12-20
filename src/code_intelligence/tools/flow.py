@@ -1,0 +1,197 @@
+"""Data-flow MCP tool handlers (``data_flow``, ``dataflow_trace``)."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from mcp.server.mcpserver import Context
+
+from code_intelligence import dataflow
+from code_intelligence.app import (
+    AppContext,
+    _project_error_payload,
+    json_result,
+    resolve_project,
+)
+from code_intelligence.chunking.flow import function_flows
+from code_intelligence.pagination import clamp, envelope, paginate
+from code_intelligence.tools._shared import register
+
+
+@register
+def data_flow(
+    symbol_id: str,
+    ctx: Context[AppContext],
+    project: str | None = None,
+    variable: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+) -> str:
+    """Parameter and local-variable data flow within one function.
+
+    Parses the indexed symbol's source and reports, as an ordered edge list,
+    where each parameter and local assignment is used: plain ``use``,
+    passed as a ``call-argument`` (``dst`` is the callee name) or ``return``ed.
+    ``variable`` restricts the result to one variable. Line numbers are
+    absolute (relative to the file start). The symbol must come from
+    :func:`get_file_structure` or :func:`find_symbol`.
+    """
+    state = ctx.request_context.lifespan_context
+
+    limit, offset = clamp(limit, offset, 500)
+    fetch_count = offset + limit
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        row = runtime.lexical_store.fetchone(
+            """
+            SELECT symbol_id, symbol_name, file_path, language, start_line, end_line
+            FROM code_chunks_fts
+            WHERE project = ? AND symbol_id = ?
+            LIMIT 1
+            """,
+            (runtime.name, symbol_id),
+        )
+
+    if row is None:
+        return json_result({
+            "error": "Symbol not found.",
+            "symbol_id": symbol_id,
+            "project": runtime.name,
+        })
+
+    file_rel = Path(row["file_path"].replace("\\", "/"))
+    if file_rel.is_absolute() or ".." in file_rel.parts:
+        return json_result({
+            "error": "Indexed file path is not relative to the project root.",
+            "symbol_id": symbol_id,
+            "file_path": row["file_path"],
+        })
+
+    file_abs = runtime.root / file_rel
+    if not file_abs.is_file():
+        return json_result({
+            "error": "Source file is missing; re-index to pick it up.",
+            "symbol_id": symbol_id,
+            "file_path": file_rel.as_posix(),
+        })
+
+    try:
+        lines = file_abs.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError as exc:
+        return json_result({
+            "error": f"Cannot read source file: {exc}",
+            "symbol_id": symbol_id,
+            "file_path": file_rel.as_posix(),
+        })
+    start = int(row["start_line"]) - 1
+    end = int(row["end_line"])
+    source = "\n".join(lines[start:end])
+
+    try:
+        flows, truncated = function_flows(
+            row["language"], source, variable, max(1, min(fetch_count, 500))
+        )
+    except KeyError:
+        return json_result({
+            "error": f"Data flow is not supported for language: {row['language']}",
+            "symbol_id": symbol_id,
+        })
+    except Exception as exc:  # pragma: no cover - parser/grammar failures
+        return json_result({
+            "error": f"Failed to parse the function source: {exc}",
+            "symbol_id": symbol_id,
+        })
+
+    line_offset = int(row["start_line"]) - 1
+    for flow in flows:
+        flow["line"] += line_offset
+
+    page = paginate(flows, offset, limit)
+    total_available = None if truncated else len(flows)
+    return json_result({
+        "project": runtime.name,
+        "symbol_id": symbol_id,
+        "symbol_name": row["symbol_name"],
+        "file_path": file_rel.as_posix(),
+        "start_line": int(row["start_line"]),
+        "end_line": int(row["end_line"]),
+        "language": row["language"],
+        "variable": variable,
+        **envelope(page, total_available, flows=list(page.items)),
+    })
+
+
+@register
+def dataflow_trace(
+    symbol_id: str,
+    ctx: Context[AppContext],
+    variable: str | None = None,
+    max_depth: int = 3,
+    limit: int = 100,
+    offset: int = 0,
+    project: str | None = None,
+) -> str:
+    """Trace a parameter or local variable forward through call boundaries.
+
+    Follows the variable where it is passed as a call argument, maps it onto
+    the callee's parameter (positionally or by keyword) and continues inside
+    the callee until the value is used, returned, or the callee cannot be
+    resolved or mapped.
+
+    ``symbol_id`` is a symbol ID from search or symbol tools (project-scoped
+    when a project is given); ``variable`` is the parameter or local name to
+    follow. ``max_depth`` bounds how many call hops to follow (1-10, default
+    3); ``limit`` bounds the number of trace steps (default 100, cap 500).
+    ``project`` is required only when multiple projects are registered.
+
+    Read-only and best-effort: callee resolution is name-based (same-file
+    definitions preferred, alternates flagged ``ambiguous``) and variables in
+    composite expressions are reported ``unmapped``. The result carries a
+    ``truncated`` flag when a bound cut off the trace.
+    """
+    state = ctx.request_context.lifespan_context
+    limit, offset = clamp(limit, offset, 500)
+    fetch_count = offset + limit
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        try:
+            result = dataflow.trace_data_flow(
+                runtime.lexical_store,
+                runtime.name,
+                runtime.root,
+                symbol_id,
+                variable,
+                max_depth,
+                fetch_count,
+            )
+        except ValueError as exc:
+            return json_result(
+                {
+                    "project": runtime.name,
+                    "symbol_id": symbol_id,
+                    "variable": variable,
+                    "error": str(exc),
+                }
+            )
+
+    steps = result["steps"]
+    page = paginate(steps, offset, limit)
+    total_available = None if result["truncated"] else len(steps)
+    return json_result({
+        "project": runtime.name,
+        "symbol_id": result["symbol_id"],
+        "symbol_name": result["symbol_name"],
+        "file_path": result["file_path"],
+        "language": result["language"],
+        "start_line": result["start_line"],
+        "end_line": result["end_line"],
+        "variable": result["variable"],
+        "max_depth": result["max_depth"],
+        **envelope(page, total_available, steps=list(page.items)),
+    })
