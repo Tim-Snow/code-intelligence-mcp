@@ -126,6 +126,8 @@ A maximum file-size limit prevents unexpectedly large files from being indexed.
 
 The chunking layer extracts useful code units from source files.
 
+Documentation and configuration files are typed by chunk kind (`readme`, `api-spec`, `adr`, `guide`, `note`). ADR classification combines path conventions (`adr/`, `adrs/`, `decisions/`, `decision-records/` directories; `ADR-…` names) with a content heuristic for Markdown: a first heading mentioning "ADR" or "Architecture Decision", or at least two standard MADR section headings. Authoring convention: `docs/adr/template.md`.
+
 All languages are parsed with Tree-sitter grammars. Extracted structures include:
 
 - Functions.

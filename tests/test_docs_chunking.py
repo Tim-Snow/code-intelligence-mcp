@@ -145,13 +145,52 @@ def test_line_budget_still_enforced():
         ("docs/api-spec.md", "markdown", "api-spec"),
         ("openapi.yaml", "yaml", "api-spec"),
         ("docs/adr/0001-use-mcp.md", "markdown", "adr"),
+        ("docs/decisions/0007-adopt-qdrant.md", "markdown", "adr"),
+        ("docs/decision-records/2024-05-qdrant.md", "markdown", "adr"),
+        ("docs/architecture-decision.md", "markdown", "adr"),
+        ("ADR-0003-hybrid-retrieval.md", "markdown", "adr"),
         ("docs/guide/getting-started.md", "markdown", "guide"),
         ("notes.txt", "text", "note"),
         ("settings.json", "json", "note"),
+        ("docs/adr-review/checklist.md", "markdown", "note"),
     ],
 )
 def test_kind_classification(relative_path, language, expected):
     assert kind_for_file(relative_path, language) == expected
+
+
+def test_markdown_adr_title_detected_by_content():
+    text = (
+        "# Architecture Decision 0007: adopt Qdrant\n\n"
+        "The team chose a standalone Qdrant server.\n"
+    )
+
+    chunks = _extract("docs/notes/record.md", text, "markdown")
+
+    assert chunks
+    assert all(chunk.symbol_kind == "adr" for chunk in chunks)
+
+
+def test_markdown_madr_sections_detected_by_content():
+    text = (
+        "# Use MADR for decision records\n\n"
+        "## Status\n\nAccepted\n\n## Context\n\nWe need durable records.\n\n"
+        "## Decision\n\nAdopt MADR.\n"
+    )
+
+    chunks = _extract("docs/design/adr-format.md", text, "markdown")
+
+    assert chunks
+    assert all(chunk.symbol_kind == "adr" for chunk in chunks)
+
+
+def test_markdown_non_adr_stays_note():
+    text = "# Weekly sync\n\n## Status\n\nNothing decided yet.\n"
+
+    chunks = _extract("docs/notes/sync.md", text, "markdown")
+
+    assert chunks
+    assert all(chunk.symbol_kind == "note" for chunk in chunks)
 
 
 def test_unsupported_language_raises():

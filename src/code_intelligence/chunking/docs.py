@@ -18,6 +18,23 @@ MAX_DOC_CHUNK_LINES = 400
 
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 
+# Directory names that identify an ADR collection regardless of file names.
+_ADR_DIRECTORIES = frozenset({"adr", "adrs", "decisions", "decision-records"})
+
+# Standard MADR section headings, used to detect ADR-shaped content.
+_ADR_SECTION_NAMES = frozenset({
+    "status",
+    "context",
+    "decision",
+    "consequences",
+    "alternatives",
+    "considered options",
+    "positive consequences",
+    "negative consequences",
+})
+
+_ADR_TITLE_RE = re.compile(r"architecture decision|\badrs?\b", re.IGNORECASE)
+
 # File names that map directly to a chunk kind regardless of content.
 _KNOWN_KINDS = {
     "readme.md": "readme",
@@ -45,13 +62,38 @@ def kind_for_file(relative_path: str, language: str) -> str:
     if language in ("yaml", "json") and ("openapi" in stem or "swagger" in stem):
         return "api-spec"
 
-    if "adr" in stem or "adr" in parts[:-1]:
+    if "adr" in stem or "architecture-decision" in stem:
+        return "adr"
+
+    if any(part in _ADR_DIRECTORIES for part in parts[:-1]):
         return "adr"
 
     if "guide" in stem or "guide" in parts[:-1]:
         return "guide"
 
     return "note"
+
+
+def looks_like_adr(text: str) -> bool:
+    """Heuristic content check for ADR-shaped Markdown documents.
+
+    Recognizes records whose first heading names them as an ADR (for example
+    "ADR-0007" or "Architecture Decision: ...") and MADR-style records built
+    from at least two standard sections (Status, Context, Decision, ...).
+    """
+    headings = []
+    for line in text.splitlines():
+        match = _HEADING_RE.match(line)
+        if match:
+            headings.append(match.group(2).strip())
+
+    if headings and _ADR_TITLE_RE.search(headings[0]):
+        return True
+
+    standard_sections = sum(
+        1 for heading in headings if heading.lower() in _ADR_SECTION_NAMES
+    )
+    return standard_sections >= 2
 
 
 def _stable_symbol_id(file_path: str, start_line: int, end_line: int) -> str:
@@ -322,6 +364,8 @@ def extract_doc_chunks(
 
     text = source.decode("utf-8", errors="replace")
     kind = kind_for_file(relative_path, language)
+    if kind == "note" and language in ("markdown", "mdx") and looks_like_adr(text):
+        kind = "adr"
 
     if language in ("markdown", "mdx"):
         return _markdown_chunks(text, project, relative_path, language, kind)

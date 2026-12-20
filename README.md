@@ -228,7 +228,7 @@ The server is intended for use on a trusted local network. Keep its network expo
 
 ### Documentation intelligence
 
-Search the project's documentation and configuration content — README files, Markdown, ADRs, guides and YAML/JSON configuration files (chunked within a fixed character budget so long files remain indexable):
+Search the project's documentation and configuration content — README files, Markdown, ADRs, guides and YAML/JSON configuration files (chunked within a fixed character budget so long files remain indexable). ADRs are detected by path (`adr/`, `adrs/`, `decisions/` directories, `ADR-NNNN-…` names) or by content (a title mentioning "ADR"/"Architecture Decision", or MADR-style sections such as Status/Context/Decision); see `docs/adr/template.md` for the authoring convention.
 
 | Tool | Purpose |
 | --- | --- |
