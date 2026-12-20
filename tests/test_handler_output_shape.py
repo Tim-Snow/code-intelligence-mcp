@@ -782,3 +782,48 @@ def test_get_readme_full_keeps_legacy_dump():
     assert payload["sections"] == 3
     assert "<!-- Project (lines 1-3) -->" in payload["content"]
     assert "pip install" in payload["content"]
+
+
+def test_explain_architecture_payload_shape():
+    payload = _payload(server.explain_architecture, _make_ctx())
+    assert payload["project"] == "proj"
+    assert "doc_kinds" in payload
+    assert "readme" in payload
+    assert isinstance(payload["readme"]["sections"], list)
+    for key in ("files", "truncated"):
+        assert key in payload["adrs"]
+        assert key in payload["guides"]
+    assert "hint" in payload
+
+
+def test_find_related_decisions_envelope_fields():
+    payload = _payload(server.find_related_decisions, "q", _make_ctx(), limit=5, offset=0)
+    _assert_envelope_fields(payload)
+    assert payload["query"] == "q"
+    assert payload["project"] == "proj"
+    assert isinstance(payload["decisions"], list)
+    assert isinstance(payload["related_docs"], list)
+
+
+def test_find_related_decisions_omits_symbol_id_by_default():
+    row = _payload(server.find_related_decisions, "q", _make_ctx())["decisions"][0]
+    assert "symbol_id" not in row
+    for key in ("title", "file_path", "start_line", "end_line",
+                "sections_in_record", "status", "preview"):
+        assert key in row
+
+
+def test_find_related_decisions_includes_symbol_id_when_verbose():
+    row = _payload(
+        server.find_related_decisions, "q", _make_ctx(), verbose=True
+    )["decisions"][0]
+    assert row["symbol_id"] == _SAMPLE_ROW["symbol_id"]
+
+
+def test_find_related_decisions_groups_hits_by_record_file():
+    # The stub returns the same row (one file_path) for every hit, so all
+    # hits collapse into a single grouped decision.
+    payload = _payload(server.find_related_decisions, "q", _make_ctx())
+    assert len(payload["decisions"]) == 1
+    assert payload["decisions"][0]["file_path"] == _SAMPLE_ROW["file_path"]
+    assert payload["decisions"][0]["status"] is None

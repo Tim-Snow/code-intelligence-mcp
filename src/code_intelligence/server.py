@@ -941,6 +941,8 @@ from code_intelligence.tools.search import (
     get_config,
     get_doc_config,
     search_adrs,
+    explain_architecture,
+    find_related_decisions,
     list_docs,
     find_symbol,
     query_symbol_edges,

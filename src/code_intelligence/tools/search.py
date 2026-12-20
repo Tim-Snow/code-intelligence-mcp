@@ -587,6 +587,277 @@ def list_docs(
 
 
 @register
+def explain_architecture(
+    ctx: Context[AppContext],
+    project: str | None = None,
+    max_items: int = 50,
+) -> str:
+    """Return a documentation-driven overview of a project's architecture.
+
+    Composes bounded, deterministic listings from the index: chunk/file
+    counts per documentation kind, a README section index, one row per ADR
+    record and one row per guide. ``max_items`` caps each listing. Use
+    ``search_docs``, ``get_readme`` and ``search_adrs`` for content-level
+    lookup.
+    """
+
+    state = ctx.request_context.lifespan_context
+
+    max_items = min(max(1, int(max_items)), 200)
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+
+        placeholders = ",".join("?" for _ in DOC_CHUNK_KINDS)
+        count_rows = runtime.lexical_store.fetchall(
+            f"""
+            SELECT
+                symbol_kind,
+                COUNT(*) AS chunk_count,
+                COUNT(DISTINCT file_path) AS file_count
+            FROM code_chunks_fts
+            WHERE project = ? AND symbol_kind IN ({placeholders})
+            GROUP BY symbol_kind
+            """,
+            (runtime.name, *sorted(DOC_CHUNK_KINDS)),
+        )
+
+        def _listing_rows(kind: str) -> list:
+            return runtime.lexical_store.fetchall(
+                """
+                SELECT
+                    file_path,
+                    symbol_name,
+                    start_line,
+                    end_line
+                FROM code_chunks_fts
+                WHERE project = ? AND symbol_kind = ?
+                ORDER BY file_path ASC, start_line ASC
+                LIMIT ?
+                """,
+                (runtime.name, kind, max_items),
+            )
+
+        readme_rows = _listing_rows("readme")
+        adr_rows = _listing_rows("adr")
+        guide_rows = _listing_rows("guide")
+
+    doc_kinds = {
+        str(row.get("symbol_kind")): {
+            "chunks": row.get("chunk_count"),
+            "files": row.get("file_count"),
+        }
+        for row in count_rows
+    }
+
+    if not doc_kinds:
+        return json_result({
+            "project": runtime.name,
+            "error": "No documentation found in the index.",
+        })
+
+    def _file_listings(rows: list) -> dict:
+        files: dict[str, dict] = {}
+        ordered: list[dict] = []
+        for row in rows:
+            file_path = row["file_path"]
+            entry = files.get(file_path)
+            if entry is None:
+                entry = {
+                    "file_path": file_path,
+                    "title": str(row["symbol_name"]),
+                    "sections": 0,
+                    "first_line": row["start_line"],
+                    "last_line": row["end_line"],
+                }
+                files[file_path] = entry
+                ordered.append(entry)
+            entry["sections"] += 1
+            entry["last_line"] = max(entry["last_line"], row["end_line"])
+        return {
+            "files": ordered,
+            "truncated": len(rows) >= max_items,
+        }
+
+    readme = None
+    if readme_rows:
+        first_file = readme_rows[0]["file_path"]
+        sections = [
+            {
+                "name": str(row["symbol_name"]),
+                "start_line": row["start_line"],
+                "end_line": row["end_line"],
+            }
+            for row in readme_rows
+            if row["file_path"] == first_file
+        ]
+        readme = {
+            "file_path": first_file,
+            "sections": sections,
+            "truncated": len(readme_rows) >= max_items,
+        }
+
+    return json_result({
+        "project": runtime.name,
+        "doc_kinds": doc_kinds,
+        "readme": readme,
+        "adrs": _file_listings(adr_rows),
+        "guides": _file_listings(guide_rows),
+        "hint": "Use search_docs / get_readme / search_adrs for content-level lookup.",
+    })
+
+
+def _adr_status(source: str) -> str | None:
+    """Extract the value of a MADR-style Status section, if present.
+
+    Recognizes a ``Status`` heading (with optional inline value) and
+    returns the first non-empty line of its content, bounded to 300 chars.
+    """
+    lines = source.splitlines()
+    for index, line in enumerate(lines):
+        heading = line.strip().lstrip("#").strip()
+        if not (heading.lower() == "status" or heading.lower().startswith("status:")):
+            continue
+        if ":" in heading:
+            inline = heading.split(":", 1)[1].strip()
+            if inline:
+                return inline[:300]
+        for follow in lines[index + 1:]:
+            value = follow.strip()
+            if value:
+                return value[:300]
+        return None
+    return None
+
+
+@register
+def find_related_decisions(
+    query: str,
+    ctx: Context[AppContext],
+    project: str | None = None,
+    limit: int = 10,
+    offset: int = 0,
+    verbose: bool = False,
+) -> str:
+    """Find Architecture Decision Records related to a topic or component.
+
+    Hybrid-searches indexed ADR chunks for ``query`` and groups hits by
+    record file: each ``decisions`` row carries the best-matching section
+    (``title``, ``preview``), the record's section count and, when the
+    record has a MADR-style Status section, its ``status``. ``related_docs``
+    adds the top non-ADR documentation sections matching the same query
+    (guides, notes, README, API specs). Pass ``verbose=True`` to include
+    ``symbol_id``.
+    """
+
+    state = ctx.request_context.lifespan_context
+
+    limit, offset = clamp(limit, offset, 30)
+    fetch_count = offset + limit
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+
+        with runtime.index_lock:
+            adr_results = runtime.retriever.search(
+                query=query,
+                project=runtime.name,
+                limit=fetch_count,
+                candidate_limit=max(40, fetch_count * 4),
+                lexical_weight=state.lexical_weight,
+                kinds={"adr"},
+            )
+            other_results = runtime.retriever.search(
+                query=query,
+                project=runtime.name,
+                limit=5,
+                candidate_limit=20,
+                lexical_weight=state.lexical_weight,
+                kinds=set(DOC_CHUNK_KINDS) - {"adr"},
+            )
+
+    decisions: list[dict[str, Any]] = []
+    seen_files: set = set()
+
+    for result in adr_results:
+        file_path = result.get("file_path")
+        if file_path in seen_files:
+            continue
+        seen_files.add(file_path)
+
+        with runtime.index_lock:
+            siblings = runtime.lexical_store.fetchall(
+                """
+                SELECT
+                    symbol_name,
+                    source
+                FROM code_chunks_fts
+                WHERE project = ? AND file_path = ? AND symbol_kind = 'adr'
+                ORDER BY start_line ASC
+                """,
+                (runtime.name, file_path),
+            )
+
+        status = None
+        for sibling in siblings:
+            status = _adr_status(str(sibling["source"]))
+            if status is not None:
+                break
+
+        row = {
+            "title": result.get("symbol_name"),
+            "file_path": file_path,
+            "start_line": result.get("start_line"),
+            "end_line": result.get("end_line"),
+            "sections_in_record": len(siblings),
+            "status": status,
+            "preview": result.get("source", "")[:1200],
+        }
+
+        if verbose:
+            row["symbol_id"] = result.get("symbol_id")
+
+        decisions.append(row)
+
+    related_docs = []
+
+    for result in other_results:
+        row = {
+            "symbol_name": result.get("symbol_name"),
+            "symbol_kind": result.get("symbol_kind"),
+            "file_path": result.get("file_path"),
+            "start_line": result.get("start_line"),
+            "end_line": result.get("end_line"),
+            "preview": result.get("source", "")[:1200],
+        }
+
+        if verbose:
+            row["symbol_id"] = result.get("symbol_id")
+
+        related_docs.append(row)
+
+    page = paginate(decisions, offset, limit)
+    total_available = len(decisions) if len(decisions) < fetch_count else None
+
+    return json_result({
+        "query": query,
+        "project": runtime.name,
+        **envelope(
+            page,
+            total_available,
+            decisions=list(page.items),
+            related_docs=related_docs,
+        ),
+    })
+
+
+@register
 def find_symbol(
     name: str,
     ctx: Context[AppContext],

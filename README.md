@@ -237,6 +237,8 @@ Search the project's documentation and configuration content — README files, M
 | `get_config` | Read the project's live configuration entry from `config/projects.yaml` (path, index path, languages, enabled state, …). |
 | `get_doc_config` | List the project's indexed YAML/JSON configuration files, or read one by path or key. |
 | `search_adrs` | Search indexed Architecture Decision Records (ADRs); `verbose=True` adds `symbol_id`. |
+| `explain_architecture` | Documentation-driven architecture overview: doc-kind stats, README section index, one row per ADR record and per guide (`max_items` caps listings). |
+| `find_related_decisions` | Hybrid-search ADRs for a topic/component; groups hits per record with MADR `status` extraction and top non-ADR `related_docs`; `verbose=True` adds `symbol_id`. |
 | `list_docs` | List indexed documentation and configuration files, optionally by kind. |
 
 ### Code navigation
