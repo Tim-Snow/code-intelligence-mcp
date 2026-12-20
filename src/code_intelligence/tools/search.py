@@ -192,8 +192,21 @@ def search_docs(
 def get_readme(
     ctx: Context[AppContext],
     project: str | None = None,
+    section: str | None = None,
+    full: bool = False,
 ) -> str:
-    """Read the project README from the indexed documentation chunks."""
+    """Read the project README from the indexed documentation chunks.
+
+    The README is indexed as one chunk per Markdown section (heading). To
+    keep responses small, the default call returns a section index —
+    heading names with their line ranges — without any content.
+
+    Pass ``section`` to fetch a single section's content. The heading is
+    matched case-insensitively; a partial match is accepted when it is
+    unique, otherwise the ambiguous candidates are reported. Repeated
+    headings return all their chunks in file order. Pass ``full=True``
+    for the entire README.
+    """
 
     state = ctx.request_context.lifespan_context
 
@@ -228,16 +241,69 @@ def get_readme(
     first_file = rows[0]["file_path"]
     sections = [dict(row) for row in rows if row["file_path"] == first_file]
 
-    content_parts = [
-        f"<!-- {section['symbol_name']} (lines {section['start_line']}-{section['end_line']}) -->\n{section['source']}"
-        for section in sections
-    ]
+    if full:
+        content_parts = [
+            f"<!-- {row['symbol_name']} (lines {row['start_line']}-{row['end_line']}) -->\n{row['source']}"
+            for row in sections
+        ]
+        return json_result({
+            "project": runtime.name,
+            "file_path": first_file,
+            "sections": len(sections),
+            "content": "\n\n".join(content_parts)[:50_000],
+        })
 
+    if section:
+        wanted = section.strip().lower()
+        matched = [
+            row for row in sections
+            if str(row["symbol_name"]).strip().lower() == wanted
+        ]
+        if not matched:
+            matched = [
+                row for row in sections
+                if wanted in str(row["symbol_name"]).strip().lower()
+            ]
+        if not matched:
+            available = sorted({str(row["symbol_name"]) for row in sections})
+            return json_result({
+                "project": runtime.name,
+                "file_path": first_file,
+                "error": f"Section {section!r} not found.",
+                "available_sections": available,
+            })
+        names = sorted({str(row["symbol_name"]) for row in matched})
+        if len(names) > 1:
+            return json_result({
+                "project": runtime.name,
+                "file_path": first_file,
+                "error": f"Section {section!r} is ambiguous.",
+                "available_sections": names,
+            })
+        content = "\n\n".join(str(row["source"]) for row in matched)[:50_000]
+        return json_result({
+            "project": runtime.name,
+            "file_path": first_file,
+            "section": names[0],
+            "start_line": matched[0]["start_line"],
+            "end_line": matched[-1]["end_line"],
+            "content": content,
+        })
+
+    index = [
+        {
+            "name": str(row["symbol_name"]),
+            "start_line": row["start_line"],
+            "end_line": row["end_line"],
+        }
+        for row in sections
+    ]
     return json_result({
         "project": runtime.name,
         "file_path": first_file,
-        "sections": len(sections),
-        "content": "\n\n".join(content_parts)[:50_000],
+        "sections": index,
+        "count": len(index),
+        "hint": "Pass section='...' to fetch a single section, or full=true for the whole README.",
     })
 
 

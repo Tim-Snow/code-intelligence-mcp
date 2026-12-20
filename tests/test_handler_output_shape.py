@@ -665,3 +665,120 @@ def test_list_docs_envelope_past_end():
     assert payload["count"] == 0
     assert payload["total_available"] == 1
     assert payload["truncated"] is False
+
+
+# ---------------------------------------------------------------------------
+# get_readme per-section retrieval
+# ---------------------------------------------------------------------------
+
+_README_ROWS = [
+    {
+        "symbol_id": "README.md:1:3",
+        "symbol_name": "Project",
+        "qualified_name": "Project",
+        "symbol_kind": "readme",
+        "language": "markdown",
+        "file_path": "README.md",
+        "start_line": 1,
+        "end_line": 3,
+        "parent_context": "",
+        "preview": "# Project",
+        "source": "# Project\n\nIntro text.",
+    },
+    {
+        "symbol_id": "README.md:5:20",
+        "symbol_name": "Installation",
+        "qualified_name": "Installation",
+        "symbol_kind": "readme",
+        "language": "markdown",
+        "file_path": "README.md",
+        "start_line": 5,
+        "end_line": 20,
+        "parent_context": "",
+        "preview": "## Installation",
+        "source": "## Installation\n\npip install ...",
+    },
+    {
+        "symbol_id": "README.md:22:40",
+        "symbol_name": "Installation notes",
+        "qualified_name": "Installation notes",
+        "symbol_kind": "readme",
+        "language": "markdown",
+        "file_path": "README.md",
+        "start_line": 22,
+        "end_line": 40,
+        "parent_context": "",
+        "preview": "## Installation notes",
+        "source": "## Installation notes\n\nCaveats.",
+    },
+]
+
+
+def _readme_ctx():
+    """Build a fake ctx whose lexical store returns per-section README rows."""
+    lexical_store = SimpleNamespace(fetchall=lambda _sql, _params: list(_README_ROWS))
+    runtime = SimpleNamespace(
+        name="proj",
+        index_lock=threading.RLock(),
+        root="proj",
+        retriever=SimpleNamespace(search=lambda **_: []),
+        lexical_store=lexical_store,
+    )
+    state = server.AppContext(
+        projects={"proj": runtime},
+        embedder=object(),
+        lock=threading.RLock(),
+        configured_projects={},
+    )
+    return SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
+
+
+def test_get_readme_default_returns_section_index_without_content():
+    payload = _payload(server.get_readme, _readme_ctx())
+    assert "content" not in payload
+    assert payload["file_path"] == "README.md"
+    assert payload["count"] == 3
+    names = [entry["name"] for entry in payload["sections"]]
+    assert names == ["Project", "Installation", "Installation notes"]
+    for entry in payload["sections"]:
+        assert entry["start_line"] <= entry["end_line"]
+        assert "source" not in entry
+
+
+def test_get_readme_section_exact_match_returns_only_that_section():
+    payload = _payload(server.get_readme, _readme_ctx(), section="installation")
+    assert payload["section"] == "Installation"
+    assert payload["start_line"] == 5
+    assert payload["end_line"] == 20
+    assert payload["content"] == _README_ROWS[1]["source"]
+    assert "Caveats" not in payload["content"]
+
+
+def test_get_readme_section_ambiguous_partial_reports_candidates():
+    payload = _payload(server.get_readme, _readme_ctx(), section="instal")
+    # "instal" is a partial match for two headings -> ambiguity error.
+    assert payload.get("error", "").startswith("Section 'instal' is ambiguous")
+    assert payload["available_sections"] == ["Installation", "Installation notes"]
+
+
+def test_get_readme_section_unique_partial_match():
+    payload = _payload(server.get_readme, _readme_ctx(), section="notes")
+    assert payload["section"] == "Installation notes"
+    assert payload["content"] == _README_ROWS[2]["source"]
+
+
+def test_get_readme_section_not_found_lists_available_sections():
+    payload = _payload(server.get_readme, _readme_ctx(), section="Nope")
+    assert "error" in payload
+    assert payload["available_sections"] == [
+        "Installation",
+        "Installation notes",
+        "Project",
+    ]
+
+
+def test_get_readme_full_keeps_legacy_dump():
+    payload = _payload(server.get_readme, _readme_ctx(), full=True)
+    assert payload["sections"] == 3
+    assert "<!-- Project (lines 1-3) -->" in payload["content"]
+    assert "pip install" in payload["content"]
