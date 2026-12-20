@@ -290,7 +290,7 @@ These are best-effort heuristics: import-path matching and symbol resolution are
 - `_run` launches with `start_new_session=True` and kills the entire process group on timeout, so child processes (jest workers, cargo children) cannot outlive the limit. The environment is normalised (`LC_ALL=C`, `NO_COLOR=1`, `CI=1`) for deterministic output.
 - `get_test_failures` returns structured failure entries (test name, file, line, type, message). pytest failures come from `--junitxml` written to a temp file, go from `go test -json`; cargo, jest, surefire and gradle are parsed from text output (best effort). The surefire parser handles both legacy indented and modern `[ERROR]`-prefixed Maven output. Details are capped at 2 000 chars and the failure list at 100 entries.
 - `get_coverage` (pytest projects only, requires the `coverage` package) runs the suite under `coverage run` with source directories discovered from the project root, then `coverage json` to a temp file; per-file entries are bounded to 200 files and 50 uncovered line numbers.
-- Limits come from the optional `execution:` section of `indexing.yaml` (default 600 s timeout, 100 000 chars output); output is bounded with an explicit `truncated` flag.
+- Limits come from the optional `execution:` section of `indexing.yaml` (only `timeout`, default 600 s); runner stdout/stderr are returned in full and the `truncated` flag is reserved (always false).
 - The MCP handlers run the blocking calls via `asyncio.to_thread` while holding the application lock, matching the git tool conventions.
 
 ## Database intelligence
@@ -313,7 +313,7 @@ After a successful append, the handler reindexes the file through the shared `in
 
 ## MCP tool results
 
-Every MCP tool handler lives in `code_intelligence/tools/` (one module per domain: search, docs, symbols, filesystem, git, database, diagnostics, graph) and is annotated `-> str`, returning a JSON string built by `json_result`. All 65 tools are registered as **unstructured** tools: `@mcp.tool(structured_output=False)`.
+Every MCP tool handler lives in `code_intelligence/tools/` (one module per domain: search, docs, symbols, filesystem, git, database, diagnostics, graph) and is annotated `-> str`, returning a JSON string built by `json_result`. All 66 tools are registered as **unstructured** tools: `@mcp.tool(structured_output=False)`.
 
 This is deliberate, and it removes a redundant double copy on the wire. The `mcp` SDK's `func_metadata` auto-detects structured output from the `-> str` return annotation: it synthesises a `{"result": str}` output model, so `convert_result` would validate the string against that model and emit it in *both* `content` (a `TextContent` holding the JSON string) and `structuredContent` (the same string nested under `result`) — plus an `outputSchema` that only ever wrapped a string. Passing `structured_output=False` makes `func_metadata` return a `FuncMetadata` with no `output_model`/`output_schema`, so `convert_result` returns `CallToolResult(content=...)` only — no `structuredContent` key and no advertised `outputSchema`. The JSON payload clients read in `content` is unchanged; only the redundant structured echo and the meaningless output schema are dropped.
 
