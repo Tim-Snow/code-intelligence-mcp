@@ -226,7 +226,7 @@ def get_config(
     """Read a project's configuration entry from the live server config.
 
     Returns the resolved project's entry as recorded in the server's
-    ``config/projects.yaml`` (source path, index path, languages,
+    ``config/projects.yaml`` (source path, index path,
     excluded directories, enabled state and any other configured keys).
     When no entry exists in the live configuration, values derived from
     the loaded runtime are returned instead.

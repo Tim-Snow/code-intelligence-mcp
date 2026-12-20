@@ -409,6 +409,9 @@ def test_project_roots(tmp_path):
     assert by_name["a-proj"]["enabled"] is False
     assert by_name["a-proj"]["index_path"] == str((tmp_path / "a-index").resolve())
     assert by_name["b-proj"]["loaded"] is False
-    assert by_name["b-proj"]["index_path"] is None
+    # An unset index_path falls back to the per-project default directory.
+    assert by_name["b-proj"]["index_path"] == str(
+        fstools.resolve_index_path("b-proj", {"path": str(tmp_path / "b")})
+    )
 
 

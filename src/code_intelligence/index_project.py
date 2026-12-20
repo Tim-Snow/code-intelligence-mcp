@@ -8,6 +8,7 @@ import yaml
 from code_intelligence.constants import (
     DEFAULT_QDRANT_TIMEOUT,
     DEFAULT_QDRANT_URL,
+    resolve_index_path,
 )
 from code_intelligence.embedding import OllamaEmbedder
 from code_intelligence.discovery import validate_excluded_dirs
@@ -77,7 +78,7 @@ def main():
         raise SystemExit(f"Project is disabled: {project_name}")
 
     root = Path(project["path"])
-    storage_path = Path(project["index_path"])
+    storage_path = resolve_index_path(project_name, project)
     excluded_dirs = validate_excluded_dirs(project.get("excluded_dirs"))
 
     if not root.is_dir():

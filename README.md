@@ -133,7 +133,7 @@ This invokes `code_intelligence.server:main`.
 
 Projects are configured in `config/projects.yaml`.
 
-Each project specifies its name, source directory, supported languages, index location and whether it is enabled.
+Each project specifies its name and source directory; the remaining fields are optional.
 
 Example:
 
@@ -141,17 +141,15 @@ Example:
 projects:
   my-project:
     path: /mnt/dev/my-project
-    languages:
-      - python
-      - rust
-    index_path: data/indexes/my-project
+    # Optional: index location; defaults to data/indexes/<project-name>.
+    # index_path: data/indexes/my-project
     # Optional: extra directory names to skip (in addition to built-in
     # exclusions such as .git and node_modules), e.g. puzzle or fixture data:
     # excluded_dirs: [res]
     enabled: true
 ```
 
-The `languages` field documents the languages associated with a project. Actual file discovery is based on the configured supported file extensions.
+File discovery is based on the configured supported file extensions. The `index_path` field sets where the project's index is stored; when omitted, the project defaults to `data/indexes/<project-name>` under the application directory.
 
 Excluded directories are never indexed. Changing a project's `excluded_dirs` triggers a re-reconciliation: files that became excluded are removed from both indexes, and files that became included are indexed.
 
@@ -236,7 +234,7 @@ Search the project's documentation and configuration content — README files, M
 | --- | --- |
 | `search_docs` | Search documentation and configuration content; `kind` filters to `readme`, `api-spec`, `adr`, `guide` or `note`; `verbose=True` adds `symbol_id`. |
 | `get_readme` | Read the project README from the index; default returns a section index, `section` fetches one section, `full=true` returns everything. |
-| `get_config` | Read the project's live configuration entry from `config/projects.yaml` (path, index path, languages, enabled state, …). |
+| `get_config` | Read the project's live configuration entry from `config/projects.yaml` (path, index path, enabled state, …). |
 | `get_doc_config` | List the project's indexed YAML/JSON configuration files, or read one by path or key. |
 | `search_adrs` | Search indexed Architecture Decision Records (ADRs); `verbose=True` adds `symbol_id`. |
 | `explain_architecture` | Documentation-driven architecture overview: doc-kind stats, README section index, one row per ADR record and per guide (`max_items` caps listings). |
@@ -543,8 +541,7 @@ The actual source tree may contain additional modules.
 
 ### Tech debt
 
-- languages array in projects.yaml should not be required
-- index_path in projects.yaml should not be required
+- None recorded.
 
 ## Design direction
 

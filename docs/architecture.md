@@ -85,8 +85,7 @@ A project configuration includes:
 
 - Project name.
 - Source root.
-- Informational language list.
-- Index path.
+- Optional index path (defaults to `data/indexes/<project-name>`).
 - Enabled state.
 
 The configuration monitor polls the YAML file periodically and reconciles additions, removals, enablement and path changes.

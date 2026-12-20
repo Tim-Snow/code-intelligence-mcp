@@ -30,6 +30,7 @@ from code_intelligence.constants import (
     DEFAULT_OLLAMA_BASE_URL,
     DEFAULT_QDRANT_TIMEOUT,
     DEFAULT_QDRANT_URL,
+    resolve_index_path,
 )
 from code_intelligence.discovery import validate_excluded_dirs
 from code_intelligence.embedding import OllamaEmbedder
@@ -59,7 +60,7 @@ def initialize_project_index(
     qdrant_timeout: int,
 ) -> ProjectRuntime:
     root = Path(config["path"]).resolve()
-    index_path = Path(config["index_path"]).resolve()
+    index_path = resolve_index_path(name, config)
     excluded_dirs = validate_excluded_dirs(config.get("excluded_dirs"))
     if excluded_dirs:
         logger.info(
@@ -132,10 +133,10 @@ def initialize_project_index(
     return runtime
 
 
-def _project_paths(config: dict) -> tuple[str, str]:
+def _project_paths(name: str, config: dict) -> tuple[str, str]:
     return (
         str(Path(config["path"]).resolve()),
-        str(Path(config["index_path"]).resolve()),
+        str(resolve_index_path(name, config)),
     )
 
 
@@ -262,16 +263,16 @@ async def reconcile_project_config(
     # and manifest contain the old project name, so reset only the known
     # generated files before initializing the new name.
     for new_name in sorted(added_names):
-        new_index_path = Path(configured_projects[new_name]["index_path"]).resolve()
+        new_index_path = resolve_index_path(new_name, configured_projects[new_name])
         renamed_from = [
             old_name for old_name in removed_names
-            if Path(previous[old_name]["index_path"]).resolve() == new_index_path
+            if resolve_index_path(old_name, previous[old_name]) == new_index_path
         ]
         if renamed_from:
             other_owners = [
                 name for name, config in configured_projects.items()
                 if name != new_name
-                and Path(config["index_path"]).resolve() == new_index_path
+                and resolve_index_path(name, config) == new_index_path
             ]
             if other_owners:
                 raise ValueError(
@@ -291,8 +292,8 @@ async def reconcile_project_config(
     for name in sorted(set(previous) & set(configured_projects)):
         old_config = previous[name]
         new_config = configured_projects[name]
-        old_paths = _project_paths(old_config)
-        new_paths = _project_paths(new_config)
+        old_paths = _project_paths(name, old_config)
+        new_paths = _project_paths(name, new_config)
         was_enabled = old_config.get("enabled", True)
         is_enabled = new_config.get("enabled", True)
         active = name in state.projects

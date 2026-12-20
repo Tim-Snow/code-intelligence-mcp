@@ -21,7 +21,11 @@ import yaml
 
 from code_intelligence.chunking.ast import extract_chunks
 from code_intelligence.chunking.docs import extract_doc_chunks
-from code_intelligence.constants import DEFAULT_QDRANT_TIMEOUT, DEFAULT_QDRANT_URL
+from code_intelligence.constants import (
+    DEFAULT_QDRANT_TIMEOUT,
+    DEFAULT_QDRANT_URL,
+    resolve_index_path,
+)
 from code_intelligence.discovery import DOC_LANGUAGE_SET, discover_files
 from code_intelligence.embedding import OllamaEmbedder
 from code_intelligence.retrieval.hybrid import HybridRetriever, fuse
@@ -361,7 +365,7 @@ def _evaluate_project(
     if project not in projects:
         raise SystemExit(f"Unknown project: {project}")
 
-    index_path = Path(projects[project]["index_path"])
+    index_path = resolve_index_path(project, projects[project])
     database = index_path / "lexical.db"
     settings = indexing["embedding"]
     qdrant = indexing.get("qdrant") or {}

@@ -601,7 +601,6 @@ def test_get_config_returns_live_project_config():
     ctx.request_context.lifespan_context.configured_projects["proj"] = {
         "path": "/repo/proj",
         "index_path": "/indexes/proj",
-        "languages": ["python"],
         "enabled": True,
     }
     payload = _payload(server.get_config, ctx, "proj")

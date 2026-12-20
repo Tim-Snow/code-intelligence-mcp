@@ -1,11 +1,8 @@
 projects:
   example-repo:
     path: /mnt/dev/example-repo
-    languages:
-      - typescript
-      - rust
-      - go
-    index_path: /mnt/dev/code-intelligence-mcp/data/indexes/example-repo
+    # Optional: index location; defaults to data/indexes/<project-name>.
+    # index_path: /mnt/dev/code-intelligence-mcp/data/indexes/example-repo
     # Optional: extra directories to skip for this project (plain names,
     # e.g. puzzle inputs or generated data):
     # excluded_dirs: [res]

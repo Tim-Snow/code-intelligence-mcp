@@ -201,7 +201,7 @@ When adding language support:
 4. Add representative tests.
 5. Verify that indexing and retrieval work for the new language.
 
-Do not assume that a language listed in `projects.yaml` automatically enables parsing support.
+Do not assume that adding a language to the parser support automatically enables indexing; the extension mapping must list it.
 
 ## MCP tools
 

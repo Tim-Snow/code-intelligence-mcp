@@ -17,6 +17,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
+from code_intelligence.constants import resolve_index_path
 from code_intelligence.discovery import EXCLUDED_DIRS, MAX_FILE_SIZE
 
 MAX_SCAN_FILES = 2000
@@ -628,13 +629,7 @@ def project_roots(configured_projects: dict, loaded_projects: set) -> list[dict]
             root = Path(raw_root).resolve()
         except OSError:
             root = Path(raw_root)
-        raw_index = config.get("index_path")
-        index_path: str | None = None
-        if raw_index:
-            try:
-                index_path = str(Path(str(raw_index)).resolve())
-            except OSError:
-                index_path = str(raw_index)
+        index_path = str(resolve_index_path(name, config))
         output.append(
             {
                 "name": name,
@@ -644,7 +639,6 @@ def project_roots(configured_projects: dict, loaded_projects: set) -> list[dict]
                 "loaded": name in loaded_projects,
             }
         )
-    return output
     return output
 
 

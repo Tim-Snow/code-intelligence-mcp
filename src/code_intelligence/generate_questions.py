@@ -17,6 +17,7 @@ from pathlib import Path
 import httpx
 import yaml
 
+from code_intelligence.constants import resolve_index_path
 from code_intelligence.discovery import ALL_LANGUAGES
 from code_intelligence.evaluate_retrieval import (
     BASE_DIR,
@@ -299,7 +300,7 @@ def main():
         for name in names:
             print(f"\n=== {name} ===")
             output = LOCAL_DIR / f"{name}.json"
-            database = Path(projects[name]["index_path"]) / "lexical.db"
+            database = resolve_index_path(name, projects[name]) / "lexical.db"
             if not database.is_file():
                 print(f"No index at {database}; index the project first")
                 failed.append(name)

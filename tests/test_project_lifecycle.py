@@ -180,3 +180,18 @@ def test_renamed_project_reuses_index_path_after_resetting_generated_files(
     assert not (index_path / "file_manifest.json").exists()
     assert not (index_path / "index_metadata.json").exists()
     assert FakeQdrantClient.deleted == [registry.collection_name_for("old-name")]
+
+
+def test_resolve_index_path_defaults_per_project(monkeypatch, tmp_path):
+    from code_intelligence import constants
+
+    monkeypatch.setattr(constants, "BASE_DIR", tmp_path)
+
+    # Unset index_path: the per-project default directory is used.
+    assert constants.resolve_index_path("proj", {"path": "/repo"}) == (
+        tmp_path / "data" / "indexes" / "proj"
+    ).resolve()
+    # Configured index_path wins over the default.
+    assert constants.resolve_index_path(
+        "proj", {"index_path": str(tmp_path / "custom")}
+    ) == (tmp_path / "custom").resolve()
