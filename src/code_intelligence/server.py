@@ -19,21 +19,11 @@ if __name__ == "__main__":
 import yaml
 from mcp.server.transport_security import TransportSecuritySettings
 
-from code_intelligence import dataflow  # noqa: F401  (compat re-export)
-from code_intelligence import navigation as nav  # noqa: F401  (compat re-export)
-from code_intelligence.app import (  # noqa: F401  (compat re-exports)
-    AppContext,
-    ProjectResolutionError,
-    ProjectRuntime,
-    json_result,
-    resolve_project,
-)
-from code_intelligence.constants import BASE_DIR
 from code_intelligence.registry import (  # noqa: F401
     app_lifespan,
     reconcile_project_config,
 )
-from code_intelligence.storage.qdrant import collection_name_for  # noqa: F401
+from code_intelligence.constants import BASE_DIR
 
 from code_intelligence.tool_logging import ToolDispatchLogger
 from mcp.server import MCPServer

@@ -21,7 +21,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from code_intelligence import dataflow
 from code_intelligence import server
+from code_intelligence.app import AppContext
 
 
 def _row_for(name: str, marker: str) -> dict:
@@ -66,7 +68,7 @@ def _make_ctx(project_names: list[str], roots: dict[str, Path]) -> SimpleNamespa
         name: _make_runtime(name, roots.get(name, Path(".")))
         for name in project_names
     }
-    state = server.AppContext(
+    state = AppContext(
         projects=projects,
         embedder=object(),
         lock=threading.RLock(),
@@ -145,7 +147,7 @@ def test_search_code_all_projects_interleaves_round_robin():
             root=Path("."),
         )
 
-    state = server.AppContext(
+    state = AppContext(
         projects={"alpha": _two_row_runtime("alpha"), "beta": _two_row_runtime("beta")},
         embedder=object(),
         lock=threading.RLock(),
@@ -199,7 +201,7 @@ def test_dataflow_trace_inner_error_stays_plain(monkeypatch):
     def _raise(*_args, **_kwargs):
         raise ValueError("bad symbol id")
 
-    monkeypatch.setattr(server.dataflow, "trace_data_flow", _raise)
+    monkeypatch.setattr(dataflow, "trace_data_flow", _raise)
     payload = _payload(server.dataflow_trace, "sym", ctx, project="alpha")
     assert "error" in payload
     assert payload["project"] == "alpha"

@@ -10,7 +10,10 @@ import sqlite3
 import threading
 from types import SimpleNamespace
 
+from code_intelligence import dataflow
+from code_intelligence import navigation
 from code_intelligence import server
+from code_intelligence.app import AppContext
 
 
 # A single result row carrying every field a handler might emit, so the
@@ -53,7 +56,7 @@ def _make_ctx() -> SimpleNamespace:
         retriever=retriever,
         lexical_store=lexical_store,
     )
-    state = server.AppContext(
+    state = AppContext(
         projects={"proj": runtime},
         embedder=object(),
         lock=threading.RLock(),
@@ -185,7 +188,7 @@ def test_get_symbol_omits_internal_normalized_columns():
         retriever=SimpleNamespace(search=lambda **_: []),
         lexical_store=lexical_store,
     )
-    state = server.AppContext(
+    state = AppContext(
         projects={"proj": runtime},
         embedder=object(),
         lock=threading.RLock(),
@@ -292,7 +295,7 @@ def test_get_file_structure_envelope_offset_past_end():
 def test_trace_symbol_envelope(monkeypatch):
     hops = [{"depth": i, "callers": []} for i in range(5)]
     monkeypatch.setattr(
-        server.nav,
+        navigation,
         "trace_symbol",
         lambda *a, **k: {"hops": hops, "truncated": False, "count": 5, "max_depth": 3},
     )
@@ -308,7 +311,7 @@ def test_trace_symbol_envelope(monkeypatch):
 def test_trace_symbol_envelope_offset_past_end(monkeypatch):
     hops = [{"depth": i, "callers": []} for i in range(5)]
     monkeypatch.setattr(
-        server.nav,
+        navigation,
         "trace_symbol",
         lambda *a, **k: {"hops": hops, "truncated": False, "count": 5, "max_depth": 3},
     )
@@ -324,7 +327,7 @@ def test_trace_symbol_envelope_unknown_total(monkeypatch):
     # nav reports it was cut short -> total unknown -> heuristic truncated flag.
     hops = [{"depth": i, "callers": []} for i in range(4)]
     monkeypatch.setattr(
-        server.nav,
+        navigation,
         "trace_symbol",
         lambda *a, **k: {"hops": hops, "truncated": True, "count": 4, "max_depth": 3},
     )
@@ -338,7 +341,7 @@ def test_trace_symbol_envelope_unknown_total(monkeypatch):
 def test_impact_envelope(monkeypatch):
     nodes = [{"symbol_name": f"s{i}", "depth": 1, "definition": []} for i in range(6)]
     monkeypatch.setattr(
-        server.nav, "impact", lambda *a, **k: {"nodes": nodes, "truncated": False, "ambiguous": False}
+        navigation, "impact", lambda *a, **k: {"nodes": nodes, "truncated": False, "ambiguous": False}
     )
     payload = _payload(server.impact, "main", _make_ctx(), limit=3, offset=0)
     _assert_envelope_fields(payload)
@@ -352,7 +355,7 @@ def test_impact_envelope(monkeypatch):
 def test_impact_symbol_id_resolution_passthrough(monkeypatch):
     nodes = [{"symbol_name": "run", "depth": 1, "files": ["caller.py"]}]
     monkeypatch.setattr(
-        server.nav,
+        navigation,
         "impact",
         lambda *a, **k: {
             "nodes": nodes,
@@ -373,7 +376,7 @@ def test_impact_symbol_id_resolution_passthrough(monkeypatch):
 
 def test_impact_unknown_symbol_id_error(monkeypatch):
     monkeypatch.setattr(
-        server.nav,
+        navigation,
         "impact",
         lambda *a, **k: {"error": f"Symbol not found: {k['symbol_id']}", "symbol_id": k["symbol_id"]},
     )
@@ -388,7 +391,7 @@ def test_impact_unknown_symbol_id_error(monkeypatch):
 def test_entry_points_envelope(monkeypatch):
     entries = [{"symbol_name": f"e{i}", "definition": []} for i in range(5)]
     monkeypatch.setattr(
-        server.nav,
+        navigation,
         "entry_points",
         lambda *a, **k: {
             "entries": entries,
@@ -408,7 +411,7 @@ def test_entry_points_envelope(monkeypatch):
 def test_hotspots_envelope_exact_total(monkeypatch):
     hot = [{"symbol_name": f"h{i}", "fan_in": i + 1} for i in range(5)]
     monkeypatch.setattr(
-        server.nav,
+        navigation,
         "hotspots",
         lambda *a, **k: {"hotspots": hot, "granularity": "symbol", "count": 5},
     )
@@ -424,7 +427,7 @@ def test_hotspots_envelope_exact_total(monkeypatch):
 def test_hotspots_envelope_unknown_total(monkeypatch):
     hot = [{"symbol_name": f"h{i}"} for i in range(10)]
     monkeypatch.setattr(
-        server.nav,
+        navigation,
         "hotspots",
         lambda *a, **k: {"hotspots": hot, "granularity": "symbol", "count": 10},
     )
@@ -439,7 +442,7 @@ def test_hotspots_envelope_unknown_total(monkeypatch):
 def test_call_cycles_envelope(monkeypatch):
     cycles = [[f"s{i}"] for i in range(4)]
     monkeypatch.setattr(
-        server.nav,
+        navigation,
         "call_cycles",
         lambda *a, **k: {
             "cycles": cycles,
@@ -470,7 +473,7 @@ def test_dataflow_trace_envelope(monkeypatch):
         "truncated": False,
         "steps": steps,
     }
-    monkeypatch.setattr(server.dataflow, "trace_data_flow", lambda *a, **k: result)
+    monkeypatch.setattr(dataflow, "trace_data_flow", lambda *a, **k: result)
     payload = _payload(server.dataflow_trace, "a.py:1:1", _make_ctx(), limit=2, offset=0)
     _assert_envelope_fields(payload)
     assert payload["count"] == 2
@@ -483,7 +486,7 @@ def test_dataflow_trace_envelope(monkeypatch):
 def test_graph_summary_envelope(monkeypatch):
     nodes = [f"n{i}" for i in range(5)]
     monkeypatch.setattr(
-        server.nav,
+        navigation,
         "graph_summary",
         lambda *a, **k: {
             "nodes": nodes,
@@ -522,7 +525,7 @@ def test_graph_summary_forwards_edge_filter(monkeypatch):
             "edges_truncated": False,
         }
 
-    monkeypatch.setattr(server.nav, "graph_summary", fake_nav)
+    monkeypatch.setattr(navigation, "graph_summary", fake_nav)
     payload = _payload(
         server.graph_summary, "main", _make_ctx(), edge_type="call", edge_limit=50
     )
@@ -547,7 +550,7 @@ def test_graph_summary_rejects_invalid_edge_type(monkeypatch):
             "edges_truncated": False,
         }
 
-    monkeypatch.setattr(server.nav, "graph_summary", fake_nav)
+    monkeypatch.setattr(navigation, "graph_summary", fake_nav)
     payload = _payload(server.graph_summary, "main", _make_ctx(), edge_type="import")
     assert "error" in payload
     assert called["nav"] is False
@@ -576,7 +579,7 @@ def test_data_flow_envelope(tmp_path, monkeypatch):
         retriever=SimpleNamespace(search=lambda **_: []),
         lexical_store=lexical_store,
     )
-    state = server.AppContext(
+    state = AppContext(
         projects={"proj": runtime},
         embedder=object(),
         lock=threading.RLock(),
@@ -617,7 +620,7 @@ def test_get_config_falls_back_to_runtime_without_config_entry():
         root="/repo/proj",
         index_path="/indexes/proj",
     )
-    state = server.AppContext(
+    state = AppContext(
         projects={"proj": runtime},
         embedder=object(),
         lock=threading.RLock(),
@@ -726,7 +729,7 @@ def _readme_ctx():
         retriever=SimpleNamespace(search=lambda **_: []),
         lexical_store=lexical_store,
     )
-    state = server.AppContext(
+    state = AppContext(
         projects={"proj": runtime},
         embedder=object(),
         lock=threading.RLock(),
@@ -809,7 +812,7 @@ def _explain_architecture_ctx() -> SimpleNamespace:
         retriever=SimpleNamespace(search=lambda **_: []),
         lexical_store=lexical_store,
     )
-    state = server.AppContext(
+    state = AppContext(
         projects={"proj": runtime},
         embedder=object(),
         lock=threading.RLock(),
@@ -866,7 +869,7 @@ def test_explain_architecture_handles_sqlite_row_records():
         retriever=SimpleNamespace(search=lambda **_: []),
         lexical_store=lexical_store,
     )
-    state = server.AppContext(
+    state = AppContext(
         projects={"proj": runtime},
         embedder=object(),
         lock=threading.RLock(),

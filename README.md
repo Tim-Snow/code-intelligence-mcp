@@ -550,7 +550,6 @@ The actual source tree may contain additional modules.
 
 ### Tech debt
 
-- **Compatibility shim in `server.py`.** `server.py` re-exports `dataflow`, `navigation` and `app` symbols purely so legacy `server.<name>` references and test patches keep working. This shim should be retired once callers and tests import from the owning modules.
 - **Name-based edge attribution in navigation/graph tools.** Call, reference and import edges are keyed by symbol name, so same-named symbols defined in different files merge into one identity; results only flag `ambiguous` rather than resolving to a specific definition. Same-name cross-module delegation and collisions with library methods can produce false edges (e.g. one-element `call_cycles`).
 - **Cross-store updates are not transactional.** Qdrant and SQLite writes for a file replacement are separate operations; a crash between them can leave stale or missing records until the next startup/manual reconciliation repairs them.
 - **Oversized modules.** `tools/graph.py` (~1000 lines), `git.py` (~875), `execution.py` (~811) and `tools/docs.py` (~795) are candidates for splitting; `execution.py` mixes runner detection, command construction and per-framework output parsing.

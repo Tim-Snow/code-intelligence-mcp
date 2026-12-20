@@ -11,6 +11,7 @@ import threading
 from types import SimpleNamespace
 
 from code_intelligence import server
+from code_intelligence.app import AppContext
 from code_intelligence.storage.metadata import save_index_metadata
 
 
@@ -52,7 +53,7 @@ def _make_ctx(tmp_path, *, vector_count, lexical_count, metadata_chunk_count):
             "proj",
             metadata_chunk_count,
         )
-    state = server.AppContext(
+    state = AppContext(
         projects={"proj": runtime},
         embedder=object(),
         lock=threading.RLock(),
