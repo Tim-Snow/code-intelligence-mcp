@@ -648,12 +648,33 @@ class LexicalStore:
             key=lambda e: (-(e["incoming"] + e["outgoing"]), e["file_path"]),
         )[:limit]
 
-    def symbol_call_pairs(self, project: str) -> list[tuple[str, str]]:
-        """Attributed (caller symbol, callee symbol) pairs, deduplicated."""
+    def symbol_call_pairs(self, project: str) -> list[tuple[str, str, str]]:
+        """Attributed (caller symbol, callee name, caller file) triples.
+
+        Deduplicated. The caller file lets callers resolve same-name
+        collisions against definitions instead of merging distinct symbols
+        into one graph node.
+        """
         rows = self.fetchall(
-            "SELECT DISTINCT src_symbol, dst_name FROM symbol_edges "
+            "SELECT DISTINCT src_symbol, dst_name, src_file FROM symbol_edges "
             "WHERE project = ? AND edge_type = 'call' AND src_symbol IS NOT NULL",
             (project,),
+        )
+        return [(row[0], row[1], row[2]) for row in rows]
+
+    def symbol_definition_files(self, project: str) -> list[tuple[str, str]]:
+        """Distinct (symbol name, defining file) pairs for code chunks.
+
+        Documentation sections are excluded: they are never attributed
+        callers or meaningful call targets, so counting them would only add
+        false name ambiguity.
+        """
+        placeholders = ",".join("?" for _ in DOC_CHUNK_KINDS)
+        rows = self.fetchall(
+            "SELECT DISTINCT symbol_name, file_path FROM code_chunks_fts "
+            "WHERE project = ? "
+            f"AND symbol_kind NOT IN ({placeholders})",
+            (project, *sorted(DOC_CHUNK_KINDS)),
         )
         return [(row[0], row[1]) for row in rows]
 

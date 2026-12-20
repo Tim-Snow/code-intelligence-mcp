@@ -418,6 +418,62 @@ def test_call_cycles_finds_strongly_connected_sets(graph_store):
     assert result["cycles"] == [["rec"], ["cyc1", "cyc2"]]
 
 
+def test_call_cycles_ignores_name_collisions(tmp_path):
+    # Two files each define `validate` and `format`; a.validate calls
+    # format and b.format calls validate. Merged by bare name this looks
+    # like a validate <-> format cycle, but the edges cross the collision
+    # between two distinct sets of definitions and must be dropped.
+    db = LexicalStore(tmp_path / "lexical.db")
+    db.replace_file_edges(
+        PROJECT, "a.py",
+        [EdgeStub("a.py", 2, "format", "call", symbol="validate")],
+        [],
+    )
+    db.replace_file(PROJECT, "a.py", [
+        _chunk("a.py", "validate", "function", 1, 3),
+        _chunk("a.py", "format", "function", 5, 7),
+    ])
+    db.replace_file_edges(
+        PROJECT, "b.py",
+        [EdgeStub("b.py", 2, "validate", "call", symbol="format")],
+        [],
+    )
+    db.replace_file(PROJECT, "b.py", [
+        _chunk("b.py", "validate", "function", 1, 3),
+        _chunk("b.py", "format", "function", 5, 7),
+    ])
+    result = nav.call_cycles(db, PROJECT)
+    assert result["granularity"] == "symbol"
+    assert result["cycles"] == []
+    db.close()
+
+
+def test_call_cycles_ignores_same_name_delegation(tmp_path):
+    # tools.py defines `handler` and delegates to `handler` in core.py, and
+    # core.py defines its own `handler`. The bare-name self pair is
+    # cross-module delegation, not recursion (the MCP-tool false-cycle case).
+    db = LexicalStore(tmp_path / "lexical.db")
+    db.replace_file_edges(
+        PROJECT, "tools.py",
+        [EdgeStub("tools.py", 2, "handler", "call", symbol="handler")],
+        [],
+    )
+    db.replace_file(PROJECT, "tools.py", [_chunk("tools.py", "handler", "function", 1, 3)])
+    db.replace_file_edges(
+        PROJECT, "core.py",
+        [EdgeStub("core.py", 2, "worker", "call", symbol="handler")],
+        [],
+    )
+    db.replace_file(PROJECT, "core.py", [
+        _chunk("core.py", "handler", "function", 1, 3),
+        _chunk("core.py", "worker", "function", 5, 7),
+    ])
+    result = nav.call_cycles(db, PROJECT)
+    assert result["granularity"] == "symbol"
+    assert result["cycles"] == []
+    db.close()
+
+
 def test_graph_queries_fall_back_to_file_level(tmp_path):
     db = LexicalStore(tmp_path / "lexical.db")
     # Edges without symbol attribution, no definitions at all.

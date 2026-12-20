@@ -464,10 +464,19 @@ def _strongly_connected_components(nodes, adj) -> list[list[str]]:
 def call_cycles(store: LexicalStore, project: str, limit: int = 20) -> dict:
     """Call cycles: strongly connected sets of symbols that call each other.
 
-    Multi-member components are reported with their members sorted; a symbol
-    calling itself is a one-element cycle. Falls back to file-level cycles
-    when the index carries no attributed edges. Returns
-    ``{"granularity", "count", "truncated", "cycles"}``.
+    Call edges are attributed by name. To avoid false cycles from name
+    collisions, an edge is kept only when its callee name resolves to a
+    single definition in the project: edges to names defined in several files
+    (e.g. two same-named classes) cannot be attributed to one of them and are
+    dropped, and a same-name edge is treated as self-recursion only when the
+    name is not defined elsewhere (a same-named symbol in another module --
+    e.g. an MCP tool delegating to the query of the same name -- is not
+    recursion). Edges to names with no local definition (builtins, library
+    targets) are sinks and cannot close a cycle. Multi-member components are
+    reported with their members sorted; a symbol calling itself is a
+    one-element cycle. Falls back to file-level cycles when the index carries
+    no attributed edges. Returns ``{"granularity", "count", "truncated",
+    "cycles"}``.
     """
 
     limit = max(1, min(limit, 1000))
@@ -475,6 +484,22 @@ def call_cycles(store: LexicalStore, project: str, limit: int = 20) -> dict:
     pairs = store.symbol_call_pairs(project)
     if pairs:
         granularity = "symbol"
+        definitions: dict[str, set[str]] = {}
+        for name, file_path in store.symbol_definition_files(project):
+            definitions.setdefault(name, set()).add(file_path)
+
+        resolved: list[tuple[str, str]] = []
+        for src, dst, src_file in pairs:
+            files = definitions.get(dst)
+            if not files or len(files) > 1:
+                # Builtin/library target (sink) or an ambiguous name
+                # collision: the call cannot be attributed to one definition.
+                continue
+            if src == dst and src_file not in files:
+                # Same-name delegation to another module, not recursion.
+                continue
+            resolved.append((src, dst))
+        pairs = resolved
     else:
         # File-level fallback: file -> target-file call edges.
         rows = store.fetchall(
