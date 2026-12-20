@@ -1,5 +1,8 @@
 
+import argparse
 from pathlib import Path
+
+from _common import project_name
 
 from code_intelligence.constants import DEFAULT_QDRANT_URL
 from code_intelligence.embedding import OllamaEmbedder
@@ -11,22 +14,40 @@ from code_intelligence.storage.qdrant import (
 from code_intelligence.retrieval.hybrid import HybridRetriever
 
 
-INDEX = Path(
-    "/mnt/dev/code-intelligence/data/indexes/advent-of-code"
-)
-
-
 def main():
+    parser = argparse.ArgumentParser(
+        description="Run hybrid retrieval queries against an existing index."
+    )
+    parser.add_argument(
+        "--root",
+        type=Path,
+        required=True,
+        help="absolute path of the project source directory",
+    )
+    parser.add_argument(
+        "--index",
+        type=Path,
+        required=True,
+        help="project index directory containing lexical.db",
+    )
+    parser.add_argument(
+        "--dimensions",
+        type=int,
+        default=2560,
+        help="embedding dimensions of the existing index (default 2560)",
+    )
+    args = parser.parse_args()
+    project = project_name(args.root)
     embedder = OllamaEmbedder()
 
     vector_store = CodeVectorStore(
         url=DEFAULT_QDRANT_URL,
-        collection_name=collection_name_for("advent-of-code"),
-        dimensions=2560,
+        collection_name=collection_name_for(project),
+        dimensions=args.dimensions,
     )
 
     lexical_store = LexicalStore(
-        INDEX / "lexical.db",
+        args.index / "lexical.db",
     )
 
     try:
@@ -50,13 +71,13 @@ def main():
 
             results = retriever.search(
                 query=query,
-                project="advent-of-code",
+                project=project,
                 limit=10,
             )
             
             lexical_results = lexical_store.search(
                 query=query,
-                project="advent-of-code",
+                project=project,
                 limit=10,
             )
 

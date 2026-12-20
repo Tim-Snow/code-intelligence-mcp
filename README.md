@@ -496,6 +496,7 @@ code-intelligence/
 ├── evaluation/
 │   ├── code_intelligence.json
 │   └── local/        (not tracked)
+├── scripts/          (ad-hoc diagnostic scripts; not installed)
 ├── src/
 │   └── code_intelligence/
 │       ├── chunking/
@@ -545,7 +546,6 @@ The actual source tree may contain additional modules.
 
 ### Tech debt
 
-- **Ad-hoc diagnostic scripts shipped in the package.** `src/code_intelligence/test_embedding.py`, `test_hybrid.py`, `test_lexical.py`, `test_search.py`, `scan.py`, `inspect_ast.py`, `inspect_loaders.py` and `chunking/{inspect,inspect_anonymous,diagnose,test_chunks}.py` are one-off investigation scripts with hard-coded absolute paths (e.g. `/mnt/dev/advent-of-code`). They are installed with the wheel, and the `test_*` names collide with pytest collection conventions (kept out of runs only by `testpaths = ["tests"]` in `pyproject.toml`). Should move to a `scripts/` directory with configurable roots, or be deleted.
 - **Hard-coded network settings in `server.py`.** The server binds `0.0.0.0:8000` and `allowed_hosts` includes the LAN address `192.168.1.28:8000` with an empty `allowed_origins` list. Host, port and allowed hosts/origins are not configurable through `indexing.yaml` or the environment.
 - **Compatibility shim in `server.py`.** `server.py` re-exports `dataflow`, `navigation` and `app` symbols purely so legacy `server.<name>` references and test patches keep working. This shim should be retired once callers and tests import from the owning modules.
 - **Name-based edge attribution in navigation/graph tools.** Call, reference and import edges are keyed by symbol name, so same-named symbols defined in different files merge into one identity; results only flag `ambiguous` rather than resolving to a specific definition. Same-name cross-module delegation and collisions with library methods can produce false edges (e.g. one-element `call_cycles`).

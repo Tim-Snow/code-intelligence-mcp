@@ -1,34 +1,50 @@
 
+import argparse
 from pathlib import Path
 
-from code_intelligence.discovery import discover_files
+from _common import project_name
+
+from code_intelligence.discovery import DOC_LANGUAGE_SET, discover_files
 from code_intelligence.chunking.ast import extract_chunks
 from code_intelligence.storage.lexical import LexicalStore
 
 
-ROOT = Path("/mnt/dev/advent-of-code")
-DATABASE = Path(
-    "/mnt/dev/code-intelligence/data/indexes/advent-of-code/lexical.db"
-)
-
-
 def main():
+    parser = argparse.ArgumentParser(
+        description="Rebuild the lexical index for a project and run sample queries."
+    )
+    parser.add_argument(
+        "--root",
+        type=Path,
+        required=True,
+        help="absolute path of the project source directory",
+    )
+    parser.add_argument(
+        "--database",
+        type=Path,
+        required=True,
+        help="path of the project's lexical.db",
+    )
+    args = parser.parse_args()
+    project = project_name(args.root)
     chunks = []
 
-    for file in discover_files(ROOT):
+    for file in discover_files(args.root):
+        if file.language in DOC_LANGUAGE_SET:
+            continue
         chunks.extend(
             extract_chunks(
                 path=file.path,
                 relative_path=file.relative_path,
                 language=file.language,
                 source=file.path.read_bytes(),
-                project="advent-of-code",
+                project=project,
             )
         )
 
     print(f"Chunks discovered: {len(chunks)}")
 
-    store = LexicalStore(DATABASE)
+    store = LexicalStore(args.database)
 
     try:
         store.rebuild(chunks)

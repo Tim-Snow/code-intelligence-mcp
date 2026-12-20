@@ -1,11 +1,10 @@
 
 from collections import Counter
-from pathlib import Path
+
+from _common import root_parser
 
 from code_intelligence.discovery import discover_files
 from code_intelligence.parsing import get_language_parser
-
-ROOT = Path("/mnt/dev/advent-of-code")
 
 SYMBOL_TERMS = (
     "function",
@@ -25,9 +24,17 @@ SYMBOL_TERMS = (
 
 
 def main():
-    files = discover_files(ROOT)
+    parser = root_parser("Count symbol-like Tree-sitter node types per language.")
+    parser.add_argument(
+        "--languages",
+        nargs="+",
+        default=["typescript", "rust", "go"],
+        help="languages to inspect (default: typescript rust go)",
+    )
+    args = parser.parse_args()
+    files = discover_files(args.root)
 
-    for language in ("typescript", "rust", "go"):
+    for language in args.languages:
         selected = [f for f in files if f.language == language]
         counts = Counter()
 

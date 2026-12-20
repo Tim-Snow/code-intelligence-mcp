@@ -1,14 +1,14 @@
 
-from pathlib import Path
+from _common import root_parser
 
 from code_intelligence.discovery import discover_files
 from code_intelligence.parsing import get_language_parser
 
-ROOT = Path("/mnt/dev/advent-of-code")
-
 
 def main():
-    files = discover_files(ROOT)
+    parser = root_parser("Print sample anonymous closure AST nodes.")
+    args = parser.parse_args()
+    files = discover_files(args.root)
     limits = {"typescript": 5, "rust": 5}
     counts = {"typescript": 0, "rust": 0}
 

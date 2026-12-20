@@ -1,17 +1,17 @@
 from collections import Counter
-from pathlib import Path
+
+from _common import root_parser
 
 from code_intelligence.discovery import discover_files
 from code_intelligence.parsing import parse_file
 
 
-PROJECT_ROOT = Path("/mnt/dev/advent-of-code")
-
-
 def main():
-    print(f"Scanning: {PROJECT_ROOT}\n")
+    parser = root_parser("Scan file discovery and parsing statistics.")
+    args = parser.parse_args()
+    print(f"Scanning: {args.root}\n")
 
-    files = discover_files(PROJECT_ROOT)
+    files = discover_files(args.root)
 
     print(f"Discovered {len(files)} source files\n")
 

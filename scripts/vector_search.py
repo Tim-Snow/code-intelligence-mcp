@@ -1,4 +1,5 @@
 
+import argparse
 from pathlib import Path
 
 import yaml
@@ -12,16 +13,29 @@ from code_intelligence.storage.qdrant import (
 
 
 def main():
-    indexing = yaml.safe_load(
-        Path("config/indexing.yaml").read_text(encoding="utf-8")
+    parser = argparse.ArgumentParser(
+        description="Run vector-only search queries against an existing project index."
     )
+    parser.add_argument(
+        "--project",
+        required=True,
+        help="name of the project whose index to query",
+    )
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=Path("config/indexing.yaml"),
+        help="indexing configuration file (default config/indexing.yaml)",
+    )
+    args = parser.parse_args()
+    indexing = yaml.safe_load(args.config.read_text(encoding="utf-8"))
     indexing_config = indexing["embedding"]
 
     qdrant_config = indexing.get("qdrant") or {}
     qdrant_url = qdrant_config.get("url", DEFAULT_QDRANT_URL)
     qdrant_timeout = int(qdrant_config.get("timeout", DEFAULT_QDRANT_TIMEOUT))
 
-    project_name = "advent-of-code"
+    project_name = args.project
 
     queries = [
         "Find code that calculates Manhattan distance",

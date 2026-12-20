@@ -1,16 +1,20 @@
 
 from collections import Counter
-from pathlib import Path
+
+from _common import root_parser
 
 from code_intelligence.chunking.ast import extract_chunks
-from code_intelligence.discovery import discover_files
-
-
-ROOT = Path("/mnt/dev/advent-of-code")
+from code_intelligence.discovery import DOC_LANGUAGE_SET, discover_files
 
 
 def main():
-    files = discover_files(ROOT)
+    parser = root_parser("Summarize extracted chunks by language and kind.")
+    args = parser.parse_args()
+    files = [
+        f
+        for f in discover_files(args.root)
+        if f.language not in DOC_LANGUAGE_SET
+    ]
     all_chunks = []
 
     for source_file in files:

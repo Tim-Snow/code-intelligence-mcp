@@ -1,18 +1,21 @@
 
-from collections import Counter
-from pathlib import Path
 import time
 
-from code_intelligence.discovery import discover_files
+from _common import root_parser
+
+from code_intelligence.discovery import DOC_LANGUAGE_SET, discover_files
 from code_intelligence.chunking.ast import extract_chunks
 from code_intelligence.embedding import OllamaEmbedder
 
 
-ROOT = Path("/mnt/dev/advent-of-code")
-
-
 def main():
-    files = discover_files(ROOT)
+    parser = root_parser("Embed a sample of chunks and report pipeline timings.")
+    args = parser.parse_args()
+    files = [
+        f
+        for f in discover_files(args.root)
+        if f.language not in DOC_LANGUAGE_SET
+    ]
     chunks = []
 
     for file in files:
