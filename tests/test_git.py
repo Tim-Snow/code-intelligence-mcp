@@ -133,6 +133,39 @@ def test_blame(repo):
     assert runs[0]["author"] == "Test User"
 
 
+def test_blame_repeated_commit_runs(repo):
+    """A commit recurring after another commit keeps author/date/summary."""
+    (repo / "a.py").write_text(
+        "def one():\n    a = 1\n    b = 2\n    c = 3\n    return a + b + c\n"
+    )
+    _run(repo, "add", "-A")
+    _run(repo, "commit", "-q", "-m", "five lines")
+    lines = (repo / "a.py").read_text().splitlines(keepends=True)
+    lines[2] = "    b = 99\n"
+    (repo / "a.py").write_text("".join(lines))
+    _run(repo, "add", "-A")
+    _run(repo, "commit", "-q", "-m", "change middle line")
+    result = gitops.blame(repo, file_path="a.py")
+    runs = result["runs"]
+    # Line 1 predates the "five lines" commit (same content), so blame
+    # attributes it to the initial commit. "Five lines" therefore appears
+    # in two separate, non-adjacent runs.
+    assert [(r["start_line"], r["end_line"]) for r in runs] == [
+        (1, 1),
+        (2, 2),
+        (3, 3),
+        (4, 5),
+    ]
+    first = runs[1]
+    repeated = runs[3]
+    assert repeated["commit"] == first["commit"]
+    assert first["author"] == "Test User"
+    assert first["date"] is not None
+    assert repeated["summary"] == "five lines"
+    assert repeated["author"] == first["author"]
+    assert repeated["date"] == first["date"]
+
+
 def test_blame_range(repo):
     result = gitops.blame(repo, file_path="a.py", start_line=2, end_line=2)
     assert len(result["runs"]) == 1

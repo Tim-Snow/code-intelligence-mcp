@@ -281,6 +281,21 @@ def blame(
                 current["timestamp"] = int(line[len("author-time ") :])
             elif line.startswith("summary "):
                 current["summary"] = line[len("summary ") :]
+    # `git blame --porcelain` emits author/author-time/summary only on the
+    # first appearance of each commit in the file; later line ranges of the
+    # same commit carry no metadata. Carry the attribution forward so every
+    # run reports it.
+    commit_meta = {e["commit"]: e for e in entries if e["author"] is not None}
+    for entry in entries:
+        meta = commit_meta.get(entry["commit"])
+        if meta is None:
+            continue
+        if entry["author"] is None:
+            entry["author"] = meta["author"]
+        if entry["timestamp"] is None:
+            entry["timestamp"] = meta["timestamp"]
+        if entry["summary"] is None:
+            entry["summary"] = meta["summary"]
     runs: list[dict] = []
     for entry in entries:
         if (
