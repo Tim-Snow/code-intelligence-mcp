@@ -2,9 +2,10 @@
 
 Every tool resolves its paths relative to the project root and rejects
 anything that escapes it, including ``..`` traversal and symlinks pointing
-outside the root. Walks skip the same directories the indexer skips and
-line-range reads report an explicit ``truncated`` flag when the range does
-not reach the end of the file. No shell commands,
+outside the root. Walks skip the same directories the indexer skips. Line
+reads distinguish two flags: ``truncated`` is true only when the requested
+``end_line`` was clamped to the end of the file, and ``more_after`` is true
+when the file has content beyond the returned range. No shell commands,
 no writes: only reads, stats and directory iteration.
 """
 
@@ -181,7 +182,13 @@ def read_file(
     start_line: int | None = None,
     end_line: int | None = None,
 ) -> dict:
-    """Read a text file, optionally a 1-based inclusive line range."""
+    """Read a text file, optionally a 1-based inclusive line range.
+
+    ``truncated`` is true only when the requested ``end_line`` extended past
+    the end of the file and was clamped to it; a sub-range request that is
+    fully satisfied is never truncated. ``more_after`` is true when the file
+    has content beyond the returned range (use it to page).
+    """
     target = resolve_within_root(root, path)
     root_resolved = root.resolve()
     rel = _relative(root_resolved, target)
@@ -230,7 +237,8 @@ def read_file(
         end = min(end_line, total_lines)
 
     content = "\n".join(lines[start - 1 : end])
-    truncated = end < total_lines
+    truncated = end_line is not None and end_line > total_lines
+    more_after = end < total_lines
 
     return {
         "path": rel,
@@ -239,6 +247,7 @@ def read_file(
         "end_line": end,
         "content": content,
         "truncated": truncated,
+        "more_after": more_after,
     }
 
 
@@ -246,7 +255,9 @@ def read_files(root: Path, files: list) -> dict:
     """Read several files; each entry is ``{path, start_line?, end_line?}``.
 
     Failures on individual files do not abort the batch: each result
-    carries either file content or an ``error`` key.
+    carries either file content or an ``error`` key. Batch-level
+    ``truncated`` and ``more_after`` aggregate the per-file flags with the
+    same meanings as ``read_file``.
     """
     if not isinstance(files, list) or not files:
         raise FilesystemError("files must be a non-empty list.")
@@ -273,6 +284,7 @@ def read_files(root: Path, files: list) -> dict:
         "files": results,
         "count": len(results),
         "truncated": any(r.get("truncated") for r in results),
+        "more_after": any(r.get("more_after") for r in results),
     }
 
 

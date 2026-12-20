@@ -41,7 +41,13 @@ async def read_file(
     end_line: int | None = None,
     project: str | None = None,
 ) -> str:
-    """Read a text file, optionally a 1-based inclusive line range."""
+    """Read a text file, optionally a 1-based inclusive line range.
+
+    ``truncated`` is true only when the requested ``end_line`` was clamped
+    to the end of the file; a fully satisfied sub-range is not truncated.
+    ``more_after`` is true when the file has content beyond the returned
+    range.
+    """
 
     state = ctx.request_context.lifespan_context
     return await _filesystem_call(
@@ -60,7 +66,12 @@ async def read_files(
     files: list,
     project: str | None = None,
 ) -> str:
-    """Read several files in one request; each entry is {path, start_line?, end_line?}."""
+    """Read several files in one request; each entry is {path, start_line?, end_line?}.
+
+    ``truncated`` marks a range clamped to EOF and ``more_after`` marks
+    content beyond the returned range, per entry and aggregated at the
+    batch level.
+    """
 
     state = ctx.request_context.lifespan_context
     return await _filesystem_call(

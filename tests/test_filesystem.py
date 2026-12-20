@@ -111,6 +111,7 @@ def test_read_file_full(project):
     assert result["start_line"] == 1
     assert result["end_line"] == 3
     assert result["truncated"] is False
+    assert result["more_after"] is False
 
 
 def test_read_file_range(project):
@@ -124,12 +125,16 @@ def test_read_file_range_open_ended(project):
     result = fstools.read_file(project, "src/app.py", start_line=8)
     assert result["content"] == "line 8\nline 9\nline 10"
     assert result["end_line"] == 10
+    assert result["truncated"] is False
+    assert result["more_after"] is False
 
 
 def test_read_file_range_clamped(project):
     result = fstools.read_file(project, "README.md", start_line=2, end_line=99)
     assert result["end_line"] == 3
     assert result["content"].endswith("line three")
+    assert result["truncated"] is True
+    assert result["more_after"] is False
 
 
 def test_read_file_range_invalid(project):
@@ -158,18 +163,22 @@ def test_read_file_oversize_rejected(project):
         fstools.read_file(project, "big.bin")
 
 
-def test_read_file_range_truncates(project):
+def test_read_file_subrange_reports_more_after(project):
+    # A fully satisfied sub-range is not truncated; the file simply has
+    # more content beyond the returned range.
     result = fstools.read_file(project, "src/app.py", start_line=1, end_line=5)
     assert result["content"] == "line 1\nline 2\nline 3\nline 4\nline 5"
     assert result["end_line"] == 5
-    assert result["truncated"] is True
+    assert result["truncated"] is False
+    assert result["more_after"] is True
 
 
-def test_read_file_full_range_not_truncated(project):
+def test_read_file_end_past_eof_reports_truncated(project):
     result = fstools.read_file(project, "src/app.py", start_line=6, end_line=99)
     assert result["content"] == "line 6\nline 7\nline 8\nline 9\nline 10"
     assert result["end_line"] == 10
-    assert result["truncated"] is False
+    assert result["truncated"] is True
+    assert result["more_after"] is False
 
 
 def test_read_files_partial_success(project):
@@ -189,6 +198,7 @@ def test_read_files_partial_success(project):
     assert "Binary" in by_path["binary.bin"]["error"]
     assert "error" in by_path["not-a-dict"]
     assert result["truncated"] is False
+    assert result["more_after"] is False
 
 
 def test_read_files_empty_rejected(project):
@@ -196,13 +206,15 @@ def test_read_files_empty_rejected(project):
         fstools.read_files(project, [])
 
 
-def test_read_files_propagates_truncation(project):
+def test_read_files_propagates_flags(project):
     result = fstools.read_files(
         project, [{"path": "README.md", "start_line": 1, "end_line": 2}]
     )
     assert result["files"][0]["content"] == "# Readme\nline two"
-    assert result["files"][0]["truncated"] is True
-    assert result["truncated"] is True
+    assert result["files"][0]["truncated"] is False
+    assert result["files"][0]["more_after"] is True
+    assert result["truncated"] is False
+    assert result["more_after"] is True
 
 
 def test_get_file_info(project):
