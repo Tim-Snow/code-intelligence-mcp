@@ -551,7 +551,6 @@ The actual source tree may contain additional modules.
 ### Tech debt
 
 - **Cross-store updates are inherently non-transactional.** Qdrant and SQLite writes for a file are separate transactions; ordered writes (pending hash, Qdrant, edges, then chunks and hash) guarantee any interruption is repaired by the next reconciliation, but searches can observe the inconsistent index until then.
-- **Approximate data-flow analysis.** `chunking/flow.py` skips nested function bodies and does not resolve name collisions across scopes; `dataflow.py` stops traces at composite expressions (variables there are reported `unmapped`). Adequate as best-effort guidance, but not a sound data-flow analysis.
 
 ## Design direction
 
