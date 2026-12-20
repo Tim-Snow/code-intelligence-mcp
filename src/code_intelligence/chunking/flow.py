@@ -193,11 +193,13 @@ def _argument_binding(spec: _LangSpec, container, occurrence) -> tuple[int | Non
     """Locate ``occurrence`` inside the argument container.
 
     Returns ``(position, keyword)`` where ``position`` is the 0-based index
-    of a direct argument, ``keyword`` is the named-argument label when the
-    argument is labeled and its value is the occurrence (e.g. Python
-    ``f(extra=a)``, Kotlin ``f(x = a)``), and both are None when the
-    variable is part of a composite expression. A direct argument has a
-    position and no keyword; a labeled one has a keyword and no position.
+    of the argument the occurrence reaches, ``keyword`` is the named-argument
+    label when the argument is labeled (e.g. Python ``f(extra=a)``), and both
+    are None when the variable is not inside any argument. An occurrence
+    nested inside a composite argument expression (``f(a + b)``,
+    ``f(extra=a * 2)``) still maps to that argument: by position when
+    unlabeled, by keyword when labeled — the variable reaches the argument,
+    though the exact value depends on the operator.
     """
     for index, child in enumerate(container.named_children):
         if not (child.start_byte <= occurrence.start_byte
@@ -216,9 +218,8 @@ def _argument_binding(spec: _LangSpec, container, occurrence) -> tuple[int | Non
             if value is None:
                 children = child.named_children
                 value = children[-1] if children else None
-            if value is not None and value.id == occurrence.id:
-                return None, keyword
-        return None, None
+            return None, keyword
+        return index, None
     return None, None
 
 
@@ -282,7 +283,8 @@ def function_flows(
     ``"use"``, ``"call-argument"`` (``dst`` is the callee name) or
     ``"return"``. ``argument_position`` is the 0-based argument index and
     ``keyword`` the named-argument label for call-arguments (both None for
-    other kinds and for variables inside composite expressions).
+    other kinds; an occurrence inside a composite argument expression maps to
+    that argument by position or keyword).
 
     Raises ``KeyError`` when the language has no flow spec.
     """

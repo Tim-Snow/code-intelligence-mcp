@@ -148,9 +148,10 @@ def dataflow_trace(
     ``project`` is required only when multiple projects are registered.
 
     Read-only and best-effort: callee resolution is name-based (same-file
-    definitions preferred, alternates flagged ``ambiguous``) and variables in
-    composite expressions are reported ``unmapped``. The result carries a
-    ``truncated`` flag when a bound cut off the trace.
+    definitions preferred, alternates flagged ``ambiguous``) and variables
+    inside composite argument expressions map to their argument by position
+    or keyword. The result carries a ``truncated`` flag when a bound cut off
+    the trace.
     """
     state = ctx.request_context.lifespan_context
     limit, offset = clamp(limit, offset, 500)

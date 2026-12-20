@@ -204,7 +204,7 @@ def test_keyword_label_is_not_a_value_occurrence():
     assert call_rows[0]["argument_position"] is None
 
 
-def test_composite_expression_argument_is_unmapped():
+def test_composite_expression_argument_maps_by_position():
     source = "def run(a, b):\n    return process(a + b)\n"
     flows, truncated = function_flows("python", source)
     assert truncated is False
@@ -213,8 +213,17 @@ def test_composite_expression_argument_is_unmapped():
         ("b", "call-argument"),
     }
     for flow in flows:
-        assert flow["argument_position"] is None
+        assert flow["argument_position"] == 0
         assert flow["keyword"] is None
+
+
+def test_composite_labeled_argument_maps_by_keyword():
+    source = "def run(a):\n    return process(extra=a * 2)\n"
+    flows, truncated = function_flows("python", source, "a")
+    assert truncated is False
+    assert len(flows) == 1
+    assert flows[0]["keyword"] == "extra"
+    assert flows[0]["argument_position"] is None
 
 
 def test_function_parameters_supported_languages():

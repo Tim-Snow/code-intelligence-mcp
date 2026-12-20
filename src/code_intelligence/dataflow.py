@@ -11,8 +11,9 @@ Read-only, bounded and best-effort:
 - Callee resolution uses the lexical index definitions of the callee
   name: the same file as the call site wins, then file path and line
   order. Unchosen candidates are reported as ``ambiguous`` candidates.
-- Variables embedded in composite expressions are reported as
-  ``unmapped`` and stop the trace (no data-flow analysis).
+- Variables embedded in composite expressions still map to their argument
+  (by position, or by keyword when labeled); the exact value depends on the
+  operator, so downstream steps are best-effort.
 - ``max_depth`` is bounded to 1..10, ``limit`` caps the number of steps
   (bounded to 500), and a cycle guard on ``(symbol_id, variable)``
   prevents infinite mutual recursion. The result carries a
