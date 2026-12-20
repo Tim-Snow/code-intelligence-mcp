@@ -282,9 +282,10 @@ def entry_points(
 ) -> str:
     """List the entry points of the project's call graph.
 
-    Symbols (or files) that have outgoing call edges but no incoming ones:
-    code only reachable from outside the index, such as CLI entry points,
-    ``main``-style functions and test modules.
+    Code symbols (or files) that have outgoing call edges but no incoming
+    ones: code only reachable from outside the index, such as CLI entry
+    points, ``main``-style functions and test modules. Documentation sections
+    (readme, api-spec, adr, guide, note) are excluded.
 
     When ``all_projects=True`` the list is merged across every loaded project
     and each entry carries a ``project`` field.

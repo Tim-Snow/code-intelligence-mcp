@@ -253,7 +253,7 @@ Read-only navigation over the precomputed symbol-edge index (best-effort; treat 
 | `trace_symbol` | Multi-hop caller trace: who calls a symbol, and who calls those callers, with enclosing-symbol attribution. |
 | `explain_module` | Bounded summary of a module: its symbols, imports, importers and outgoing calls. |
 | `impact` | Transitive dependents of a symbol: what code could break if it changes. |
-| `entry_points` | Symbols or files with no incoming calls: graph entry points (CLI, `main`, tests). |
+| `entry_points` | Code symbols or files with no incoming calls: graph entry points (CLI, `main`, tests). Doc sections excluded. |
 | `hotspots` | Most-referenced symbols by incoming call and reference edges. |
 | `call_cycles` | Groups of symbols that call each other (mutual recursion). |
 | `graph_summary` | Bounded call/reference subgraph around a symbol, in both directions: the reached symbols and the edges between them. |

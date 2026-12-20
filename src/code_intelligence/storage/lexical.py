@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from code_intelligence.chunking.ast import CodeChunk
+from code_intelligence.chunking.docs import DOC_CHUNK_KINDS
 
 STOPWORDS = {
     "a", "an", "and", "are", "as", "at", "be", "by",
@@ -565,16 +566,21 @@ class LexicalStore:
         }
 
     def entry_point_symbols(self, project: str, limit: int = 50) -> list[dict]:
-        """Defined symbols that no call edge in the project targets.
+        """Defined code symbols that no call edge in the project targets.
 
         Entry points of the call graph: anything that can only be reached
-        from outside the index (module entry, CLI, tests, ...).
+        from outside the index (module entry, CLI, tests, ...). Documentation
+        chunks (readme, api-spec, adr, guide, note) are excluded: their
+        sections are never call targets, so they would otherwise be reported
+        as spurious entry points.
         """
         limit = max(1, min(limit, 1000))
+        placeholders = ",".join("?" for _ in DOC_CHUNK_KINDS)
         rows = self.fetchall(
             "SELECT c.file_path, c.symbol_name, c.symbol_kind "
             "FROM code_chunks_fts c "
             "WHERE c.project = ? "
+            f"AND c.symbol_kind NOT IN ({placeholders}) "
             "AND NOT EXISTS ("
             "    SELECT 1 FROM symbol_edges e "
             "    WHERE e.project = c.project "
@@ -582,7 +588,7 @@ class LexicalStore:
             "      AND e.dst_name = c.symbol_name"
             ") "
             "ORDER BY c.file_path, c.symbol_name",
-            (project,),
+            (project, *sorted(DOC_CHUNK_KINDS)),
         )
         return [dict(row) for row in rows][:limit]
 

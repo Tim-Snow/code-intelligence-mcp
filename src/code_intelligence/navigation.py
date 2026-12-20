@@ -336,11 +336,12 @@ def impact(
 
 
 def entry_points(store: LexicalStore, project: str, limit: int = 50) -> dict:
-    """Symbols (or files) that are entry points of the call graph.
+    """Code symbols (or files) that are entry points of the call graph.
 
-    Entry points are code that is only reachable from outside the index:
-    CLI entry, ``main``-style functions, tests. Symbol-level where the index
-    carries definitions and attributed edges; file-level otherwise. Returns
+    Entry points are code only reachable from outside the index: CLI entry,
+    ``main``-style functions, tests. Documentation sections (readme, api-spec,
+    adr, guide, note) are excluded. Symbol-level where the index carries
+    definitions and attributed edges; file-level otherwise. Returns
     ``{"granularity", "count", "truncated", "entries"}``.
     """
 

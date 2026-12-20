@@ -350,6 +350,39 @@ def test_entry_points_lists_unreferenced_symbols(graph_store):
     assert [e["symbol_name"] for e in result["entries"]] == ["main"]
 
 
+def test_entry_points_excludes_documentation_chunks(tmp_path):
+    # Doc sections never have incoming call edges, so without the kind filter
+    # they pollute the entry-point list alongside real code entries.
+    db = LexicalStore(tmp_path / "lexical.db")
+    db.replace_file_edges(PROJECT, "cli.py", [EdgeStub("cli.py", 2, "worker", "call")], [])
+    db.replace_file(PROJECT, "cli.py", [_chunk("cli.py", "main", "function", 1, 3)])
+    docs = [
+        CodeChunk(
+            project=PROJECT,
+            file_path="docs/notes.md",
+            language="markdown",
+            symbol_name=name,
+            symbol_kind=kind,
+            parent_context=None,
+            start_line=1 + i * 6,
+            end_line=5 + i * 6,
+            source="section",
+            symbol_id=f"docs/notes.md:{1 + i * 6}:{5 + i * 6}::{name}",
+            qualified_name=name,
+        )
+        for i, (kind, name) in enumerate(
+            (("note", "Overview"), ("readme", "Code Intelligence"), ("adr", "ADR-0001"))
+        )
+    ]
+    db.replace_file(PROJECT, "docs/notes.md", docs)
+    result = nav.entry_points(db, PROJECT)
+    assert result["granularity"] == "symbol"
+    assert [e["symbol_name"] for e in result["entries"]] == ["main"]
+    assert all(e["symbol_kind"] not in {"note", "readme", "adr", "guide", "api-spec"}
+               for e in result["entries"])
+    db.close()
+
+
 def test_hotspots_ranks_by_incoming_calls(graph_store):
     result = nav.hotspots(graph_store, PROJECT)
     assert result["granularity"] == "symbol"
