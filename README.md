@@ -195,6 +195,8 @@ qdrant:
 | `commit_message.timeout` | Request timeout in seconds for commit message drafting (default 60). |
 | `commit_message.max_diff_chars` | Maximum diff characters included in the commit message prompt (default 8000). |
 | `execution.timeout` | Timeout in seconds per test/build tool invocation (default 600). |
+| `database.timeout` | Timeout in seconds per database query/EXPLAIN invocation (default 30). |
+| `database.max_query_rows` | Default maximum rows returned by `db_query` (default 200; hard cap 1000). |
 | `diagnostics.max_log_entries` | Log entries kept in the in-memory ring buffer (default 500). |
 | `diagnostics.max_log_message_chars` | Maximum characters per captured log message (default 1000). |
 | `diagnostics.capture_level` | Minimum logging level captured into the ring buffer (default `DEBUG`). |
@@ -293,6 +295,22 @@ Runs the project's own test and build tooling (requires the relevant toolchain o
 | `get_coverage` | Run the Python test suite under coverage and report per-file line coverage (Python projects only; requires the `coverage` package). |
 
 The runner is detected from the project-root manifest (Cargo.toml, go.mod, Python project files, package.json, pom.xml or build.gradle). Commands run in the project root, are killed after the timeout, and output is bounded (configurable via the `execution:` section of `indexing.yaml`).
+
+### Database intelligence
+
+Read-only inspection of SQLite database files discovered under the project root (`.db`, `.sqlite`, `.sqlite3`, `.db3` with a SQLite header; excluded directories and the project's index directory are skipped). No external database server or driver is required:
+
+| Tool | Purpose |
+| --- | --- |
+| `db_list_databases` | List discovered SQLite database files (paged), with sizes. |
+| `db_inspect_schema` | Inspect tables with columns, indexes and primary keys, plus views. `database` selects one file; with several databases and no `database`, the available candidates are listed. |
+| `db_relationships` | Foreign-key relationships between tables, with ON UPDATE/ON DELETE actions. |
+| `db_migrations` | Migration scripts found by convention (`migrations`/`alembic` directories, Flyway `V<n>__*.sql`, numbered `NNN_name.sql`, `*.up.sql`/`*.down.sql` pairs), each with a best-effort framework label (paged). |
+| `db_search_sql` | Search SQL statements in `.sql` files and migration scripts: statements are split on `;` with comments stripped and matched literally (case-insensitive) or as a regular expression (`regex=True`). |
+| `db_query` | Run one read-only statement (SELECT/WITH/PRAGMA/EXPLAIN). The connection itself is read-only, writes are refused, results are capped at `max_rows` (default `database.max_query_rows`) with a `truncated` flag. |
+| `db_explain` | `EXPLAIN QUERY PLAN` rows for one read-only statement. |
+
+Queries run under the `database.timeout` deadline (configurable via the `database:` section of `indexing.yaml`); results are bounded with explicit `truncated` flags.
 
 ### Runtime diagnostics
 
@@ -505,19 +523,6 @@ The actual source tree may contain additional modules.
 - ruby
 - scala
 - c#
-
-### Documentation intelligence
-
-- `explain_architecture`
-- `find_related_decisions`
-
-### Database intelligence
-
-- Inspect database schemas and tables.
-- Identify relationships and migrations.
-- Search SQL queries.
-- Run read-only queries.
-- Inspect query plans.
 
 ### ComfyUI MCP
 

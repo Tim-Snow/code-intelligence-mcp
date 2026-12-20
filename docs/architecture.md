@@ -294,9 +294,21 @@ These are best-effort heuristics: import-path matching and symbol resolution are
 - Limits come from the optional `execution:` section of `indexing.yaml` (default 600 s timeout, 100 000 chars output); output is bounded with an explicit `truncated` flag.
 - The MCP handlers run the blocking calls via `asyncio.to_thread` while holding the application lock, matching the git tool conventions.
 
+## Database intelligence
+
+`database.py` implements seven read-only SQLite tools (`db_list_databases`, `db_inspect_schema`, `db_relationships`, `db_migrations`, `db_search_sql`, `db_query`, `db_explain`) over database files discovered inside the project root.
+
+- Discovery accepts `.db`, `.sqlite`, `.sqlite3` and `.db3` files that carry the SQLite magic header, pruning the excluded directories and the project's index directory; results are capped and sorted. A `database` argument selects one discovered relative path; with several databases and no argument, the ambiguity is reported with the candidates.
+- Read-only enforcement is twofold: connections open with a `mode=ro` URI (SQLite refuses writes), and caller SQL must be a single statement starting with an allowlisted keyword (SELECT, WITH, PRAGMA, EXPLAIN) after comments and a trailing semicolon are stripped.
+- Query execution runs under a `set_progress_handler` deadline (default 30 s, configurable via the optional `database:` section of `indexing.yaml`); exceeding it raises `DatabaseError` rather than returning partial data. `db_query` fetches `max_rows + 1` rows to compute an exact `truncated` flag (default 200, hard cap 1000).
+- Schema inspection reports tables with columns, indexes and primary keys plus views, capped at 200 tables and 200 views; relationships are the `PRAGMA foreign_key_list` edges, capped at 500.
+- Migration detection is convention-based (files under `migrations`/`migration`/`alembic` directories, Flyway `V<n>__*.sql`, numbered `NNN_name.sql`, golang-migrate `*.up.sql`/`*.down.sql` pairs) with a best-effort framework label; it is a listing heuristic, not a parsed migration graph.
+- `db_search_sql` scans `.sql` files and migration scripts, strips `--`/`/* */` comments with a string-aware scanner, splits statements on `;` and matches them literally (case-insensitive) or as a regular expression; statement text is capped at 1 000 characters and scans at 2 000 files.
+- All list results carry explicit caps with `truncated` flags, and the paged handlers follow the standard pagination envelope. The MCP handlers run the blocking calls via `asyncio.to_thread`, matching the git tool conventions.
+
 ## MCP tool results
 
-Every MCP tool handler in `server.py` is annotated `-> str` and returns a JSON string built by `json_result`. All 54 tools are registered as **unstructured** tools: `@mcp.tool(structured_output=False)`.
+Every MCP tool handler in `server.py` is annotated `-> str` and returns a JSON string built by `json_result`. All 64 tools are registered as **unstructured** tools: `@mcp.tool(structured_output=False)`.
 
 This is deliberate, and it removes a redundant double copy on the wire. The `mcp` SDK's `func_metadata` auto-detects structured output from the `-> str` return annotation: it synthesises a `{"result": str}` output model, so `convert_result` would validate the string against that model and emit it in *both* `content` (a `TextContent` holding the JSON string) and `structuredContent` (the same string nested under `result`) — plus an `outputSchema` that only ever wrapped a string. Passing `structured_output=False` makes `func_metadata` return a `FuncMetadata` with no `output_model`/`output_schema`, so `convert_result` returns `CallToolResult(content=...)` only — no `structuredContent` key and no advertised `outputSchema`. The JSON payload clients read in `content` is unchanged; only the redundant structured echo and the meaningless output schema are dropped.
 

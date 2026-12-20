@@ -45,6 +45,8 @@ from code_intelligence import commit_message as commitmsg
 from code_intelligence import filesystem_tools as fstools
 from code_intelligence import execution as execops
 from code_intelligence.execution import ExecutionError
+from code_intelligence import database as databaseops
+from code_intelligence.database import DatabaseError
 from code_intelligence.discovery import validate_excluded_dirs
 from code_intelligence.question_maintainer import QuestionMaintainer
 from code_intelligence.background_indexing import BackgroundIndexer
@@ -176,6 +178,8 @@ class AppContext:
     lexical_weight: float = 1.0
     git_timeout: int = gitops.DEFAULT_TIMEOUT
     execution_timeout: int = execops.DEFAULT_TIMEOUT
+    db_timeout: int = databaseops.DEFAULT_TIMEOUT
+    db_max_query_rows: int = databaseops.DEFAULT_MAX_QUERY_ROWS
     commit_message_model: str | None = None
     commit_message_base_url: str = "http://localhost:11434"
     commit_message_timeout: float = 60
@@ -574,6 +578,12 @@ async def app_lifespan(
         execution_settings.get("timeout", execops.DEFAULT_TIMEOUT)
     )
 
+    database_settings = indexing.get("database") or {}
+    db_timeout = int(database_settings.get("timeout", databaseops.DEFAULT_TIMEOUT))
+    db_max_query_rows = int(
+        database_settings.get("max_query_rows", databaseops.DEFAULT_MAX_QUERY_ROWS)
+    )
+
     diagnostics_settings = indexing.get("diagnostics") or {}
     diagnostics_max_entries = int(
         diagnostics_settings.get(
@@ -666,6 +676,8 @@ async def app_lifespan(
             ),
             git_timeout=git_timeout,
             execution_timeout=execution_timeout,
+            db_timeout=db_timeout,
+            db_max_query_rows=db_max_query_rows,
             commit_message_model=commit_message_model,
             commit_message_base_url=commit_message_base_url,
             commit_message_timeout=commit_message_timeout,
@@ -971,6 +983,16 @@ from code_intelligence.tools.git import (
     git_commit_summary,
     git_branch_context,
     generate_conventional_commit_message,
+)
+
+from code_intelligence.tools.database import (
+    db_list_databases,
+    db_inspect_schema,
+    db_relationships,
+    db_migrations,
+    db_search_sql,
+    db_query,
+    db_explain,
 )
 
 from code_intelligence.tools.diagnostics import (

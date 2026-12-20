@@ -45,6 +45,13 @@ qdrant:
 # execution:
 #   timeout: 600            # seconds per test/build invocation (default 600)
 
+# Optional: database tool limits (db_list_databases, db_inspect_schema,
+# db_relationships, db_migrations, db_search_sql, db_query, db_explain).
+# Queries run against SQLite database files discovered under the project root.
+# database:
+#   timeout: 30             # seconds per query/EXPLAIN invocation (default 30)
+#   max_query_rows: 200     # default row cap for db_query (default 200, max 1000)
+
 # Optional: runtime diagnostics tools (get_recent_logs, search_logs,
 # get_application_errors, get_service_status, inspect_process,
 # get_system_resources). The server keeps a bounded in-memory log buffer
