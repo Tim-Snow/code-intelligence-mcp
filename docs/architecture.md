@@ -310,11 +310,13 @@ These are best-effort heuristics: import-path matching and symbol resolution are
 - `db_search_sql` scans `.sql` files and migration scripts, strips `--`/`/* */` comments with a string-aware scanner, splits statements on `;` and matches them literally (case-insensitive) or as a regular expression; statement text is capped at 1 000 characters and scans at 2 000 files.
 - All list results carry explicit caps with `truncated` flags, and the paged handlers follow the standard pagination envelope. The MCP handlers run the blocking calls via `asyncio.to_thread`, matching the git tool conventions.
 
-## File append (write tool)
+## File write tools
 
-`append_file` (`filesystem_tools.append_file` plus the handler in `tools/filesystem.py`) is the server's only write tool. It appends text to an existing file inside a project root, with the same root-constrained path resolution as the read-only filesystem tools. An optional `anchor` argument is verified against the current end of the file (trailing newlines on both sides ignored) before the append, which makes chunked file construction order-verifiable; `newline` (default true) writes a separator newline when the file does not already end with one.
+`write_file`, `delete_file` and `append_file` (`filesystem_tools.*` plus the handlers in `tools/filesystem.py`) are the server's write tools, all with the same root-constrained path resolution as the read-only filesystem tools.
 
-After a successful append, the handler reindexes the file through the shared `index_file` pipeline when `discover_file` considers it indexable (extension, size, excluded directories, git ignore). The reindex holds `project_lock` shared and non-blocking and commits under the runtime's `index_lock`; when a whole-project writer holds the lock exclusively, the append still succeeds and the response reports `reindexed: false` with a deferral note, leaving the file to the next reconciliation. This mirrors the watcher's single-file update semantics.
+`write_file` creates or replaces a text file. An existing file refuses the write unless `overwrite` is set; parent directories are created; empty content truncates. `delete_file` removes one file or symlink and refuses directories. `append_file` appends text to an existing file, with an optional `anchor` verified against the current end of the file (trailing newlines on both sides ignored), which makes chunked file construction order-verifiable; `newline` (default true) writes a separator newline when the file does not already end with one.
+
+After a successful write, the handler reindexes the file through the shared `index_file` pipeline when `discover_file` considers it indexable (extension, size, excluded directories, git ignore). After a successful delete it calls the shared `remove_file`, which is idempotent, so a file that was never indexed is a safe no-op. Both holds `project_lock` shared and non-blocking and commit under the runtime's `index_lock`; when a whole-project writer holds the lock exclusively, the write or delete still succeeds and the response reports `reindexed: false` / `deindexed: false` with a deferral note, leaving the file to the next reconciliation. This mirrors the watcher's single-file update semantics.
 
 ## MCP tool results
 
@@ -450,7 +452,6 @@ Learn
 Potential additions include:
 
 - Deeper call-graph and data-flow analysis: cross-function propagation exists (`dataflow_trace`), but dynamic scoping, aliasing and operator semantics inside composite arguments remain unresolved.
-- File write tools beyond `append_file` (create, replace, delete).
 - MCP-triggered reconciliation and repair (currently CLI-only via `index_project`).
 
 The initial approach is to keep these capabilities as modular tools in one MCP server.

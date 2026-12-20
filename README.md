@@ -334,7 +334,7 @@ All results are bounded with explicit `truncated` flags; the ring buffer and its
 
 ### Filesystem
 
-Inspection of the project source tree, constrained to the project root (paths that escape the root, including symlinks, are rejected), plus one write tool:
+Inspection of the project source tree, constrained to the project root (paths that escape the root, including symlinks, are rejected), plus write tools:
 
 | Tool | Purpose |
 | --- | --- |
@@ -347,6 +347,8 @@ Inspection of the project source tree, constrained to the project root (paths th
 | `get_directory_tree` | Bounded nested directory tree. |
 | `file_exists` | Check whether a path exists (paths outside the root report `exists: false`). |
 | `get_project_roots` | Configured projects, their source roots, index paths and load state. |
+| `write_file` | Create or replace a text file (`overwrite` defaults to false); parent directories are created and the file is reindexed afterwards when indexable. |
+| `delete_file` | Delete one file or symlink and remove its records from both indexes (idempotent no-op if never indexed). |
 | `append_file` | Append text to an existing file; an optional `anchor` must match the current end of the file (trailing newlines ignored), and the file is reindexed afterwards when indexable. |
 
 Paths are relative to the project root (an optional `project` argument selects it when several are loaded). Indexer-excluded directories (`.git`, `node_modules`, `venv`, …) are skipped, binary files are rejected, and every output is bounded with an explicit `truncated` flag. In `find_files`, patterns that already contain `**` are used as written. In `read_file`/`read_files`, `truncated` is true only when the requested `end_line` was clamped to the end of the file, and `more_after` is true when the file has content beyond the returned range. In `search_text`, at most 2000 files are opened per search; `scan_truncated` is true when that cap was reached.
@@ -525,7 +527,6 @@ The actual source tree may contain additional modules.
 
 ### MCP tools
 
-- File write tools: create, replace and delete files. Currently `append_file` is the only write tool; creating or rewriting files requires the client's native editor.
 - MCP-triggered reindex/reconcile/repair. Currently only the `index_project` CLI offers this; needs locking and timeout design for a long-running tool.
 - Visibility into the server's own lexical store via the `db_*` tools; the index SQLite file lives outside project roots, so it is not discoverable.
 - Optional write-side git operations (stage, commit, checkout) behind configuration; the git tools are read-only, so commits fall back to the client's shell.

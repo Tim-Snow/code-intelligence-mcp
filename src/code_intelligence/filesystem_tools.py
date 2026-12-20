@@ -1,4 +1,5 @@
-"""Filesystem inspection tools constrained to a project root, plus one write tool.
+"""Filesystem inspection tools constrained to a project root, plus write
+tools.
 
 Every tool resolves its paths relative to the project root and rejects
 anything that escapes it, including ``..`` traversal and symlinks pointing
@@ -6,9 +7,10 @@ outside the root. Walks skip the same directories the indexer skips. Line
 reads distinguish two flags: ``truncated`` is true only when the requested
 ``end_line`` was clamped to the end of the file, and ``more_after`` is true
 when the file has content beyond the returned range. No shell commands.
-``append_file`` is the only write tool: it appends to an existing file,
-optionally verifying an anchor against the current end of the file first;
-index updates for the appended file are performed by the caller.
+``append_file`` appends to an existing file, optionally verifying an anchor
+against the current end of the file first; ``write_file`` creates or
+replaces a file and ``delete_file`` removes one. Index updates for written
+or deleted files are performed by the caller.
 """
 
 from __future__ import annotations
@@ -697,4 +699,61 @@ def append_file(
         "separator_added": separator,
         "bytes_total": target.stat().st_size,
     }
+
+
+def write_file(
+    root: Path,
+    path: str,
+    content: str,
+    overwrite: bool = False,
+) -> dict:
+    """Create or replace a text file inside the project root.
+
+    When ``overwrite`` is false an existing file refuses the write, so an
+    accidental replacement is not silent. Parent directories are created.
+    An empty ``content`` is allowed and truncates the file.
+    """
+    target = resolve_within_root(root, path)
+    root_resolved = root.resolve()
+    relative = _relative(root_resolved, target)
+
+    created = True
+    if target.exists():
+        if not target.is_file():
+            raise FilesystemError(f"Not a file: {relative}")
+        if _is_binary(target.read_bytes()):
+            raise FilesystemError(f"Binary file: {relative}")
+        if not overwrite:
+            raise FilesystemError(f"File already exists: {relative}")
+        created = False
+
+    payload = content.encode("utf-8")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("wb") as handle:
+        handle.write(payload)
+
+    return {
+        "path": relative,
+        "created": created,
+        "bytes_written": len(payload),
+        "bytes_total": target.stat().st_size,
+    }
+
+
+def delete_file(root: Path, path: str) -> dict:
+    """Delete one file or symlink inside the project root.
+
+    Directories are refused; use a shell if recursive removal is needed.
+    """
+    target = resolve_within_root(root, path)
+    root_resolved = root.resolve()
+    relative = _relative(root_resolved, target)
+
+    if not target.is_symlink() and not target.exists():
+        raise FilesystemError(f"No such file: {relative}")
+    if target.is_dir() and not target.is_symlink():
+        raise FilesystemError(f"Not a file: {relative}")
+
+    target.unlink()
+    return {"path": relative, "deleted": True}
 

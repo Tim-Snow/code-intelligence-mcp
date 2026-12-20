@@ -16,7 +16,7 @@ from code_intelligence.app import (
 )
 from code_intelligence.discovery import discover_file
 from code_intelligence.dispatch import _filesystem_call, _filesystem_call_paged
-from code_intelligence.indexing import index_file
+from code_intelligence.indexing import index_file, remove_file
 from code_intelligence.locking import IndexBusy, project_lock
 from code_intelligence.pagination import clamp, envelope, paginate
 from code_intelligence.tools._shared import register
@@ -427,3 +427,134 @@ async def append_file(
     if index_note:
         payload["index_note"] = index_note
     return json_result(payload)
+
+
+@register
+async def write_file(
+    ctx: Context[AppContext],
+    path: str,
+    content: str,
+    overwrite: bool = False,
+    project: str | None = None,
+) -> str:
+    """Create or replace a text file inside the project root.
+
+    ``overwrite`` defaults to false: an existing file refuses the write, so
+    an accidental replacement is not silent. Parent directories are created;
+    an empty ``content`` truncates the file. After a successful write the
+    file is reindexed through the shared indexing pipeline when it is
+    indexable; ``reindexed`` reports whether that happened and ``index_note``
+    explains when a whole-project writer deferred it.
+    """
+
+    state = ctx.request_context.lifespan_context
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        name = runtime.name
+
+    try:
+        result = await asyncio.to_thread(
+            fstools.write_file, runtime.root, path, content, overwrite
+        )
+    except fstools.FilesystemError as exc:
+        return json_result({"error": str(exc), "project": name})
+
+    reindexed = False
+    chunks = None
+    index_note = None
+    source = discover_file(
+        runtime.root, runtime.root / result["path"], runtime.excluded_dirs
+    )
+    if source is None:
+        index_note = "file is not indexable (extension, size, exclusions or git ignore)"
+    else:
+        try:
+            with project_lock(runtime.index_path, exclusive=False, blocking=False):
+                chunks = index_file(
+                    project=name,
+                    file_path=source.path,
+                    relative_path=source.relative_path,
+                    language=source.language,
+                    embedder=state.embedder,
+                    vector_store=runtime.vector_store,
+                    lexical_store=runtime.lexical_store,
+                    commit_lock=runtime.index_lock,
+                )
+            reindexed = True
+        except IndexBusy:
+            # A whole-project writer holds the exclusive lock; reconciliation
+            # will index the written content on its next pass.
+            index_note = "deferred: a whole-project writer holds the project lock"
+
+    on_indexed = getattr(runtime, "on_indexed", None)
+    if on_indexed is not None and chunks:
+        on_indexed(result["path"], chunks)
+
+    payload = {
+        "project": name,
+        **result,
+        "reindexed": reindexed,
+    }
+    if chunks is not None:
+        payload["chunks"] = chunks
+    if index_note:
+        payload["index_note"] = index_note
+    return json_result(payload)
+
+
+@register
+async def delete_file(
+    ctx: Context[AppContext],
+    path: str,
+    project: str | None = None,
+) -> str:
+    """Delete one file or symlink inside the project root.
+
+    Directories are refused. After a successful delete the file's records
+    are removed from both indexes (vector and lexical); ``deindexed``
+    reports whether that happened immediately and ``index_note`` explains
+    when a whole-project writer deferred it. Removal is idempotent, so a
+    file that was never indexed is still a safe no-op.
+    """
+
+    state = ctx.request_context.lifespan_context
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        name = runtime.name
+
+    try:
+        result = await asyncio.to_thread(fstools.delete_file, runtime.root, path)
+    except fstools.FilesystemError as exc:
+        return json_result({"error": str(exc), "project": name})
+
+    deindexed = False
+    index_note = None
+    try:
+        with project_lock(runtime.index_path, exclusive=False, blocking=False):
+            remove_file(
+                project=name,
+                relative_path=result["path"],
+                vector_store=runtime.vector_store,
+                lexical_store=runtime.lexical_store,
+                commit_lock=runtime.index_lock,
+            )
+        deindexed = True
+    except IndexBusy:
+        # A whole-project writer holds the exclusive lock; reconciliation
+        # removes the records on its next pass.
+        index_note = "deferred: a whole-project writer holds the project lock"
+
+    return json_result(
+        {
+            "project": name,
+            **result,
+            "deindexed": deindexed,
+            **({"index_note": index_note} if index_note else {}),
+        }
+    )
