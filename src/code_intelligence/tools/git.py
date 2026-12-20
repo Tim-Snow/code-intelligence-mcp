@@ -47,7 +47,7 @@ async def git_status(
         "ahead": result["ahead"],
         "behind": result["behind"],
         "counts": result["counts"],
-        **envelope(page, len(files), files=list(page.items)),
+        **envelope(page, result["total"], files=list(page.items)),
     })
 
 
@@ -124,7 +124,7 @@ async def git_log(
     page = paginate(commits, offset, limit)
     return json_result({
         "project": runtime.name,
-        **envelope(page, len(commits), commits=list(page.items)),
+        **envelope(page, result["total"], commits=list(page.items)),
     })
 
 
@@ -175,7 +175,7 @@ async def git_blame(
         "project": runtime.name,
         "path": result["path"],
         "revision": result["revision"],
-        **envelope(page, len(runs), runs=list(page.items)),
+        **envelope(page, result["total"], runs=list(page.items)),
     })
 
 
@@ -222,7 +222,7 @@ async def git_changed_files(
         "project": runtime.name,
         "base": result["base"],
         "head": result["head"],
-        **envelope(page, len(files), files=list(page.items)),
+        **envelope(page, result["total"], files=list(page.items)),
     })
 
 
@@ -274,7 +274,7 @@ async def git_commit_summary(
         "files_changed": result["files_changed"],
         "insertions": result["insertions"],
         "deletions": result["deletions"],
-        **envelope(page, len(files), files=list(page.items)),
+        **envelope(page, result["total"], files=list(page.items)),
     })
 
 
@@ -321,7 +321,7 @@ async def git_branch_context(
         "ahead": result["ahead"],
         "behind": result["behind"],
         "branches": result["branches"],
-        **envelope(page, len(commits), recent_commits=list(page.items)),
+        **envelope(page, result["total"], recent_commits=list(page.items)),
     })
 
 

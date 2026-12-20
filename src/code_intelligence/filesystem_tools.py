@@ -108,6 +108,7 @@ def list_directory(
     limit = _clamp(limit, 2000)
     entries: list[dict] = []
     truncated = False
+    total: int | None = None
 
     if not recursive:
         for item in sorted(base.iterdir(), key=lambda p: p.name.lower()):
@@ -119,6 +120,7 @@ def list_directory(
                     "size": _file_size(item) if _kind(item) == "file" else None,
                 }
             )
+        total = len(entries)
         if len(entries) > limit:
             entries = entries[:limit]
             truncated = True
@@ -161,12 +163,14 @@ def list_directory(
                 break
         if stack:
             truncated = True
+        total = None if truncated else len(entries)
 
     return {
         "path": _relative(root_resolved, base),
         "recursive": recursive,
         "entries": entries,
         "count": len(entries),
+        "total": total,
         "truncated": truncated,
     }
 

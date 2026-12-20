@@ -68,6 +68,13 @@ def envelope(page: Page, total_available: int | None = None, **extra) -> dict:
     ``None`` the ``truncated`` flag falls back to the ``count == limit``
     heuristic. ``extra`` carries the handler's other result keys, e.g.
     ``results=page.items``.
+
+    Contract: ``total_available`` is always the exact total item count,
+    or ``None`` when it cannot be determined. It is never the length of
+    a truncated or capped list. Handlers must source it from an exact
+    count (store count, pre-cap ``len()`` of the full result, or the
+    op's own ``total`` field) and pass ``None`` rather than a
+    lower-bound ``len()`` when the backing data was bounded.
     """
     count = len(page.items)
     if total_available is not None:

@@ -26,6 +26,7 @@ async def list_directory(
         list_key="entries",
         limit=limit,
         offset=offset,
+        total_key="total",
         path=path,
         recursive=recursive,
         max_depth=max_depth,
@@ -121,6 +122,7 @@ async def find_files(
         runs = [(runtime.name, runtime.root) for runtime in selected]
 
     files: list[dict[str, Any]] = []
+    capped = False
     for name, root in runs:
         try:
             result = await asyncio.to_thread(
@@ -128,15 +130,17 @@ async def find_files(
             )
         except fstools.FilesystemError as exc:
             return json_result({"error": str(exc), "project": name})
+        capped = capped or bool(result.get("truncated"))
         for entry in result["files"]:
             files.append({**entry, "project": name})
 
     page = paginate(files, offset, limit)
+    total_available = None if capped else len(files)
     return json_result(
         {
             "all_projects": True,
             "pattern": pattern,
-            **envelope(page, len(files), files=list(page.items)),
+            **envelope(page, total_available, files=list(page.items)),
         }
     )
 
@@ -186,6 +190,7 @@ async def search_text(
         runs = [(runtime.name, runtime.root) for runtime in selected]
 
     results: list[dict[str, Any]] = []
+    capped = False
     for name, root in runs:
         try:
             result = await asyncio.to_thread(
@@ -199,16 +204,20 @@ async def search_text(
             )
         except fstools.FilesystemError as exc:
             return json_result({"error": str(exc), "project": name})
+        # scan_truncated means the scan stopped before seeing all files, so
+        # the true match count is unknown even if the result list never filled.
+        capped = capped or bool(result.get("truncated")) or bool(result.get("scan_truncated"))
         for entry in result["results"]:
             results.append({**entry, "project": name})
 
     page = paginate(results, offset, limit)
+    total_available = None if capped else len(results)
     return json_result(
         {
             "all_projects": True,
             "query": query,
             "regex": regex,
-            **envelope(page, len(results), results=list(page.items)),
+            **envelope(page, total_available, results=list(page.items)),
         }
     )
 

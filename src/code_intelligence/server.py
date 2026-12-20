@@ -861,6 +861,7 @@ async def _filesystem_call_paged(
     list_key: str,
     limit: int,
     offset: int,
+    total_key: str | None = None,
     **layer_kwargs,
 ) -> str:
     """Resolve the project, run a paged read-only filesystem tool.
@@ -869,6 +870,12 @@ async def _filesystem_call_paged(
     the tool's own cap), pages the returned list (``list_key``) with the shared
     ``clamp``/``paginate``/``envelope`` helpers and returns the uniform
     pagination envelope alongside the tool's other fields.
+
+    ``total_key`` names a result field holding the exact item count (e.g.
+    ``total``); when it is omitted or absent from the result,
+    ``total_available`` falls back to the fetched list length only if the op
+    reports no truncation, otherwise it is ``None`` (and ``truncated`` is
+    derived from the page being full). Never ``len()`` of a truncated list.
     """
     limit, offset = clamp(limit, offset)
     fetch_count = offset + limit
@@ -886,12 +893,16 @@ async def _filesystem_call_paged(
         return json_result({"error": str(exc), "project": name})
 
     items = result[list_key]
+    if total_key is not None and total_key in result:
+        total_available = result[total_key]
+    else:
+        total_available = len(items) if not result.get("truncated") else None
     extras = {
         key: value for key, value in result.items() if key not in (list_key, "count", "truncated")
     }
     page = paginate(items, offset, limit)
     return json_result(
-        {"project": name, **extras, **envelope(page, len(items), **{list_key: list(page.items)})}
+        {"project": name, **extras, **envelope(page, total_available, **{list_key: list(page.items)})}
     )
 
 

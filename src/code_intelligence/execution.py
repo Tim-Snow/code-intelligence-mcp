@@ -386,7 +386,7 @@ def parse_junit(xml_text: str) -> tuple[dict, list[dict]]:
                 )
             )
             break
-    return summary, failures[:MAX_FAILURES]
+    return summary, failures
 
 
 def parse_go_json(text: str) -> tuple[dict, list[dict]]:
@@ -432,7 +432,7 @@ def parse_go_json(text: str) -> tuple[dict, list[dict]]:
     }
     if build_failed:
         summary["errors"] = summary["errors"] or 1
-    return summary, list(failed.values())[:MAX_FAILURES]
+    return summary, list(failed.values())
 
 
 def parse_cargo(text: str) -> tuple[dict, list[dict]]:
@@ -472,7 +472,7 @@ def parse_cargo(text: str) -> tuple[dict, list[dict]]:
             failures.append(
                 _failure(name, message=first, details=body)
             )
-    return summary, failures[:MAX_FAILURES]
+    return summary, failures
 
 
 def parse_jest(text: str) -> tuple[dict, list[dict]]:
@@ -519,7 +519,7 @@ def parse_jest(text: str) -> tuple[dict, list[dict]]:
                 details=block.group(0),
             )
         )
-    return summary, failures[:MAX_FAILURES]
+    return summary, failures
 
 
 def parse_surefire(text: str) -> tuple[dict, list[dict]]:
@@ -573,7 +573,7 @@ def parse_surefire(text: str) -> tuple[dict, list[dict]]:
                 message=match.group(2).strip() or None,
             )
         )
-    return summary, failures[:MAX_FAILURES]
+    return summary, failures
 
 
 def parse_gradle(text: str) -> tuple[dict, list[dict]]:
@@ -609,7 +609,7 @@ def parse_gradle(text: str) -> tuple[dict, list[dict]]:
                 details=body,
             )
         )
-    return summary, failures[:MAX_FAILURES]
+    return summary, failures
 
 
 def get_test_failures(
@@ -664,13 +664,15 @@ def get_test_failures(
         )
         summary, failures = _PARSERS[runner.kind](combined)
 
+    failure_count = len(failures)
+    failures = failures[:MAX_FAILURES]
     return {
         "runner": runner.kind,
         "exit_code": result["exit_code"],
         "success": result["success"],
         "duration_s": result["duration_s"],
         "summary": summary,
-        "failure_count": len(failures),
+        "failure_count": failure_count,
         "failures": failures,
         "output": result["stdout"] + "\n" + result["stderr"],
         "truncated": False,
@@ -788,6 +790,7 @@ def get_coverage(
             ),
         },
         "files": entries[:MAX_COVERAGE_FILES],
+        "total_files": len(entries),
         "truncated_files": len(entries) > MAX_COVERAGE_FILES,
         "output": (
             (run_result["stdout"] + "\n" + run_result["stderr"])

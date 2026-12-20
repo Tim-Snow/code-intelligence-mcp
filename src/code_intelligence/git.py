@@ -157,6 +157,7 @@ def status(
         "ahead": ahead,
         "behind": behind,
         "counts": counts,
+        "total": len(files),
         "files": files[:limit],
     }
 
@@ -209,12 +210,20 @@ def log(
         if not str(since).strip():
             raise GitError("since must not be empty.")
         args.append(f"--since={since}")
-    if file_path:
-        args.extend(["--", validate_relative_path(file_path)])
+    path = validate_relative_path(file_path) if file_path else None
+    if path:
+        args.extend(["--", path])
     output = _git(root, args, timeout=timeout)
     commits = _parse_commit_lines(output)
+    count_args = ["rev-list", "--count", "HEAD"]
+    if since:
+        count_args.append(f"--since={since}")
+    if path:
+        count_args.extend(["--", path])
+    total = int(_git(root, count_args, timeout=timeout).strip() or "0")
     return {
         "commits": commits,
+        "total": total,
     }
 
 
@@ -323,6 +332,7 @@ def blame(
     return {
         "path": path,
         "revision": revision,
+        "total": len(runs),
         "runs": runs[:limit],
     }
 
@@ -364,6 +374,7 @@ def changed_files(
     return {
         "base": base,
         "head": head,
+        "total": len(entries),
         "files": entries[:limit],
     }
 
@@ -446,6 +457,7 @@ def commit_summary(
         "files_changed": (totals or {}).get("files_changed", 0),
         "insertions": (totals or {}).get("insertions", 0),
         "deletions": (totals or {}).get("deletions", 0),
+        "total": len(files),
         "files": files[:max_files],
     }
 
@@ -504,13 +516,14 @@ def branch_context(
             upstream = current_branch["upstream"]
             ahead = current_branch["ahead"]
             behind = current_branch["behind"]
-    commits = _recent_commits(root, limit=limit, timeout=timeout)
+    commits, total = _recent_commits(root, limit=limit, timeout=timeout)
     return {
         "branch": current,
         "upstream": upstream,
         "ahead": ahead,
         "behind": behind,
         "branches": branches,
+        "total": total,
         "recent_commits": commits,
     }
 
@@ -797,7 +810,7 @@ def commit_message(
 
 def _recent_commits(
     root: Path, *, limit: int, timeout: int
-) -> list[dict]:
+) -> tuple[list[dict], int]:
     limit = _clamp(limit, 100)
     output = _git(
         root,
@@ -825,4 +838,5 @@ def _recent_commits(
                 "subject": fields[5],
             }
         )
-    return commits
+    total = int(_git(root, ["rev-list", "--count", "HEAD"], timeout=timeout).strip() or "0")
+    return commits, total

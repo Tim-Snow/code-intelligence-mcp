@@ -380,5 +380,6 @@ async def get_coverage(
         list_key="files",
         limit=limit,
         offset=offset,
+        total_key="total_files",
         file_path=file_path,
     )
