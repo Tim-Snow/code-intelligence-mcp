@@ -1,8 +1,11 @@
 """filesystem MCP tool handlers."""
 from __future__ import annotations
 
-from code_intelligence.server import Any, AppContext, Context, _filesystem_call, _filesystem_call_paged, _project_error_payload, _selected_runtimes, asyncio, clamp, envelope, fstools, json_result, paginate
+from code_intelligence.server import Any, AppContext, Context, _filesystem_call, _filesystem_call_paged, _project_error_payload, _selected_runtimes, asyncio, clamp, envelope, fstools, json_result, paginate, resolve_project
 from code_intelligence.tools._shared import register
+from code_intelligence.discovery import discover_file
+from code_intelligence.indexing import index_file
+from code_intelligence.locking import IndexBusy, project_lock
 @register
 async def list_directory(
     ctx: Context[AppContext],
@@ -331,3 +334,82 @@ async def get_project_roots(
 
     roots = fstools.project_roots(configured, loaded)
     return json_result({"project_count": len(roots), "projects": roots})
+
+
+@register
+async def append_file(
+    ctx: Context[AppContext],
+    path: str,
+    content: str,
+    anchor: str | None = None,
+    newline: bool = True,
+    project: str | None = None,
+) -> str:
+    """Append text to the end of an existing file inside the project root.
+
+    ``anchor`` is optional text the current end of the file (trailing newlines
+    ignored) must end with; a mismatch refuses the append, which makes
+    chunked file construction order-verifiable. ``newline`` (default true)
+    writes a newline before the content when the file does not already end
+    with one, so the appended text starts on its own line. After a successful
+    append the file is reindexed through the shared indexing pipeline when it
+    is indexable; ``reindexed`` reports whether that happened and
+    ``index_note`` explains when a whole-project writer deferred it.
+    """
+
+    state = ctx.request_context.lifespan_context
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        name = runtime.name
+
+    try:
+        result = await asyncio.to_thread(
+            fstools.append_file, runtime.root, path, content, anchor, newline
+        )
+    except fstools.FilesystemError as exc:
+        return json_result({"error": str(exc), "project": name})
+
+    reindexed = False
+    chunks = None
+    index_note = None
+    source = discover_file(
+        runtime.root, runtime.root / result["path"], runtime.excluded_dirs
+    )
+    if source is None:
+        index_note = "file is not indexable (extension, size, exclusions or git ignore)"
+    else:
+        try:
+            with project_lock(runtime.index_path, exclusive=False, blocking=False):
+                chunks = index_file(
+                    project=name,
+                    file_path=source.path,
+                    relative_path=source.relative_path,
+                    language=source.language,
+                    embedder=state.embedder,
+                    vector_store=runtime.vector_store,
+                    lexical_store=runtime.lexical_store,
+                    commit_lock=runtime.index_lock,
+                )
+            reindexed = True
+        except IndexBusy:
+            # A whole-project writer holds the exclusive lock; reconciliation
+            # will index the appended content on its next pass.
+            index_note = "deferred: a whole-project writer holds the project lock"
+
+    on_indexed = getattr(runtime, "on_indexed", None)
+    if on_indexed is not None and chunks:
+        on_indexed(result["path"], chunks)
+
+    payload = {
+        "project": name,
+        **result,
+        "reindexed": reindexed,
+    }
+    if chunks is not None:
+        payload["chunks"] = chunks
+    if index_note:
+        payload["index_note"] = index_note
+    return json_result(payload)

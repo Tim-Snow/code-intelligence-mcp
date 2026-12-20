@@ -972,6 +972,7 @@ from code_intelligence.tools.filesystem import (
     get_directory_tree,
     file_exists,
     get_project_roots,
+    append_file,
 )
 
 from code_intelligence.tools.git import (

@@ -1,12 +1,14 @@
-"""Read-only filesystem inspection tools constrained to a project root.
+"""Filesystem inspection tools constrained to a project root, plus one write tool.
 
 Every tool resolves its paths relative to the project root and rejects
 anything that escapes it, including ``..`` traversal and symlinks pointing
 outside the root. Walks skip the same directories the indexer skips. Line
 reads distinguish two flags: ``truncated`` is true only when the requested
 ``end_line`` was clamped to the end of the file, and ``more_after`` is true
-when the file has content beyond the returned range. No shell commands,
-no writes: only reads, stats and directory iteration.
+when the file has content beyond the returned range. No shell commands.
+``append_file`` is the only write tool: it appends to an existing file,
+optionally verifying an anchor against the current end of the file first;
+index updates for the appended file are performed by the caller.
 """
 
 from __future__ import annotations
@@ -643,4 +645,62 @@ def project_roots(configured_projects: dict, loaded_projects: set) -> list[dict]
             }
         )
     return output
+    return output
+
+
+def append_file(
+    root: Path,
+    path: str,
+    content: str,
+    anchor: str | None = None,
+    newline: bool = True,
+) -> dict:
+    """Append ``content`` to the end of an existing text file inside the root.
+
+    When ``anchor`` is given, the current end of the file must end with
+    ``anchor`` (trailing newlines on both are ignored) or the append is
+    refused, which makes chunked construction order-verifiable. When
+    ``newline`` is true and the file does not already end with a newline, one
+    is written before the appended content so it starts on its own line.
+    """
+    target = resolve_within_root(root, path)
+    root_resolved = root.resolve()
+    relative = _relative(root_resolved, target)
+
+    if not target.exists():
+        raise FilesystemError(f"No such file: {relative}")
+    if not target.is_file():
+        raise FilesystemError(f"Not a file: {relative}")
+
+    existing = target.read_bytes()
+    if _is_binary(existing):
+        raise FilesystemError(f"Binary file: {relative}")
+    if not content:
+        raise FilesystemError("Content must not be empty.")
+    if anchor:
+        # Decode leniently: the anchor check must not fail on unrelated
+        # invalid bytes elsewhere in the file. Trailing newlines on both the
+        # file and the anchor are ignored so callers can pass either form.
+        text = existing.decode("utf-8", errors="replace").rstrip("\n")
+        expected = anchor.rstrip("\n")
+        if expected and not text.endswith(expected):
+            tail = text[-80:]
+            raise FilesystemError(
+                f"Anchor does not match the end of {relative}; "
+                f"file ends with ...{tail}"
+            )
+
+    payload = content.encode("utf-8")
+    separator = bool(newline) and bool(existing) and not existing.endswith(b"\n")
+    with target.open("ab") as handle:
+        if separator:
+            handle.write(b"\n")
+        handle.write(payload)
+
+    return {
+        "path": relative,
+        "bytes_appended": len(payload),
+        "separator_added": separator,
+        "bytes_total": target.stat().st_size,
+    }
 

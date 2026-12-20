@@ -306,9 +306,15 @@ These are best-effort heuristics: import-path matching and symbol resolution are
 - `db_search_sql` scans `.sql` files and migration scripts, strips `--`/`/* */` comments with a string-aware scanner, splits statements on `;` and matches them literally (case-insensitive) or as a regular expression; statement text is capped at 1 000 characters and scans at 2 000 files.
 - All list results carry explicit caps with `truncated` flags, and the paged handlers follow the standard pagination envelope. The MCP handlers run the blocking calls via `asyncio.to_thread`, matching the git tool conventions.
 
+## File append (write tool)
+
+`append_file` (`filesystem_tools.append_file` plus the handler in `tools/filesystem.py`) is the server's only write tool. It appends text to an existing file inside a project root, with the same root-constrained path resolution as the read-only filesystem tools. An optional `anchor` argument is verified against the current end of the file (trailing newlines on both sides ignored) before the append, which makes chunked file construction order-verifiable; `newline` (default true) writes a separator newline when the file does not already end with one.
+
+After a successful append, the handler reindexes the file through the shared `index_file` pipeline when `discover_file` considers it indexable (extension, size, excluded directories, git ignore). The reindex holds `project_lock` shared and non-blocking and commits under the runtime's `index_lock`; when a whole-project writer holds the lock exclusively, the append still succeeds and the response reports `reindexed: false` with a deferral note, leaving the file to the next reconciliation. This mirrors the watcher's single-file update semantics.
+
 ## MCP tool results
 
-Every MCP tool handler in `server.py` is annotated `-> str` and returns a JSON string built by `json_result`. All 64 tools are registered as **unstructured** tools: `@mcp.tool(structured_output=False)`.
+Every MCP tool handler in `server.py` is annotated `-> str` and returns a JSON string built by `json_result`. All 65 tools are registered as **unstructured** tools: `@mcp.tool(structured_output=False)`.
 
 This is deliberate, and it removes a redundant double copy on the wire. The `mcp` SDK's `func_metadata` auto-detects structured output from the `-> str` return annotation: it synthesises a `{"result": str}` output model, so `convert_result` would validate the string against that model and emit it in *both* `content` (a `TextContent` holding the JSON string) and `structuredContent` (the same string nested under `result`) — plus an `outputSchema` that only ever wrapped a string. Passing `structured_output=False` makes `func_metadata` return a `FuncMetadata` with no `output_model`/`output_schema`, so `convert_result` returns `CallToolResult(content=...)` only — no `structuredContent` key and no advertised `outputSchema`. The JSON payload clients read in `content` is unchanged; only the redundant structured echo and the meaningless output schema are dropped.
 
