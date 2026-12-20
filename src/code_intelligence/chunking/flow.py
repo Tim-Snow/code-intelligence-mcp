@@ -2,9 +2,10 @@
 
 Walks the tree-sitter AST of a single function's source and follows how
 parameters and locally assigned variables are read (plain uses), passed as
-call arguments, or returned. Scoping is approximate: nested function bodies
-are skipped, and name collisions across scopes are not resolved. The result
-is always bounded by ``limit``.
+call arguments, or returned. Nested function and class bodies are traversed:
+an occurrence inside a nested scope counts only when that scope does not
+define the same name itself (shadowed occurrences are skipped), so closure
+reads of outer names are captured. The result is always bounded by ``limit``.
 """
 
 from dataclasses import dataclass
@@ -143,6 +144,47 @@ def _in_scope(spec: _LangSpec, node) -> bool:
             breakers += 1
         ancestor = ancestor.parent
     return breakers <= 1
+
+
+def _innermost_nested_scope(spec: _LangSpec, node):
+    """Return the innermost nested scope containing ``node``, or None.
+
+    None means the node sits directly in the analysed function body; an
+    innermost breaker node means it sits inside one or more nested
+    functions/classes.
+    """
+    breakers = 0
+    innermost = None
+    ancestor = node.parent
+    while ancestor is not None:
+        if ancestor.type in spec.scope_breakers:
+            breakers += 1
+            if innermost is None:
+                # Walking upwards, the first breaker is the innermost scope.
+                innermost = ancestor
+        ancestor = ancestor.parent
+    if breakers <= 1:
+        return None
+    return innermost
+
+
+def _defines_name_in_scope(spec: _LangSpec, scope_node, name: str) -> bool:
+    """True when ``scope_node`` (a nested function/class) defines ``name``
+    itself as a parameter or local, without descending into its own nested
+    scopes. Such occurrences shadow the outer name."""
+    stack = list(scope_node.named_children)
+    while stack:
+        node = stack.pop()
+        if node.type in spec.scope_breakers:
+            continue
+        if node.type in spec.param_containers:
+            if any(n.text.decode() == name for n in _parameter_names(spec, node)):
+                return True
+        if node.type in spec.def_nodes:
+            if any(n.text.decode() == name for n in _definition_names(spec, node)):
+                return True
+        stack.extend(node.named_children)
+    return False
 
 
 def _names_in(spec: _LangSpec, root):
@@ -327,7 +369,12 @@ def function_flows(
         src_kind, def_node = known[name]
         if node.id == def_node.id:
             continue
-        if not _in_scope(spec, node):
+        nested_scope = _innermost_nested_scope(spec, node)
+        if nested_scope is not None and _defines_name_in_scope(
+            spec, nested_scope, name
+        ):
+            # The nested scope defines the same name: shadowed, not a read
+            # of the outer variable.
             continue
 
         parent = node.parent

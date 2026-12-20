@@ -226,6 +226,40 @@ def test_composite_labeled_argument_maps_by_keyword():
     assert flows[0]["argument_position"] is None
 
 
+def test_nested_scope_shadow_is_skipped():
+    # The nested function's own parameter ``total`` shadows the outer local.
+    source = (
+        "def outer(total):\n"
+        "    def inner(total):\n"
+        "        return total\n"
+        "    return inner(total)\n"
+    )
+    flows, truncated = function_flows("python", source, "total")
+    assert truncated is False
+    lines = sorted(flow["line"] for flow in flows)
+    # Only the outer call argument on line 4; the nested body's parameter
+    # definition and read (lines 2-3) are shadowed.
+    assert lines == [4]
+
+
+def test_nested_scope_closure_read_is_captured():
+    # ``total`` is not defined inside the nested function, so the read is a
+    # closure use of the outer variable.
+    source = (
+        "def outer(total):\n"
+        "    def inner(extra):\n"
+        "        return total + extra\n"
+        "    return inner(1)\n"
+    )
+    flows, truncated = function_flows("python", source, "total")
+    assert truncated is False
+    # The nested body reads ``total`` without defining it: the occurrence
+    # inside ``inner`` is captured as a return edge of the outer variable.
+    assert {(flow["src"], flow["dst_kind"]) for flow in flows} == {
+        ("total", "return"),
+    }
+
+
 def test_function_parameters_supported_languages():
     assert function_parameters("python", PYTHON) == ["a", "b", "offset"]
     assert function_parameters("typescript", TYPESCRIPT) == ["name", "times"]
