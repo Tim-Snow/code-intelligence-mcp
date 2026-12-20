@@ -9,6 +9,7 @@ import httpx
 from qdrant_client import QdrantClient, models
 from qdrant_client.http.exceptions import ApiException, ResponseHandlingException
 
+from code_intelligence.constants import DEFAULT_QDRANT_TIMEOUT
 from code_intelligence.embedding import EmbeddedChunk
 from code_intelligence.locking import file_lock
 
@@ -62,15 +63,6 @@ def collection_name_for(project: str) -> str:
     return f"{DEFAULT_COLLECTION_NAME}__{sanitized}{suffix}"
 
 
-def legacy_collection_name_for(project: str) -> str:
-    """The pre-hash collection name used by the previous naming scheme.
-
-    Only used to locate collections created before the deterministic
-    suffix was introduced, so the migration tool can relocate them.
-    """
-    return f"{DEFAULT_COLLECTION_NAME}__{_sanitize_project_name(project)}"
-
-
 def is_qdrant_transport_error(exc: BaseException) -> bool:
     """Whether a qdrant-client exception is a transport-level failure.
 
@@ -98,7 +90,7 @@ class CodeVectorStore:
         url: str,
         collection_name: str = DEFAULT_COLLECTION_NAME,
         dimensions: int = 2560,
-        timeout: int = 60,
+        timeout: int = DEFAULT_QDRANT_TIMEOUT,
         index_path: Path | None = None,
     ):
         self.url = url

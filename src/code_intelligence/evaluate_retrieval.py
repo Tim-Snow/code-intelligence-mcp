@@ -21,6 +21,7 @@ import yaml
 
 from code_intelligence.chunking.ast import extract_chunks
 from code_intelligence.chunking.docs import extract_doc_chunks
+from code_intelligence.constants import DEFAULT_QDRANT_TIMEOUT, DEFAULT_QDRANT_URL
 from code_intelligence.discovery import DOC_LANGUAGE_SET, discover_files
 from code_intelligence.embedding import OllamaEmbedder
 from code_intelligence.retrieval.hybrid import HybridRetriever, fuse
@@ -405,10 +406,10 @@ def _evaluate_project(
         ).hexdigest()[:12]
 
         vector = CodeVectorStore(
-            url=qdrant.get("url", "http://localhost:6333"),
+            url=qdrant.get("url", DEFAULT_QDRANT_URL),
             collection_name=collection_name_for(project),
             dimensions=settings["dimensions"],
-            timeout=int(qdrant.get("timeout", 60)),
+            timeout=int(qdrant.get("timeout", DEFAULT_QDRANT_TIMEOUT)),
         )
         chunks = lexical.count(project)
         if mode != "lexical" and vector.count() != chunks:

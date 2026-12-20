@@ -5,7 +5,6 @@ import pytest
 from code_intelligence.storage.qdrant import (
     MAX_COLLECTION_NAME_LENGTH,
     collection_name_for,
-    legacy_collection_name_for,
 )
 
 
@@ -63,13 +62,3 @@ def test_very_long_names_stay_within_qdrant_limit():
     # The hash is derived from the full original name, so truncating
     # the sanitized prefix must not collapse distinct projects.
     assert short != long
-
-
-def test_legacy_name_differs_from_current_name():
-    project = "my-project"
-
-    legacy = legacy_collection_name_for(project)
-    current = collection_name_for(project)
-
-    assert legacy == "code_chunks__my_project"
-    assert legacy != current

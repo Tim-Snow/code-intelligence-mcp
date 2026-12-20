@@ -3,6 +3,7 @@ from pathlib import Path
 
 import yaml
 
+from code_intelligence.constants import DEFAULT_QDRANT_TIMEOUT, DEFAULT_QDRANT_URL
 from code_intelligence.embedding import OllamaEmbedder
 from code_intelligence.storage.qdrant import (
     CodeVectorStore,
@@ -17,8 +18,8 @@ def main():
     indexing_config = indexing["embedding"]
 
     qdrant_config = indexing.get("qdrant") or {}
-    qdrant_url = qdrant_config.get("url", "http://localhost:6333")
-    qdrant_timeout = int(qdrant_config.get("timeout", 60))
+    qdrant_url = qdrant_config.get("url", DEFAULT_QDRANT_URL)
+    qdrant_timeout = int(qdrant_config.get("timeout", DEFAULT_QDRANT_TIMEOUT))
 
     project_name = "advent-of-code"
 

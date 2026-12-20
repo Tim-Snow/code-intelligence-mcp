@@ -144,7 +144,7 @@ Every chunk has a `symbol_id` that identifies it within its file. It is a short,
 
 The locator is unique within a file: the column separates several symbols that sit on one line, and the end line separates repeated headings or keys that share a start line. Per-file uniqueness is a hard requirement — a chunk's Qdrant point ID is derived from its `symbol_id`, so two chunks with the same `symbol_id` in one file would collide on upsert and one would be lost.
 
-Because every current id starts with the file's own relative path, indexes written before the locator scheme existed can be detected by prefix alone. Reconciliation treats those files (legacy 64-hex digest ids) as stale and re-indexes them, so both stores converge on the readable ids that `get_file_structure`, `find_symbol`, `data_flow` and `get_symbol` exchange.
+Because every current id starts with the file's own relative path, ids are directly traceable to their source location; `get_file_structure`, `find_symbol`, `data_flow` and `get_symbol` exchange these readable ids.
 
 The goal is to return useful code units rather than arbitrary fixed-size text fragments.
 
@@ -248,9 +248,9 @@ Search results are pointers to source code. Agents should inspect the underlying
 
 The navigation tools are a read-only query layer over a precomputed symbol-edge index, stored in the SQLite lexical store alongside the chunk records.
 
-During indexing, `chunking/edges.py` extracts call, reference and import edges for each file and writes them with the file's lexical records. A per-file `edge_state` marker records that extraction ran, even when a file produced no edges; it also stores the extraction format version. Reconciliation backfills edges for indexed files that are missing the marker or carry an older extraction version by re-running extraction only, without re-embedding.
+During indexing, `chunking/edges.py` extracts call, reference and import edges for each file and writes them with the file's lexical records. A per-file `edge_state` marker records that extraction ran, even when a file produced no edges. Reconciliation backfills edges for indexed files that are missing the marker by re-running extraction only, without re-embedding.
 
-Edge records carry a `src_symbol` column that attributes each call and reference site to its enclosing symbol (the smallest `code_chunks_fts` definition containing the line). Edits that invalidate the index mark the file for re-extraction alongside re-embedding. The extraction version constant lives in `storage/lexical.py`; bumping it and re-running reconciliation re-attributes every file's edges.
+Edge records carry a `src_symbol` column that attributes each call and reference site to its enclosing symbol (the smallest `code_chunks_fts` definition containing the line). Edits that invalidate the index mark the file for re-extraction alongside re-embedding.
 
 The `navigation` module exposes thirteen thin queries over these records:
 
@@ -314,7 +314,7 @@ After a successful append, the handler reindexes the file through the shared `in
 
 ## MCP tool results
 
-Every MCP tool handler in `server.py` is annotated `-> str` and returns a JSON string built by `json_result`. All 65 tools are registered as **unstructured** tools: `@mcp.tool(structured_output=False)`.
+Every MCP tool handler lives in `code_intelligence/tools/` (one module per domain: search, docs, symbols, filesystem, git, database, diagnostics, graph) and is annotated `-> str`, returning a JSON string built by `json_result`. All 65 tools are registered as **unstructured** tools: `@mcp.tool(structured_output=False)`.
 
 This is deliberate, and it removes a redundant double copy on the wire. The `mcp` SDK's `func_metadata` auto-detects structured output from the `-> str` return annotation: it synthesises a `{"result": str}` output model, so `convert_result` would validate the string against that model and emit it in *both* `content` (a `TextContent` holding the JSON string) and `structuredContent` (the same string nested under `result`) — plus an `outputSchema` that only ever wrapped a string. Passing `structured_output=False` makes `func_metadata` return a `FuncMetadata` with no `output_model`/`output_schema`, so `convert_result` returns `CallToolResult(content=...)` only — no `structuredContent` key and no advertised `outputSchema`. The JSON payload clients read in `content` is unchanged; only the redundant structured echo and the meaningless output schema are dropped.
 

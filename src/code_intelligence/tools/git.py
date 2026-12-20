@@ -1,7 +1,20 @@
 """git MCP tool handlers."""
 from __future__ import annotations
 
-from code_intelligence.server import AppContext, Context, GitError, _project_error_payload, asyncio, clamp, commitmsg, envelope, gitops, json_result, paginate, resolve_project
+import asyncio
+
+from mcp.server.mcpserver import Context
+
+from code_intelligence import commit_message as commitmsg
+from code_intelligence import git as gitops
+from code_intelligence.app import (
+    AppContext,
+    _project_error_payload,
+    json_result,
+    resolve_project,
+)
+from code_intelligence.git import GitError
+from code_intelligence.pagination import clamp, envelope, paginate
 from code_intelligence.tools._shared import register
 @register
 async def git_status(

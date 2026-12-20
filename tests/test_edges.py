@@ -4,7 +4,7 @@ import pytest
 
 from code_intelligence.chunking.edges import extract_edges
 from code_intelligence.indexing import index_file, remove_file
-from code_intelligence.storage.lexical import EXTRACTION_VERSION, LexicalStore
+from code_intelligence.storage.lexical import LexicalStore
 
 
 PROJECT = "edges-project"
@@ -287,29 +287,6 @@ def test_replace_file_edges_persists_src_symbol(store):
     store.replace_file_edges(PROJECT, "b.py", [EdgeStub("b.py", 1, "bar", "call")], [])
     rows = store.edges_for_name(PROJECT, "bar")
     assert rows[0]["src_symbol"] is None
-
-
-def test_v1_schema_migrates_src_symbol(tmp_path):
-    db = LexicalStore(tmp_path / "v1.db")
-    db.replace_file_edges(PROJECT, "a.py", [EdgeStub("a.py", 1, "foo", "call")], [])
-    # Emulate a v1 index: no src_symbol column, extraction_version 1.
-    db.connection.execute("ALTER TABLE symbol_edges DROP COLUMN src_symbol")
-    db.connection.execute(
-        "UPDATE edge_state SET extraction_version = 1 "
-        "WHERE project = ? AND file_path = ?",
-        (PROJECT, "a.py"),
-    )
-    db.connection.commit()
-    db.close()
-
-    migrated = LexicalStore(tmp_path / "v1.db")
-    cols = {
-        row["name"] for row in migrated.fetchall("PRAGMA table_info(symbol_edges)")
-    }
-    assert "src_symbol" in cols
-    assert migrated.edge_count(PROJECT) == 1
-    assert "a.py" in migrated.files_below_extraction_version(PROJECT, EXTRACTION_VERSION)
-    migrated.close()
 
 
 def test_replace_file_edges_collapses_extraction_duplicates(store):

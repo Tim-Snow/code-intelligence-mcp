@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import httpx
 
 from code_intelligence.chunking.ast import CodeChunk
+from code_intelligence.constants import DEFAULT_EMBEDDING_MODEL, DEFAULT_OLLAMA_BASE_URL
 from code_intelligence.discovery import DOC_LANGUAGE_SET
 
 logger = logging.getLogger("code-intelligence.embedding")
@@ -20,8 +21,8 @@ class EmbeddedChunk:
 class OllamaEmbedder:
     def __init__(
         self,
-        base_url: str = "http://localhost:11434",
-        model: str = "qwen3-embedding:4b",
+        base_url: str = DEFAULT_OLLAMA_BASE_URL,
+        model: str = DEFAULT_EMBEDDING_MODEL,
         dimensions: int = 2560,
         batch_size: int = 16,
         timeout: float = 120,

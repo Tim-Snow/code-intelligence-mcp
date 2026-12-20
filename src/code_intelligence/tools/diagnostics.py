@@ -1,8 +1,29 @@
 """diagnostics MCP tool handlers."""
 from __future__ import annotations
 
-from code_intelligence.server import Any, AppContext, Context, DiagnosticsError, PackageNotFoundError, _execution_call, _execution_call_paged, _project_error_payload, clamp, diagops, envelope, execops, json_result, load_index_metadata, os, package_version, paginate, platform, resolve_project, time
+import os
+import platform
+import time
+from importlib.metadata import PackageNotFoundError, version as package_version
+from typing import Any
+
+from mcp.server.mcpserver import Context
+
+from code_intelligence import diagnostics as diagops
+from code_intelligence import execution as execops
+from code_intelligence.app import (
+    AppContext,
+    _project_error_payload,
+    json_result,
+    resolve_project,
+)
+from code_intelligence.diagnostics import DiagnosticsError
+from code_intelligence.dispatch import _execution_call, _execution_call_paged
+from code_intelligence.pagination import clamp, envelope, paginate
+from code_intelligence.storage.metadata import load_index_metadata
 from code_intelligence.tools._shared import register
+
+
 @register
 def index_status(
     ctx: Context[AppContext],

@@ -1,11 +1,25 @@
 """filesystem MCP tool handlers."""
 from __future__ import annotations
 
-from code_intelligence.server import Any, AppContext, Context, _filesystem_call, _filesystem_call_paged, _project_error_payload, _selected_runtimes, asyncio, clamp, envelope, fstools, json_result, paginate, resolve_project
-from code_intelligence.tools._shared import register
+import asyncio
+from typing import Any
+
+from mcp.server.mcpserver import Context
+
+from code_intelligence import filesystem_tools as fstools
+from code_intelligence.app import (
+    AppContext,
+    _project_error_payload,
+    _selected_runtimes,
+    json_result,
+    resolve_project,
+)
 from code_intelligence.discovery import discover_file
+from code_intelligence.dispatch import _filesystem_call, _filesystem_call_paged
 from code_intelligence.indexing import index_file
 from code_intelligence.locking import IndexBusy, project_lock
+from code_intelligence.pagination import clamp, envelope, paginate
+from code_intelligence.tools._shared import register
 @register
 async def list_directory(
     ctx: Context[AppContext],

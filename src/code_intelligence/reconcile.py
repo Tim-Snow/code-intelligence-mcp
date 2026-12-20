@@ -13,7 +13,6 @@ from typing import Callable
 
 from code_intelligence.discovery import discover_files
 from code_intelligence.indexing import index_file, remove_file, update_file_edges
-from code_intelligence.storage.lexical import EXTRACTION_VERSION
 from code_intelligence.storage.manifest import (
     compare_files,
     load_manifest,
@@ -49,14 +48,6 @@ class ConsistencyReport:
     # Indexed files whose edge extraction has not run yet (e.g. indexes that
     # predate the edge index). Backfilled by ``reconcile_project``.
     missing_edges: set[str] = field(default_factory=set)
-    # Indexed files whose edges were extracted before the current schema
-    # version (e.g. v1 rows without ``src_symbol``). Re-extracted, not
-    # re-embedded.
-    stale_edges: set[str] = field(default_factory=set)
-    # Indexed files whose chunks carry ids from before the readable id
-    # scheme (legacy 64-hex digests). Re-indexed, not merely re-extracted,
-    # because the ids live in both stores' payloads.
-    legacy_ids: set[str] = field(default_factory=set)
 
     @property
     def consistent(self) -> bool:
@@ -65,8 +56,6 @@ class ConsistencyReport:
             or self.stale
             or self.orphaned
             or self.missing_edges
-            or self.stale_edges
-            or self.legacy_ids
         )
 
 
@@ -119,32 +108,12 @@ def check_project(
     with_edge_state = lexical_store.files_with_edge_state(project)
     missing_edges = (set(lexical) & set(current)) - with_edge_state - stale
 
-    # Indexed files whose edges were extracted before the current schema
-    # version: re-extraction is required, re-embedding is not.
-    stale_edges = lexical_store.files_below_extraction_version(
-        project, EXTRACTION_VERSION
-    )
-    stale_edges &= set(current) & set(lexical)
-    stale_edges -= stale  # stale files are re-indexed fully, edges included
-
-    # Files still carrying ids from before the readable id scheme: legacy
-    # 64-hex digests that do not start with the file's relative path. Both
-    # stores agree on them, so divergence cannot detect them; they are
-    # re-indexed so ``get_file_structure``/``find_symbol`` emit the current
-    # ``<path>:<line>:<column>`` ids that ``data_flow``/``get_symbol`` expect.
-    legacy_ids = lexical_store.files_with_legacy_symbol_ids(project)
-    legacy_ids &= set(current) & set(lexical)
-    legacy_ids -= set(changed)  # changed files are re-indexed anyway
-    stale |= legacy_ids
-
     report = ConsistencyReport(
         source_files=len(files),
         diverged=diverged,
         stale=stale,
         orphaned=orphaned,
         missing_edges=missing_edges,
-        stale_edges=stale_edges,
-        legacy_ids=legacy_ids,
     )
     return report, files, current
 
@@ -183,12 +152,6 @@ def reconcile_project(
         logger.warning(
             "Qdrant and SQLite disagree for %d file(s) in %s; repairing them",
             len(report.diverged),
-            project,
-        )
-    if report.legacy_ids:
-        logger.info(
-            "Re-indexing %d file(s) in %s carrying legacy symbol ids",
-            len(report.legacy_ids),
             project,
         )
 
@@ -247,19 +210,12 @@ def reconcile_project(
                 stopped()
                 index(source_file)
 
-    # Backfill or refresh edge extraction for files that need it: those that
-    # predate the edge index (missing_edges) or were extracted with an older
-    # schema (stale_edges). Uses the edge-only path so no embeddings are
-    # recomputed; the edge_state marker written by replace_file_edges stops
-    # this from repeating.
-    edge_work = (report.missing_edges | report.stale_edges) & set(current)
+    # Backfill edge extraction for files that need it: those that predate
+    # the edge index (missing_edges). Uses the edge-only path so no
+    # embeddings are recomputed; the edge_state marker written by
+    # replace_file_edges stops this from repeating.
+    edge_work = report.missing_edges & set(current)
     if edge_work:
-        if report.stale_edges:
-            logger.info(
-                "Re-extracting symbol edges for %d stale file(s) in %s",
-                len(report.stale_edges),
-                project,
-            )
         for source_file in files:
             if source_file.relative_path not in edge_work:
                 continue

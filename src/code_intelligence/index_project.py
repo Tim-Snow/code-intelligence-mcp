@@ -5,6 +5,10 @@ import time
 
 import yaml
 
+from code_intelligence.constants import (
+    DEFAULT_QDRANT_TIMEOUT,
+    DEFAULT_QDRANT_URL,
+)
 from code_intelligence.embedding import OllamaEmbedder
 from code_intelligence.discovery import validate_excluded_dirs
 from code_intelligence.locking import project_lock
@@ -55,8 +59,8 @@ def main():
     indexing_config = indexing["embedding"]
 
     qdrant_config = indexing.get("qdrant") or {}
-    qdrant_url = qdrant_config.get("url", "http://localhost:6333")
-    qdrant_timeout = int(qdrant_config.get("timeout", 60))
+    qdrant_url = qdrant_config.get("url", DEFAULT_QDRANT_URL)
+    qdrant_timeout = int(qdrant_config.get("timeout", DEFAULT_QDRANT_TIMEOUT))
 
     projects = projects_config["projects"]
 
@@ -163,7 +167,6 @@ def print_report(project_name, report):
     print(f"Changed/new/interrupted files: {len(report.stale)}")
     print(f"Orphaned files: {len(report.orphaned)}")
     print(f"Files where Qdrant and SQLite differ: {len(report.diverged)}")
-    print(f"Files with legacy symbol ids: {len(report.legacy_ids)}")
 
 if __name__ == "__main__":
     main()

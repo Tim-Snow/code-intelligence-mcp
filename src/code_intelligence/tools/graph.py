@@ -1,8 +1,23 @@
 """graph MCP tool handlers."""
 from __future__ import annotations
 
-from code_intelligence.server import Any, AppContext, Context, Path, ProjectRuntime, _project_error_payload, _selected_runtimes, clamp, dataflow, envelope, json_result, nav, paginate, resolve_project
-from code_intelligence import server as _srv
+from pathlib import Path
+from typing import Any
+
+from mcp.server.mcpserver import Context
+
+from code_intelligence import dataflow
+from code_intelligence import navigation as nav
+from code_intelligence.app import (
+    AppContext,
+    ProjectRuntime,
+    _project_error_payload,
+    _selected_runtimes,
+    json_result,
+    resolve_project,
+)
+from code_intelligence.chunking.flow import function_flows
+from code_intelligence.pagination import clamp, envelope, paginate
 from code_intelligence.tools._shared import register
 @register
 def data_flow(
@@ -79,7 +94,7 @@ def data_flow(
     source = "\n".join(lines[start:end])
 
     try:
-        flows, truncated = _srv.function_flows(
+        flows, truncated = function_flows(
             row["language"], source, variable, max(1, min(fetch_count, 500))
         )
     except KeyError:

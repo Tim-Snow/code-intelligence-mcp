@@ -39,7 +39,7 @@
     "query": "What happens when projects.yaml is edited while the server runs?",
     "expected": [
       {
-        "file": "src/code_intelligence/server.py",
+        "file": "src/code_intelligence/registry.py",
         "symbol": "reconcile_project_config"
       }
     ]
@@ -48,7 +48,7 @@
     "query": "How is a removed or disabled project shut down?",
     "expected": [
       {
-        "file": "src/code_intelligence/server.py",
+        "file": "src/code_intelligence/registry.py",
         "symbol": "_unload_project"
       }
     ]
@@ -165,7 +165,7 @@
     "query": "Which MCP tool returns the full source of a symbol?",
     "expected": [
       {
-        "file": "src/code_intelligence/tools/search.py",
+        "file": "src/code_intelligence/tools/symbols.py",
         "symbol": "get_symbol"
       }
     ]

@@ -545,8 +545,6 @@ The actual source tree may contain additional modules.
 
 - languages array in projects.yaml should not be required
 - index_path in projects.yaml should not be required
-- godfiles need splitting
-- db cleanup dead cache
 
 ## Design direction
 

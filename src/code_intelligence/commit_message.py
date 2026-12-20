@@ -18,8 +18,9 @@ from pathlib import Path
 import httpx
 
 from code_intelligence import git as gitops
+from code_intelligence.constants import DEFAULT_OLLAMA_BASE_URL
 
-DEFAULT_BASE_URL = "http://localhost:11434"
+DEFAULT_BASE_URL = DEFAULT_OLLAMA_BASE_URL
 DEFAULT_TIMEOUT = 60.0
 DEFAULT_MAX_DIFF_CHARS = 8000
 

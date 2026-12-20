@@ -2,7 +2,7 @@ import asyncio
 import threading
 from types import SimpleNamespace
 
-from code_intelligence import server
+from code_intelligence import registry
 
 
 class Closeable:
@@ -49,7 +49,7 @@ def make_runtime():
 
 
 def make_state(projects, configured):
-    return server.AppContext(
+    return registry.AppContext(
         projects=projects,
         embedder=object(),
         lock=threading.RLock(),
@@ -69,7 +69,7 @@ def test_removed_project_closes_runtime_and_deletes_collection(monkeypatch):
     )
     watcher = FakeWatcher()
 
-    asyncio.run(server.reconcile_project_config(
+    asyncio.run(registry.reconcile_project_config(
         state, watcher, {}, 3, "http://qdrant", 10
     ))
 
@@ -77,7 +77,7 @@ def test_removed_project_closes_runtime_and_deletes_collection(monkeypatch):
     assert runtime.lexical_store.closed
     assert runtime.vector_store.closed
     assert watcher.removed == ["old-name"]
-    assert FakeQdrantClient.deleted == [server.collection_name_for("old-name")]
+    assert FakeQdrantClient.deleted == [registry.collection_name_for("old-name")]
 
 
 def test_disabling_project_unloads_runtime_but_preserves_collection(monkeypatch):
@@ -90,7 +90,7 @@ def test_disabling_project_unloads_runtime_but_preserves_collection(monkeypatch)
     state = make_state({"project": runtime}, {"project": config})
     watcher = FakeWatcher()
 
-    asyncio.run(server.reconcile_project_config(
+    asyncio.run(registry.reconcile_project_config(
         state,
         watcher,
         {"project": {**config, "enabled": False}},
@@ -121,12 +121,12 @@ def test_index_path_change_recreates_project_runtime_and_collection(
     watcher = FakeWatcher()
 
     monkeypatch.setattr(
-        server,
+        registry,
         "initialize_project_index",
         lambda *_args, **_kwargs: new_runtime,
     )
 
-    asyncio.run(server.reconcile_project_config(
+    asyncio.run(registry.reconcile_project_config(
         state, watcher, {"project": new_config}, 3, "http://qdrant", 10
     ))
 
@@ -135,7 +135,7 @@ def test_index_path_change_recreates_project_runtime_and_collection(
     assert state.projects["project"] is new_runtime
     assert watcher.removed == ["project"]
     assert watcher.added == ["project"]
-    assert FakeQdrantClient.deleted == [server.collection_name_for("project")]
+    assert FakeQdrantClient.deleted == [registry.collection_name_for("project")]
 
 
 def test_renamed_project_reuses_index_path_after_resetting_generated_files(
@@ -159,12 +159,12 @@ def test_renamed_project_reuses_index_path_after_resetting_generated_files(
     )
     watcher = FakeWatcher()
     monkeypatch.setattr(
-        server,
+        registry,
         "initialize_project_index",
         lambda *_args, **_kwargs: new_runtime,
     )
 
-    asyncio.run(server.reconcile_project_config(
+    asyncio.run(registry.reconcile_project_config(
         state,
         watcher,
         {"new-name": {"path": "/repo", "index_path": str(index_path)}},
@@ -179,4 +179,4 @@ def test_renamed_project_reuses_index_path_after_resetting_generated_files(
     assert not (index_path / "lexical.db").exists()
     assert not (index_path / "file_manifest.json").exists()
     assert not (index_path / "index_metadata.json").exists()
-    assert FakeQdrantClient.deleted == [server.collection_name_for("old-name")]
+    assert FakeQdrantClient.deleted == [registry.collection_name_for("old-name")]

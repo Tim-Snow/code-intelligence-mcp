@@ -1,6 +1,7 @@
 
 from pathlib import Path
 
+from code_intelligence.constants import DEFAULT_QDRANT_URL
 from code_intelligence.embedding import OllamaEmbedder
 from code_intelligence.storage.lexical import LexicalStore
 from code_intelligence.storage.qdrant import (
@@ -19,7 +20,7 @@ def main():
     embedder = OllamaEmbedder()
 
     vector_store = CodeVectorStore(
-        url="http://localhost:6333",
+        url=DEFAULT_QDRANT_URL,
         collection_name=collection_name_for("advent-of-code"),
         dimensions=2560,
     )
