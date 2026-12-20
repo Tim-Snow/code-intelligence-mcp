@@ -49,6 +49,8 @@ BASE_DIR = Path(__file__).resolve().parents[2]
 PROJECTS_CONFIG = BASE_DIR / "config" / "projects.yaml"
 INDEXING_CONFIG = BASE_DIR / "config" / "indexing.yaml"
 
+DEFAULT_REPAIR_INTERVAL_SECONDS = 300.0
+
 logger = logging.getLogger("code-intelligence")
 
 def initialize_project_index(
@@ -419,6 +421,42 @@ async def monitor_project_config(
             except asyncio.TimeoutError:
                 pass
 
+async def run_periodic_consistency_repair(
+    state: AppContext,
+    indexer: BackgroundIndexer,
+    interval_seconds: float,
+    stop_event: asyncio.Event,
+):
+    """Periodically re-run reconciliation for every loaded project.
+
+    Bounds the window in which a cross-store interruption (an update that
+    reached only one store, or a stopped reconcile job) stays visible to
+    searches until the next restart or manual command. Reconciliation is
+    hash-based, so an unchanged project costs only a comparison. Jobs
+    already in flight are reused, and the whole-project reconcile takes the
+    project lock exclusively, so watcher single-file updates defer while a
+    repair runs.
+    """
+    while not stop_event.is_set():
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=interval_seconds)
+        except asyncio.TimeoutError:
+            pass
+        if stop_event.is_set():
+            break
+
+        with state.lock:
+            jobs = [(name, runtime) for name, runtime in state.projects.items()]
+
+        for name, runtime in jobs:
+            if stop_event.is_set():
+                break
+            indexer.submit(name, runtime, state.embedder)
+        logger.debug(
+            "Periodic consistency repair queued for %d project(s)", len(jobs)
+        )
+
+
 @asynccontextmanager
 async def app_lifespan(
     server: MCPServer,
@@ -512,6 +550,17 @@ async def app_lifespan(
     questions = None
     config_stop_event = asyncio.Event()
 
+    # Periodic cross-store repair: bounds how long an interrupted
+    # Qdrant/SQLite update stays inconsistent without a restart.
+    consistency_settings = indexing.get("consistency") or {}
+    repair_interval = float(
+        consistency_settings.get(
+            "repair_interval_seconds", DEFAULT_REPAIR_INTERVAL_SECONDS
+        )
+    )
+    repair_task = None
+    repair_stop_event = asyncio.Event()
+
     try:
         for name, config in projects_config["projects"].items():
             if not config.get("enabled", True):
@@ -587,6 +636,13 @@ async def app_lifespan(
             )
         )
 
+        if repair_interval > 0:
+            repair_task = asyncio.create_task(
+                run_periodic_consistency_repair(
+                    state, indexer, repair_interval, repair_stop_event
+                )
+            )
+
         question_settings = indexing.get("question_generation") or {}
         if question_settings.get("model"):
             questions = QuestionMaintainer(
@@ -609,6 +665,11 @@ async def app_lifespan(
 
         if watcher_task is not None:
             await watcher_task
+
+        # No repair job may be queued after the indexer shuts down.
+        repair_stop_event.set()
+        if repair_task is not None:
+            await repair_task
 
         # No reconciliation job may still be writing the stores before they
         # are closed.

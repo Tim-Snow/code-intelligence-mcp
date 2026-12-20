@@ -186,6 +186,7 @@ qdrant:
 | `dimensions` | Expected embedding vector dimensions. |
 | `batch_size` | Number of texts submitted per embedding batch. |
 | `timeout` | Embedding request timeout in seconds. |
+| `consistency.repair_interval_seconds` | Interval in seconds between periodic reconciliation runs that repair interrupted cross-store updates while the server runs (default 300; 0 disables). |
 | `qdrant.url` | Standalone Qdrant server endpoint (see `compose.yaml`). |
 | `qdrant.timeout` | Qdrant request timeout in seconds. |
 | `server.host` | Bind address for the MCP HTTP server (default `0.0.0.0`). |
@@ -359,6 +360,8 @@ Enabled projects are indexed during server startup.
 After startup, the filesystem watcher monitors project source files and updates the indexes when files change.
 
 The indexer supports incremental updates, avoiding a full repository reindex when only a small number of files have changed.
+
+A periodic repair task re-runs reconciliation for every loaded project on a fixed interval (`consistency.repair_interval_seconds` in `indexing.yaml`, default 300; 0 disables), so updates interrupted between the Qdrant and SQLite writes are repaired without a restart. Reconciliation is hash-based, so unchanged projects cost only a comparison.
 
 ## Manual indexing and consistency checks
 
@@ -547,10 +550,6 @@ The actual source tree may contain additional modules.
 - replicate host
 - safe command execution
 - command safety evaluation
-
-### Tech debt
-
-- **Cross-store updates are inherently non-transactional.** Qdrant and SQLite writes for a file are separate transactions; ordered writes (pending hash, Qdrant, edges, then chunks and hash) guarantee any interruption is repaired by the next reconciliation, but searches can observe the inconsistent index until then.
 
 ## Design direction
 

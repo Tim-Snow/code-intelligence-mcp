@@ -12,6 +12,14 @@ retrieval:
   # Compare values with: evaluate_retrieval --local --compare-weights
   lexical_weight: 0.1
 
+# Optional: periodic cross-store repair. Every interval the server re-runs
+# reconciliation for each loaded project, repairing updates interrupted
+# between the Qdrant and SQLite writes without a restart. Reconciliation is
+# hash-based, so unchanged projects cost only a comparison. Set the interval
+# to 0 to disable.
+# consistency:
+#   repair_interval_seconds: 300
+
 # Standalone Qdrant server (see compose.yaml at the repository root).
 # Shared by all projects; each project uses its own collection named
 # code_chunks__<project>_<hash>.

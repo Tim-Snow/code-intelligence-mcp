@@ -225,6 +225,8 @@ Because the hash commits last, any interruption leaves the file pending, so reco
 
 The watcher retries failed operations with bounded exponential backoff. After it gives up, the file stays pending (if a store write had started) and is repaired at the next reconciliation. A single file that fails during startup reconciliation still fails startup.
 
+While the server runs, `registry.run_periodic_consistency_repair` re-submits every loaded project to the `BackgroundIndexer` on a fixed interval (`consistency.repair_interval_seconds` in `indexing.yaml`, default 300; 0 disables), so an interrupted update is repaired within one interval without a restart or a manual command. Reconciliation is hash-based, so an unchanged project costs only a comparison, and jobs already in flight are reused.
+
 `index_status` reports counts, `counts_match` (vector and lexical counts plus the persisted metadata `chunk_count`), `metadata_matches`, `unsynced_files`, recent success/error metrics and watcher queue counts. It does not run the full comparison; use `index_project --verify`.
 
 ## Hybrid retrieval
