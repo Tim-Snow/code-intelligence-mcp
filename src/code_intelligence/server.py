@@ -132,6 +132,7 @@ from code_intelligence.tools.graph import (  # noqa: E402,F401
     hotspots,
     call_cycles,
     impact,
+    investigate_symbol,
     trace_symbol,
     callers,
     callees,

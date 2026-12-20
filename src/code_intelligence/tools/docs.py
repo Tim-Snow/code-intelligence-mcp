@@ -12,6 +12,7 @@ from mcp.server.mcpserver import Context
 
 from code_intelligence.app import (
     AppContext,
+    ProjectRuntime,
     _project_error_payload,
     json_result,
     resolve_project,
@@ -646,6 +647,70 @@ def _adr_status(source: str) -> str | None:
     return None
 
 
+def adr_record_rows(
+    runtime: ProjectRuntime,
+    adr_results: list[dict],
+    verbose: bool = False,
+) -> list[dict]:
+    """Group hybrid-search ADR hits by record file into bounded rows.
+
+    Shared by :func:`find_related_decisions` and :func:`investigate_symbol`.
+    Each row carries the record ``title`` (its first section heading), the
+    best-matching section ``preview`` (bounded), the record's section count
+    and, when the record has a MADR-style Status section, its ``status``.
+    ``verbose`` adds the first hit's ``symbol_id``. The lexical sibling read
+    is performed under ``runtime.index_lock``.
+    """
+
+    rows: list[dict[str, Any]] = []
+    seen_files: set = set()
+
+    for result in adr_results:
+        file_path = result.get("file_path")
+        if file_path in seen_files:
+            continue
+        seen_files.add(file_path)
+
+        with runtime.index_lock:
+            siblings = runtime.lexical_store.fetchall(
+                """
+                SELECT
+                    symbol_name,
+                    source
+                FROM code_chunks_fts
+                WHERE project = ? AND file_path = ? AND symbol_kind = 'adr'
+                ORDER BY start_line ASC
+                """,
+                (runtime.name, file_path),
+            )
+
+        status = None
+        title = None
+        for sibling in siblings:
+            if title is None:
+                # The record's first section heading is its title.
+                title = str(sibling["symbol_name"])
+            if status is None:
+                status = _adr_status(str(sibling["source"]))
+
+        row = {
+            "title": title or result.get("symbol_name"),
+            "file_path": file_path,
+            "start_line": result.get("start_line"),
+            "end_line": result.get("end_line"),
+            "sections_in_record": len(siblings),
+            "status": status,
+            "preview": result.get("source", "")[:1200],
+        }
+
+        if verbose:
+            row["symbol_id"] = result.get("symbol_id")
+
+        rows.append(row)
+
+    return rows
+
+
 @register
 def find_related_decisions(
     query: str,
@@ -695,51 +760,7 @@ def find_related_decisions(
                 kinds=set(DOC_CHUNK_KINDS) - {"adr"},
             )
 
-    decisions: list[dict[str, Any]] = []
-    seen_files: set = set()
-
-    for result in adr_results:
-        file_path = result.get("file_path")
-        if file_path in seen_files:
-            continue
-        seen_files.add(file_path)
-
-        with runtime.index_lock:
-            siblings = runtime.lexical_store.fetchall(
-                """
-                SELECT
-                    symbol_name,
-                    source
-                FROM code_chunks_fts
-                WHERE project = ? AND file_path = ? AND symbol_kind = 'adr'
-                ORDER BY start_line ASC
-                """,
-                (runtime.name, file_path),
-            )
-
-        status = None
-        title = None
-        for sibling in siblings:
-            if title is None:
-                # The record's first section heading is its title.
-                title = str(sibling["symbol_name"])
-            if status is None:
-                status = _adr_status(str(sibling["source"]))
-
-        row = {
-            "title": title or result.get("symbol_name"),
-            "file_path": file_path,
-            "start_line": result.get("start_line"),
-            "end_line": result.get("end_line"),
-            "sections_in_record": len(siblings),
-            "status": status,
-            "preview": result.get("source", "")[:1200],
-        }
-
-        if verbose:
-            row["symbol_id"] = result.get("symbol_id")
-
-        decisions.append(row)
+    decisions = adr_record_rows(runtime, adr_results, verbose=verbose)
 
     related_docs = []
 
