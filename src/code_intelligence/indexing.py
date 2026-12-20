@@ -57,15 +57,17 @@ def index_file(
     # Qdrant and SQLite cannot share a transaction. Serialize the pair
     # of writes with the project's read/commit lock so hybrid searches do
     # not observe the normal intermediate state between the two stores.
-    # The file stays marked as pending until SQLite commits, so an
-    # interrupted update is repaired by the next reconciliation.
+    # The file stays marked as pending until the chunk rows and content
+    # hash commit last, so an interrupted update is repaired by the next
+    # reconciliation and committed edges can never disagree with a
+    # committed hash.
     with commit_lock or nullcontext():
         lexical_store.mark_pending(project, relative_path)
         vector_store.replace_file(project, relative_path, embedded)
+        lexical_store.replace_file_edges(project, relative_path, edges, imports)
         lexical_store.replace_file(
             project, relative_path, chunks, content_hash=content_hash
         )
-        lexical_store.replace_file_edges(project, relative_path, edges, imports)
 
     return len(chunks)
 

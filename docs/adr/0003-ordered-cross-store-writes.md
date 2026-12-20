@@ -13,10 +13,11 @@ inconsistent, and agents rely on `index_status` counts to trust an index.
 ## Decision
 
 Do not claim cross-store atomicity. Enforce a strict order per file: mark the
-file pending in `file_state`, write Qdrant, then commit the SQLite rows and
-the content hash in one transaction. Reconciliation repairs files that differ
-between the stores and rebuilds the project if chunk counts still disagree.
-`index_status` reports vector/lexical count mismatches.
+file pending in `file_state`, write Qdrant, then commit the SQLite edge records
+and, last, the chunk rows and the content hash, each in its own transaction.
+Reconciliation repairs files that differ between the stores and rebuilds the
+project if chunk counts still disagree. `index_status` reports vector/lexical
+count mismatches.
 
 ## Consequences
 

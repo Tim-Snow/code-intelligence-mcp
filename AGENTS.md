@@ -147,7 +147,7 @@ When changing indexing logic:
 - Preserve the existing file-level replacement APIs.
 - Add tests for changed and deleted files.
 - Ensure index status reports meaningful counts and flags vector/lexical count mismatches.
-- Keep the order: mark the file pending in `file_state`, write Qdrant, then commit SQLite rows and hash together.
+- Keep the order: mark the file pending in `file_state`, write Qdrant, then commit the SQLite edge records and, last, the chunk rows and hash together.
 - Reconciliation must repair files that differ between the stores, and rebuild the project if chunk counts still disagree.
 
 Do not claim that cross-store updates are transactionally atomic.

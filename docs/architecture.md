@@ -211,7 +211,10 @@ A failure between the two writes can leave them inconsistent. Recovery relies on
 
 1. Before touching either store, the file's hash is set to empty (pending).
 2. Qdrant is written.
-3. SQLite chunk rows and the new hash are committed in one transaction. Deletion removes the rows and state together.
+3. The SQLite edge, import and `edge_state` records commit in one transaction.
+4. The SQLite chunk rows and the new content hash commit in one transaction. Deletion removes the rows and state together.
+
+Because the hash commits last, any interruption leaves the file pending, so reconciliation reindexes it and a committed hash always implies consistent edge records.
 
 `reconcile.reconcile_project`, used by startup and manual indexing, then:
 

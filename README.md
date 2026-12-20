@@ -550,7 +550,7 @@ The actual source tree may contain additional modules.
 
 ### Tech debt
 
-- **Cross-store updates are not transactional.** Qdrant and SQLite writes for a file replacement are separate operations; a crash between them can leave stale or missing records until the next startup/manual reconciliation repairs them.
+- **Cross-store updates are inherently non-transactional.** Qdrant and SQLite writes for a file are separate transactions; ordered writes (pending hash, Qdrant, edges, then chunks and hash) guarantee any interruption is repaired by the next reconciliation, but searches can observe the inconsistent index until then.
 - **Oversized modules.** `tools/graph.py` (~1000 lines), `git.py` (~875), `execution.py` (~811) and `tools/docs.py` (~795) are candidates for splitting; `execution.py` mixes runner detection, command construction and per-framework output parsing.
 - **Approximate data-flow analysis.** `chunking/flow.py` skips nested function bodies and does not resolve name collisions across scopes; `dataflow.py` stops traces at composite expressions (variables there are reported `unmapped`). Adequate as best-effort guidance, but not a sound data-flow analysis.
 

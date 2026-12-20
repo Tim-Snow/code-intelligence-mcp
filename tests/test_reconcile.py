@@ -156,6 +156,31 @@ def test_divergence_with_equal_counts_repairs_only_that_file(env):
     assert is_consistent(env)
 
 
+def test_interrupted_edge_commit_is_repaired(env, monkeypatch):
+    # Edge records commit before the chunk rows and hash. An interruption
+    # between them leaves new edges with a pending hash, so reconciliation
+    # reindexes the file and the pair never disagrees with a committed hash.
+    reconcile(env)
+    (env.root / "a.py").write_text(
+        "def alpha():\n    return helper()\n\n\ndef helper():\n    return 1\n"
+    )
+
+    def fail_chunks(*args, **kwargs):
+        raise ConnectionError("interrupted before chunk commit")
+
+    monkeypatch.setattr(env.lexical, "replace_file", fail_chunks)
+    with pytest.raises(ConnectionError):
+        watcher_index(env, "a.py")
+    assert env.lexical.file_hash(PROJECT, "a.py") == ""
+    assert env.lexical.edges_for_name(PROJECT, "helper", "call")
+    monkeypatch.undo()
+
+    reconcile(env)
+
+    assert is_consistent(env)
+    assert env.lexical.file_hash(PROJECT, "a.py") != ""
+
+
 def test_missing_edges_are_backfilled_without_reembedding(env):
     reconcile(env)  # indexes a.py: chunks plus its edge_state marker
     # Simulate lost edge records: chunks stay, the edge_state marker goes.
