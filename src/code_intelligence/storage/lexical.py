@@ -231,6 +231,23 @@ class LexicalStore:
             (project,),
         ))
 
+    def has_records_under(self, project: str, prefix: str) -> bool:
+        """Whether any recorded file lies under ``prefix`` (a directory path).
+
+        Bounded probe used by the watcher to decide whether events under an
+        excluded directory can still matter (records exist there and must be
+        reconciled away) or are pure churn from the server's own writes.
+        """
+        escaped = (
+            prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        )
+        row = self.fetchone(
+            "SELECT 1 FROM file_state WHERE project = ? "
+            "AND file_path LIKE ? ESCAPE '\\' LIMIT 1",
+            (project, escaped + "%"),
+        )
+        return row is not None
+
     def file_records(self, project: str) -> list[tuple[str, str, str]]:
         """(file_path, symbol_id, source) of every chunk, for verification."""
         return [

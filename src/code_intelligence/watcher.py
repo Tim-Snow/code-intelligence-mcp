@@ -171,12 +171,38 @@ class ProjectWatcher:
         except ValueError:
             return
 
+        if self._is_churn_under_excluded_dir(project, project_name, relative):
+            return
+
         key = (project_name, relative.as_posix())
         with self.lock:
             if project_name not in self.watched_projects:
                 return
             self.pending[key] = time.monotonic()
             self.retry_attempts.pop(key, None)
+
+    def _is_churn_under_excluded_dir(
+        self, project, project_name: str, relative: Path
+    ) -> bool:
+        """True for events under an excluded directory with no index records.
+
+        The server watches trees it never indexes: its own index directory
+        (Qdrant storage churns continuously) and dependency trees such as
+        ``.venv``. Without this filter those events flood the pending queue
+        and delay real file events behind them, so renames and deletions
+        stay cited by stale index reads for minutes. Excluded prefixes that
+        still hold index records (e.g. after an ``excluded_dirs`` change)
+        keep flowing so stale records are reconciled away.
+        """
+        excluded = EXCLUDED_DIRS | project.excluded_dirs
+        parts = relative.parts[:-1]
+        for depth, part in enumerate(parts):
+            if part in excluded:
+                prefix = "/".join(parts[: depth + 1]) + "/"
+                return not project.lexical_store.has_records_under(
+                    project_name, prefix
+                )
+        return False
 
     def _file_lock(self, key: tuple[str, str]) -> threading.Lock:
         return self.file_locks[hash(key) % len(self.file_locks)]

@@ -349,6 +349,8 @@ Its event handlers enqueue events for processing. They do not parse or index fil
 
 Directory create, move and delete events are queued too; a worker expands them into the files that need updating. The same expansion runs for the project root when a watch is added, covering changes made between startup reconciliation and watching. Unchanged content is skipped.
 
+Events under an excluded directory are dropped at enqueue time unless index records still exist under that excluded prefix; those records (for example after an `excluded_dirs` change) keep receiving events so they can be reconciled away. This keeps the server's own writes under its index directory (Qdrant storage churn) and trees like `.venv` from flooding the pending queue and delaying real file events.
+
 The asynchronous watcher loop debounces events and dispatches a bounded number of jobs to a worker pool (four workers by default). A per-file lock prevents two in-process jobs from replacing the same file concurrently. Parsing and embedding can overlap across files; a per-project index lock serializes the Qdrant/SQLite commit pair and hybrid searches. Independent projects can therefore make progress concurrently without exposing the normal cross-store commit window to hybrid search.
 
 ### Parser thread affinity

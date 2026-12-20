@@ -380,6 +380,69 @@ def test_watcher_never_indexes_files_in_excluded_directory(env):
     watcher.executor.shutdown()
 
 
+def test_watcher_rename_replaces_old_path_in_both_stores(env):
+    (env.root / "old.py").write_text(
+        "def moved(): return 1\n\n\ndef caller(): return moved()\n"
+    )
+    watcher_index(env, "old.py")
+    watcher = make_watcher(env)
+
+    # A rename arrives as a move event carrying both paths.
+    (env.root / "old.py").rename(env.root / "new.py")
+    watcher.enqueue(PROJECT, env.root / "old.py")
+    watcher.enqueue(PROJECT, env.root / "new.py")
+    watcher._process_file(PROJECT, "old.py")
+    watcher._process_file(PROJECT, "new.py")
+
+    assert "old.py" not in env.vector.files
+    assert env.lexical.file_hash(PROJECT, "old.py") is None
+    assert "new.py" in env.vector.files
+    assert env.lexical.file_hash(PROJECT, "new.py")
+
+    # Call-graph edges cite the new path only; no stale-path rows remain.
+    rows = env.lexical.edges_for_name(PROJECT, "moved")
+    assert rows
+    assert {row["src_file"] for row in rows} == {"new.py"}
+    watcher.executor.shutdown()
+
+
+def test_offline_rename_clears_stale_edges_and_state(env):
+    (env.root / "old.py").write_text(
+        "def moved(): return 1\n\n\ndef caller(): return moved()\n"
+    )
+    watcher_index(env, "old.py")
+    reconcile(env)
+
+    (env.root / "old.py").rename(env.root / "new.py")
+
+    reconcile(env)
+
+    assert "old.py" not in env.vector.files
+    assert env.lexical.file_hash(PROJECT, "old.py") is None
+    assert "new.py" in env.vector.files
+    rows = env.lexical.edges_for_name(PROJECT, "moved")
+    assert rows
+    assert {row["src_file"] for row in rows} == {"new.py"}
+
+
+def test_watcher_enqueue_drops_churn_under_excluded_dirs(env):
+    (env.root / "res").mkdir()
+    watcher = make_watcher(env)
+    env.runtime.excluded_dirs = frozenset({"res"})
+
+    # Events under an excluded directory with no index records never queue.
+    watcher.enqueue(PROJECT, env.root / "res" / "scratch.bin")
+    assert set(watcher.pending) == set()
+
+    # Once records exist under the prefix (e.g. written before the config
+    # change), events keep flowing so the records are reconciled away.
+    (env.root / "res" / "13.txt").write_text("1\n2\n3\n")
+    watcher_index(env, "res/13.txt")
+    watcher.enqueue(PROJECT, env.root / "res" / "scratch.bin")
+    assert set(watcher.pending) == {(PROJECT, "res/scratch.bin")}
+    watcher.executor.shutdown()
+
+
 def test_watcher_ignores_deletes_under_git_directory(
     env, monkeypatch, caplog
 ):
