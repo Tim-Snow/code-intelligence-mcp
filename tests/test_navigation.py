@@ -581,3 +581,70 @@ def test_graph_summary_unknown_symbol(subgraph_store):
     assert [n["name"] for n in result["nodes"]] == ["ghost"]
     assert result["edges"] == []
     assert result["truncated"] is False
+
+
+@pytest.fixture
+def edge_type_store(tmp_path):
+    """center <- call+reference from run; run also references config; center -> call leaf."""
+    db = LexicalStore(tmp_path / "lexical.db")
+    db.replace_file(PROJECT, "app.py", [_chunk("app.py", "run", "function", 1, 5)])
+    db.replace_file(
+        PROJECT,
+        "hub.py",
+        [_chunk("hub.py", "center", "function", 1, 5), _chunk("hub.py", "leaf", "function", 7, 9)],
+    )
+    db.replace_file_edges(
+        PROJECT,
+        "app.py",
+        [
+            EdgeStub("app.py", 2, "center", "call", symbol="run"),
+            EdgeStub("app.py", 3, "center", "reference", symbol="run"),
+            EdgeStub("app.py", 4, "config", "reference", symbol="run"),
+        ],
+        [],
+    )
+    db.replace_file_edges(
+        PROJECT, "hub.py", [EdgeStub("hub.py", 3, "leaf", "call", symbol="center")], []
+    )
+    yield db
+    db.close()
+
+
+def test_graph_summary_edge_type_call_filter(edge_type_store):
+    result = nav.graph_summary(
+        edge_type_store, PROJECT, "center", max_depth=3, edge_type="call"
+    )
+    assert {e["edge_type"] for e in result["edges"]} == {"call"}
+    assert {e["dst"] for e in result["edges"]} == {"center", "leaf"}
+    assert result["edges_truncated"] is False
+
+
+def test_graph_summary_edge_type_reference_filter(edge_type_store):
+    result = nav.graph_summary(
+        edge_type_store, PROJECT, "center", max_depth=3, edge_type="reference"
+    )
+    assert {e["edge_type"] for e in result["edges"]} == {"reference"}
+    names = {n["name"] for n in result["nodes"]}
+    assert "config" in names
+    assert "leaf" not in names
+
+
+def test_graph_summary_invalid_edge_type(edge_type_store):
+    with pytest.raises(ValueError):
+        nav.graph_summary(edge_type_store, PROJECT, "center", edge_type="import")
+
+
+def test_graph_summary_edge_limit_is_capped(edge_type_store):
+    result = nav.graph_summary(
+        edge_type_store, PROJECT, "center", max_depth=3, edge_limit=2
+    )
+    assert len(result["edges"]) == 2
+    assert result["edge_count"] == 2
+    assert result["truncated"] is True
+    assert result["edges_truncated"] is True
+
+
+def test_graph_summary_edges_sorted_deterministically(edge_type_store):
+    result = nav.graph_summary(edge_type_store, PROJECT, "center", max_depth=3)
+    keys = [(e["src"], e["dst"], e["edge_type"]) for e in result["edges"]]
+    assert keys == sorted(keys)

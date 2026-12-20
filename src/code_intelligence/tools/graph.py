@@ -193,16 +193,28 @@ def graph_summary(
     max_depth: int = 2,
     limit: int = 100,
     offset: int = 0,
+    edge_type: str = "all",
+    edge_limit: int = 200,
 ) -> str:
     """Export a bounded call/reference subgraph centered on a symbol.
 
     Walks attributed call and reference edges in both directions -- what
     calls the symbol and what it calls -- for up to ``max_depth`` hops
     (1 to 10) and returns the reached symbol names plus the directed edges
-    between them. ``limit`` caps the total node count (bounded by 1000).
-    Nodes include their definition files and kind when indexed.
+    between them. ``edge_type`` restricts the walk to ``call`` or
+    ``reference`` edges (default ``all``: call + reference). ``limit`` caps
+    the total node count (bounded by 1000); ``edge_limit`` caps the returned
+    edge count during the walk (bounded by 2000) and ``edges_truncated`` is
+    true when that cap was the bound that cut the walk short. Nodes include
+    their definition files and kind when indexed.
     """
     state = ctx.request_context.lifespan_context
+
+    if edge_type not in ("all", "call", "reference"):
+        return json_result({
+            "error": "edge_type must be 'all', 'call' or 'reference'.",
+            "symbol_name": symbol_name,
+        })
 
     limit, offset = clamp(limit, offset)
     fetch_count = offset + limit
@@ -213,7 +225,13 @@ def graph_summary(
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
         result = nav.graph_summary(
-            runtime.lexical_store, runtime.name, symbol_name, max_depth, fetch_count
+            runtime.lexical_store,
+            runtime.name,
+            symbol_name,
+            max_depth,
+            fetch_count,
+            edge_type=edge_type,
+            edge_limit=edge_limit,
         )
 
     nodes = result["nodes"]
@@ -223,8 +241,10 @@ def graph_summary(
         "project": runtime.name,
         "symbol_name": symbol_name,
         "max_depth": result["max_depth"],
+        "edge_type": result["edge_type"],
         "node_count": result["node_count"],
         "edge_count": result["edge_count"],
+        "edges_truncated": result["edges_truncated"],
         "edges": result["edges"],
         **envelope(page, total_available, nodes=list(page.items)),
     })

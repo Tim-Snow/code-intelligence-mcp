@@ -454,6 +454,8 @@ def test_graph_summary_envelope(monkeypatch):
             "edge_count": 0,
             "max_depth": 2,
             "truncated": False,
+            "edge_type": "all",
+            "edges_truncated": False,
         },
     )
     payload = _payload(server.graph_summary, "main", _make_ctx(), limit=2, offset=0)
@@ -462,6 +464,55 @@ def test_graph_summary_envelope(monkeypatch):
     assert payload["total_available"] == 5
     assert payload["truncated"] is True
     assert payload["nodes"] == nodes[:2]
+    assert payload["edge_type"] == "all"
+    assert payload["edges_truncated"] is False
+
+
+def test_graph_summary_forwards_edge_filter(monkeypatch):
+    seen: dict = {}
+
+    def fake_nav(*args, **kwargs):
+        seen.update(kwargs)
+        return {
+            "nodes": ["main"],
+            "edges": [],
+            "node_count": 1,
+            "edge_count": 0,
+            "max_depth": kwargs.get("max_depth", 2),
+            "truncated": False,
+            "edge_type": kwargs.get("edge_type", "all"),
+            "edges_truncated": False,
+        }
+
+    monkeypatch.setattr(server.nav, "graph_summary", fake_nav)
+    payload = _payload(
+        server.graph_summary, "main", _make_ctx(), edge_type="call", edge_limit=50
+    )
+    assert seen["edge_type"] == "call"
+    assert seen["edge_limit"] == 50
+    assert payload["edge_type"] == "call"
+
+
+def test_graph_summary_rejects_invalid_edge_type(monkeypatch):
+    called = {"nav": False}
+
+    def fake_nav(*args, **kwargs):
+        called["nav"] = True
+        return {
+            "nodes": ["main"],
+            "edges": [],
+            "node_count": 1,
+            "edge_count": 0,
+            "max_depth": 2,
+            "truncated": False,
+            "edge_type": "all",
+            "edges_truncated": False,
+        }
+
+    monkeypatch.setattr(server.nav, "graph_summary", fake_nav)
+    payload = _payload(server.graph_summary, "main", _make_ctx(), edge_type="import")
+    assert "error" in payload
+    assert called["nav"] is False
 
 
 def test_data_flow_envelope(tmp_path, monkeypatch):

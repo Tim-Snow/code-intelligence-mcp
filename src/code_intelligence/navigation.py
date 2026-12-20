@@ -547,29 +547,42 @@ def graph_summary(
     symbol_name: str,
     max_depth: int = 2,
     limit: int = 100,
+    edge_type: str = "all",
+    edge_limit: int = 200,
 ) -> dict:
     """Export a bounded call/reference subgraph centered on ``symbol_name``.
 
     Walks attributed call and reference edges in both directions (what calls
     the symbol and what it calls) for up to ``max_depth`` hops (1 to 10) and
     returns the reached symbol names plus the directed edges between them.
-    Node growth is capped at ``limit`` (bounded by 1000); ``truncated`` is
-    true when the cap or the hop bound cut the walk short.
+    ``edge_type`` restricts the walk to one edge kind (``all`` (default,
+    call + reference), ``call`` or ``reference``; import edges carry no
+    source-symbol attribution and cannot join a symbol BFS). Node growth is
+    capped at ``limit`` (bounded by 1000) and edge growth at ``edge_limit``
+    (bounded by 2000), both enforced during the walk; ``truncated`` is true
+    when a bound cut the walk short and ``edges_truncated`` when the edge cap
+    was the cut. Edges are returned sorted by ``(src, dst, edge_type)``.
 
-    Returns ``{"symbol_name", "max_depth", "node_count", "edge_count",
-    "truncated", "nodes", "edges"}`` where each node is
-    ``{"name", "files", "kind"}`` (definitions, when indexed) and each edge
-    is ``{"src", "dst", "edge_type"}``.
+    Returns ``{"symbol_name", "max_depth", "edge_type", "node_count",
+    "edge_count", "truncated", "edges_truncated", "nodes", "edges"}`` where
+    each node is ``{"name", "files", "kind"}`` (definitions, when indexed)
+    and each edge is ``{"src", "dst", "edge_type"}``.
     """
 
     max_depth = max(1, min(int(max_depth), 10))
     limit = max(1, min(limit, 1000))
+    edge_limit = max(1, min(int(edge_limit), 2000))
+    allowed_edge_types = {"all": "call', 'reference", "call": "call", "reference": "reference"}
+    if edge_type not in allowed_edge_types:
+        raise ValueError("edge_type must be 'all', 'call' or 'reference'.")
+    edge_type_filter = allowed_edge_types[edge_type]
 
     nodes: set[str] = {symbol_name}
     seen = {symbol_name}
     frontier = {symbol_name}
     edges: dict[tuple[str, str, str], dict] = {}
     truncated = False
+    edges_truncated = False
 
     for depth in range(max_depth):
         if not frontier:
@@ -579,23 +592,34 @@ def graph_summary(
         outbound = store.fetchall(
             "SELECT DISTINCT src_symbol, dst_name, edge_type FROM symbol_edges "
             "WHERE project = ? AND src_symbol IS NOT NULL "
-            f"AND src_symbol IN ({placeholders}) AND edge_type IN ('call', 'reference')",
+            f"AND src_symbol IN ({placeholders}) "
+            f"AND edge_type IN ('{edge_type_filter}')",
             (project, *sorted(frontier)),
         )
         inbound = store.fetchall(
             "SELECT DISTINCT src_symbol, dst_name, edge_type FROM symbol_edges "
             "WHERE project = ? AND src_symbol IS NOT NULL "
-            f"AND dst_name IN ({placeholders}) AND edge_type IN ('call', 'reference')",
+            f"AND dst_name IN ({placeholders}) "
+            f"AND edge_type IN ('{edge_type_filter}')",
             (project, *sorted(frontier)),
         )
 
         fresh: set[str] = set()
-        for src, dst, edge_type in [*outbound, *inbound]:
-            key = (src, dst, edge_type)
+        edge_cap_hit = False
+        for src, dst, edge_kind in [*outbound, *inbound]:
+            key = (src, dst, edge_kind)
             if key in edges:
                 continue
-            edges[key] = {"src": src, "dst": dst, "edge_type": edge_type}
+            if len(edges) >= edge_limit:
+                # The edge cap was the bound that cut the walk short.
+                truncated = True
+                edges_truncated = True
+                edge_cap_hit = True
+                break
+            edges[key] = {"src": src, "dst": dst, "edge_type": edge_kind}
             fresh.update((src, dst))
+        if edge_cap_hit:
+            break
 
         fresh -= seen
         if fresh:
@@ -646,9 +670,13 @@ def graph_summary(
     return {
         "symbol_name": symbol_name,
         "max_depth": max_depth,
+        "edge_type": edge_type,
         "node_count": len(node_list),
         "edge_count": len(edges),
         "truncated": truncated,
+        "edges_truncated": edges_truncated,
         "nodes": node_list,
-        "edges": list(edges.values()),
+        "edges": sorted(
+            edges.values(), key=lambda e: (e["src"], e["dst"], e["edge_type"])
+        ),
     }
