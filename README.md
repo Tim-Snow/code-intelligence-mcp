@@ -219,7 +219,7 @@ The server is intended for use on a trusted local network. Keep its network expo
 
 | Tool | Purpose |
 | --- | --- |
-| `search_code` | Search indexed source code using hybrid retrieval; `verbose=True` adds `symbol_id`, `rrf_score`, `semantic_rank`, `lexical_rank`. |
+| `search_code` | Search indexed source code using hybrid retrieval; tests rank below implementations, `exclude_tests=True` drops them; `verbose=True` adds `symbol_id`, `rrf_score`, `semantic_rank`, `lexical_rank`. |
 | `find_symbol` | Find a symbol by name; `verbose=True` adds `symbol_id` — a readable `path:line:col` / `path:line:end` locator. |
 | `query_symbol_edges` | Find call, reference and import edges that point at a symbol name. |
 | `get_symbol` | Retrieve a symbol and its source. |

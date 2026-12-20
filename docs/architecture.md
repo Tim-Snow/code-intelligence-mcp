@@ -234,6 +234,8 @@ Results are combined using Reciprocal Rank Fusion (RRF), currently with a rankin
 
 `retrieval.lexical_weight` (default 1.0) scales the keyword contribution. A symbol whose name is the whole query keeps full weight, so lookups by name are not lost at low weights.
 
+Test chunks are identified at query time from file-path conventions (`tests/`, `test_*.py`, `*_test.go`, `*.test.ts`, `Test*.java`) and test-style symbol names (`test_foo`, `TestFoo`), so no reindexing is needed. Their fusion contribution is demoted by a fixed factor (`TEST_DEMOTION = 0.5`) so implementations outrank tests for the same query, and `search_code` accepts `exclude_tests=True` to drop test chunks from the results entirely.
+
 Identifier normalization improves matching for code-specific naming patterns.
 
 The purpose of hybrid retrieval is to combine semantic relevance with exact lexical matches.

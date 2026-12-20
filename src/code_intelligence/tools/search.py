@@ -13,12 +13,18 @@ def search_code(
     kinds: str | None = None,
     verbose: bool = False,
     all_projects: bool = False,
+    exclude_tests: bool = False,
 ) -> str:
     """Search indexed source code using hybrid semantic and lexical retrieval.
 
     Optionally restrict results to chunk kinds with ``kinds`` — a
     comma-separated list such as "readme,adr,api-spec" (documentation)
     or "function,class" (code symbols).
+
+    Test chunks are ranked below implementations for the same query. Pass
+    ``exclude_tests=True`` to drop test files and test-named symbols from
+    the results entirely, e.g. for "how does X work" questions about the
+    implementation.
 
     Each result returns the useful location fields: ``symbol_name``,
     ``qualified_name``, ``symbol_kind``, ``language``, ``file_path``,
@@ -58,6 +64,7 @@ def search_code(
                     candidate_limit=max(40, fetch_count * 4),
                     lexical_weight=state.lexical_weight,
                     kinds=kind_set,
+                    exclude_tests=exclude_tests,
                 )
 
             for result in results:
