@@ -449,8 +449,9 @@ Learn
 
 Potential additions include:
 
-- Deeper call-graph and data-flow analysis (basic symbol-edge navigation is already available).
-- Database schema and query intelligence.
+- Deeper call-graph and data-flow analysis: cross-function propagation exists (`dataflow_trace`), but dynamic scoping, aliasing and operator semantics inside composite arguments remain unresolved.
+- File write tools beyond `append_file` (create, replace, delete).
+- MCP-triggered reconciliation and repair (currently CLI-only via `index_project`).
 
 The initial approach is to keep these capabilities as modular tools in one MCP server.
 

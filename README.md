@@ -150,7 +150,7 @@ projects:
     enabled: true
 ```
 
-File discovery is based on the configured supported file extensions. The `index_path` field sets where the project's index is stored; when omitted, the project defaults to `data/indexes/<project-name>` under the application directory.
+File discovery covers a fixed set of supported file extensions (see the language table in [docs/architecture.md](docs/architecture.md)). The `index_path` field sets where the project's index is stored; when omitted, the project defaults to `data/indexes/<project-name>` under the application directory.
 
 Excluded directories are never indexed. Changing a project's `excluded_dirs` triggers a re-reconciliation: files that became excluded are removed from both indexes, and files that became included are indexed.
 
@@ -349,7 +349,7 @@ Inspection of the project source tree, constrained to the project root (paths th
 | `get_project_roots` | Configured projects, their source roots, index paths and load state. |
 | `append_file` | Append text to an existing file; an optional `anchor` must match the current end of the file (trailing newlines ignored), and the file is reindexed afterwards when indexable. |
 
-Paths are relative to the project root (an optional `project` argument selects it when several are loaded). Indexer-excluded directories (`.git`, `node_modules`, `venv`, …) are skipped, binary files are rejected, and every output is bounded with an explicit `truncated` flag. In `find_files`, patterns that already contain `**` are used as written. In `read_file`/`read_files`, `truncated` is true only when the requested `end_line` was clamped to the end of the file, and `more_after` is true when the file has content beyond the returned range.
+Paths are relative to the project root (an optional `project` argument selects it when several are loaded). Indexer-excluded directories (`.git`, `node_modules`, `venv`, …) are skipped, binary files are rejected, and every output is bounded with an explicit `truncated` flag. In `find_files`, patterns that already contain `**` are used as written. In `read_file`/`read_files`, `truncated` is true only when the requested `end_line` was clamped to the end of the file, and `more_after` is true when the file has content beyond the returned range. In `search_text`, at most 2000 files are opened per search; `scan_truncated` is true when that cap was reached.
 
 Search results are references to source code, not a replacement for reading the actual source files. Agents should inspect relevant code before making changes.
 
@@ -522,6 +522,21 @@ code-intelligence/
 The actual source tree may contain additional modules.
 
 ## Roadmap
+
+### MCP tools
+
+- File write tools: create, replace and delete files. Currently `append_file` is the only write tool; creating or rewriting files requires the client's native editor.
+- MCP-triggered reindex/reconcile/repair. Currently only the `index_project` CLI offers this; needs locking and timeout design for a long-running tool.
+- Visibility into the server's own lexical store via the `db_*` tools; the index SQLite file lives outside project roots, so it is not discoverable.
+- Optional write-side git operations (stage, commit, checkout) behind configuration; the git tools are read-only, so commits fall back to the client's shell.
+- Configurable scan caps for `search_text` and `db_search_sql` (currently fixed at 2000 files).
+
+### Analysis quality
+
+- Improve `generate_conventional_commit_message` type detection: the heuristic misclassified mostly-behavioural changesets as `docs:`.
+- Complete receiver-aware call-graph attribution: legacy edge rows keep NULL receivers until reindexed, so one-element `call_cycles` entries may be false positives.
+- Data-flow limits: model operators inside composite arguments; resolve dynamic scoping and aliasing (best-effort today).
+- Restructure the tools/server import order so `code_intelligence.tools` can be imported before `code_intelligence.server` (currently circular).
 
 ### Languages
 
