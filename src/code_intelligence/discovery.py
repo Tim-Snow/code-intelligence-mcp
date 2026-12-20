@@ -54,6 +54,8 @@ EXCLUDED_DIRS = {
     "__pycache__",
     "build",
     "dist",
+    "eval",
+    "evaluation",
     "node_modules",
     "target",
     "vendor",

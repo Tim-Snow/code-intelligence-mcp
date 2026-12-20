@@ -185,6 +185,8 @@ Avoid indexing generated or dependency directories such as:
 - `__pycache__`
 - `build`
 - `dist`
+- `eval`
+- `evaluation`
 - `node_modules`
 - `target`
 - `vendor`
