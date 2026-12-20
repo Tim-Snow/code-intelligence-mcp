@@ -427,9 +427,11 @@ class LexicalStore:
     ) -> list[dict]:
         """Call, reference and import edges that point at ``name``.
 
-        Results are unified into one shape:
-        ``{edge_type, src_file, src_line, detail}`` where ``detail`` is the
-        import path for import edges and ``src_line`` is None for imports.
+        Call and reference rows carry ``{edge_type, src_file, src_line,
+        src_symbol, detail}`` with ``detail`` None. Import rows carry
+        ``{edge_type, src_file, detail}`` where ``detail`` is the import
+        path; imports are not attributed to a source line, so they carry
+        no ``src_line`` key.
         """
         limit = max(1, min(limit, 1000))
         call_sql = (
@@ -470,15 +472,14 @@ class LexicalStore:
                 results.append({
                     "edge_type": "import",
                     "src_file": row["src_file"],
-                    "src_line": None,
                     "detail": row["import_path"],
                 })
 
         results.sort(
             key=lambda r: (
-                0 if r["edge_type"] == "call" else 1,
-                r["src_line"] if r["src_line"] is not None else -1,
+                {"call": 0, "reference": 1, "import": 2}[r["edge_type"]],
                 r["src_file"],
+                r.get("src_line") or 0,
             )
         )
         return results[:limit]

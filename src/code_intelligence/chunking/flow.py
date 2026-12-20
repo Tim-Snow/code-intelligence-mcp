@@ -328,6 +328,21 @@ def function_flows(
         if not _in_scope(spec, node):
             continue
 
+        parent = node.parent
+        if parent is not None:
+            # Skip keyword-argument labels (e.g. ``extra=scale``): the label
+            # names the callee's parameter, it is not a value occurrence of
+            # the variable. Without this, ``max_workers=max_workers`` reports
+            # the same call site twice (label and value).
+            value = parent.child_by_field_name("value")
+            if value is not None:
+                label = (
+                    parent.child_by_field_name("name")
+                    or parent.child_by_field_name("field")
+                )
+                if label is not None and label.id == node.id:
+                    continue
+
         dst_kind, dst, args_node = _classify(spec, node)
         if dst_kind == "call-argument" and dst is None:
             dst = "<unknown>"

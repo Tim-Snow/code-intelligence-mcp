@@ -805,7 +805,16 @@ def get_symbol(
 
         row = runtime.lexical_store.fetchone(
             """
-            SELECT *
+            SELECT
+                symbol_id,
+                symbol_name,
+                qualified_name,
+                symbol_kind,
+                language,
+                file_path,
+                start_line,
+                end_line,
+                source
             FROM code_chunks_fts
             WHERE project = ? AND symbol_id = ?
             LIMIT 1

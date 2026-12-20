@@ -157,6 +157,52 @@ def test_find_symbol_includes_symbol_id_when_verbose():
     assert row["symbol_id"] == _SAMPLE_ROW["symbol_id"]
 
 
+def test_get_symbol_omits_internal_normalized_columns():
+    # The stub returns a full FTS row including the internal normalized_*
+    # columns; get_symbol selects explicit user-facing columns instead.
+    full_row = {
+        **_SAMPLE_ROW,
+        "normalized_symbol": "main",
+        "normalized_qualified": "pkg main",
+        "normalized_text": "main pkg main a.py def main",
+        "project": "proj",
+    }
+    def fake_fetchone(sql, _params):
+        # Emulate the query's column selection so a ``SELECT *`` regression
+        # (leaking the internal normalized_* columns) is caught by the test.
+        selection = sql.split("SELECT", 1)[1].split("FROM", 1)[0].strip()
+        columns = list(full_row) if "*" in selection else [
+            column.strip() for column in selection.split(",")
+        ]
+        return {key: full_row[key] for key in columns if key in full_row}
+
+    lexical_store = SimpleNamespace(fetchone=fake_fetchone)
+    runtime = SimpleNamespace(
+        name="proj",
+        index_lock=threading.RLock(),
+        root="proj",
+        retriever=SimpleNamespace(search=lambda **_: []),
+        lexical_store=lexical_store,
+    )
+    state = server.AppContext(
+        projects={"proj": runtime},
+        embedder=object(),
+        lock=threading.RLock(),
+        configured_projects={},
+    )
+    ctx = SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
+
+    payload = _payload(server.get_symbol, "a.py:1:1", ctx)
+    assert "error" not in payload
+    for key in (
+        "symbol_id", "symbol_name", "qualified_name", "symbol_kind",
+        "language", "file_path", "start_line", "end_line", "source",
+    ):
+        assert key in payload, f"missing user-facing key {key!r}"
+    for key in ("normalized_symbol", "normalized_qualified", "normalized_text", "project"):
+        assert key not in payload, f"internal column {key!r} leaked into output"
+
+
 # ─── pagination envelope tests ────────────────────────────────────────────────
 
 

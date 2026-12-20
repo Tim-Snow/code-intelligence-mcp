@@ -269,7 +269,8 @@ def test_replace_file_edges_stores_imports(store):
     assert len(rows) == 1
     assert rows[0]["edge_type"] == "import"
     assert rows[0]["detail"] == "pathlib"
-    assert rows[0]["src_line"] is None
+    # Imports carry no line attribution; the null key is not emitted.
+    assert "src_line" not in rows[0]
 
 
 def test_replace_file_edges_persists_src_symbol(store):

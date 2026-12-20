@@ -187,6 +187,23 @@ def test_call_argument_binding():
     assert result_edge["keyword"] is None
 
 
+def test_keyword_label_is_not_a_value_occurrence():
+    # ``extra=scale``: the label names the callee's parameter. When the label
+    # matches the traced variable name (``max_workers=max_workers``), the
+    # label must not produce a second call-site row.
+    source = "def apply(scale):\n    result = process(extra=scale)\n    return result\n"
+    flows, truncated = function_flows("python", source, "scale")
+    assert truncated is False
+    call_rows = [
+        flow
+        for flow in flows
+        if flow["src"] == "scale" and flow["dst_kind"] == "call-argument"
+    ]
+    assert len(call_rows) == 1
+    assert call_rows[0]["keyword"] == "extra"
+    assert call_rows[0]["argument_position"] is None
+
+
 def test_composite_expression_argument_is_unmapped():
     source = "def run(a, b):\n    return process(a + b)\n"
     flows, truncated = function_flows("python", source)
