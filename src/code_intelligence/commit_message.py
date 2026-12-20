@@ -6,8 +6,8 @@ local Ollama chat model configured under ``commit_message:`` in
 The reply is strictly validated (allowed types, 72-character subject,
 bounded body); when no model is configured, the model is unreachable,
 or the reply fails validation, the deterministic heuristic from
-``git.commit_message`` is returned instead. ``git.py`` itself stays
-read-only and model-free.
+``git_changeset.commit_message`` is returned instead. ``git.py`` itself
+stays read-only and model-free.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ import httpx
 
 from code_intelligence import git as gitops
 from code_intelligence.constants import DEFAULT_OLLAMA_BASE_URL
+from code_intelligence.git_changeset import commit_message
 
 DEFAULT_BASE_URL = DEFAULT_OLLAMA_BASE_URL
 DEFAULT_TIMEOUT = 60.0
@@ -128,12 +129,12 @@ def draft(
     Asks the local Ollama chat model to write the message from the
     bounded diff, validating the reply. When ``model`` is None, the model
     is unreachable, or the reply fails validation, falls back to the
-    deterministic ``gitops.commit_message`` heuristic. The result carries
-    ``model`` (None for the heuristic) and ``fallback_reason`` (None on
+    deterministic ``commit_message`` heuristic (``git_changeset``). The result
+    carries ``model`` (None for the heuristic) and ``fallback_reason`` (None on
     success), plus the heuristic's ``files`` and ``truncated`` fields.
     Raises ``gitops.GitError`` for an empty changeset or invalid base.
     """
-    heuristic = gitops.commit_message(
+    heuristic = commit_message(
         root,
         staged=staged,
         base=base,

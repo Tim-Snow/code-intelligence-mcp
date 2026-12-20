@@ -6,6 +6,7 @@ import pytest
 
 from code_intelligence import git as gitops
 from code_intelligence.git import GitError
+from code_intelligence.git_changeset import commit_message
 
 
 def _run(root, *args):
@@ -336,7 +337,7 @@ def test_timeout_maps_to_git_error(repo, monkeypatch):
 
 
 def test_commit_message_staged(repo):
-    result = gitops.commit_message(repo)
+    result = commit_message(repo)
     assert result["type"] == "feat"
     assert result["scope"] is None
     assert result["subject"] == "feat: add d.py"
@@ -347,7 +348,7 @@ def test_commit_message_staged(repo):
 
 
 def test_commit_message_worktree(repo):
-    result = gitops.commit_message(repo, staged=False)
+    result = commit_message(repo, staged=False)
     assert result["type"] == "fix"
     assert "update a.py" in result["subject"]
     assert "remove c.py" in result["subject"]
@@ -360,7 +361,7 @@ def test_commit_message_worktree(repo):
 
 
 def test_commit_message_base_revision(repo):
-    result = gitops.commit_message(repo, staged=False, base="HEAD~1")
+    result = commit_message(repo, staged=False, base="HEAD~1")
     assert result["type"] == "feat"
     assert result["subject"] == "feat: update a.py, remove b.py, and add d.py"
     assert {entry["path"] for entry in result["files"]} == {"a.py", "b.py", "d.py"}
@@ -369,12 +370,12 @@ def test_commit_message_base_revision(repo):
 def test_commit_message_empty_staged_raises(repo):
     _run(repo, "reset", "-q", "d.py")
     with pytest.raises(GitError, match="No staged changes"):
-        gitops.commit_message(repo)
+        commit_message(repo)
 
 
 def test_commit_message_staged_and_base_rejected(repo):
     with pytest.raises(GitError, match="mutually exclusive"):
-        gitops.commit_message(repo, base="HEAD~1")
+        commit_message(repo, base="HEAD~1")
 
 
 def test_commit_message_scope_and_limit(repo):
@@ -383,7 +384,7 @@ def test_commit_message_scope_and_limit(repo):
     (repo / "src" / "api" / "one.py").write_text("one = 1\n")
     (repo / "src" / "api" / "two.py").write_text("two = 2\n")
     _run(repo, "add", "src")
-    result = gitops.commit_message(repo, limit=1)
+    result = commit_message(repo, limit=1)
     assert result["type"] == "feat"
     assert result["scope"] == "api"
     assert result["subject"] == "feat(api): add src/api/one.py and add src/api/two.py"
@@ -394,7 +395,7 @@ def test_commit_message_docs(repo):
     _run(repo, "reset", "-q", "d.py")
     (repo / "notes.md").write_text("# Notes\n")
     _run(repo, "add", "notes.md")
-    result = gitops.commit_message(repo)
+    result = commit_message(repo)
     assert result["type"] == "docs"
     assert result["subject"] == "docs: add notes.md"
 
@@ -404,7 +405,7 @@ def test_commit_message_test_files(repo):
     (repo / "tests").mkdir()
     (repo / "tests" / "test_one.py").write_text("def test_one():\n    assert 1 == 1\n")
     _run(repo, "add", "tests")
-    result = gitops.commit_message(repo)
+    result = commit_message(repo)
     assert result["type"] == "test"
     assert result["scope"] is None
     assert result["subject"] == "test: add tests/test_one.py"
@@ -414,7 +415,7 @@ def test_commit_message_config(repo):
     _run(repo, "reset", "-q", "d.py")
     (repo / "pyproject.toml").write_text('[project]\nname = "demo"\n')
     _run(repo, "add", "pyproject.toml")
-    result = gitops.commit_message(repo)
+    result = commit_message(repo)
     assert result["type"] == "chore"
     assert result["subject"] == "chore: add pyproject.toml"
 
@@ -425,7 +426,7 @@ def test_commit_message_rename_refactor(repo):
     (repo / "a.py").rename(repo / "z.py")
     _run(repo, "rm", "--cached", "-q", "a.py")
     _run(repo, "add", "z.py")
-    result = gitops.commit_message(repo)
+    result = commit_message(repo)
     assert result["type"] == "refactor"
     assert result["subject"] == "refactor: rename a.py to z.py"
     assert result["files"] == [
