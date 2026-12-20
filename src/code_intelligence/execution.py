@@ -26,7 +26,7 @@ from pathlib import Path
 from code_intelligence.discovery import EXCLUDED_DIRS
 
 DEFAULT_TIMEOUT = 600
-DEFAULT_MAX_OUTPUT_CHARS = 100_000
+DEFAULT_MAX_OUTPUT_BYTES = 100_000
 
 MAX_FAILURE_DETAILS_CHARS = 2000
 MAX_FAILURES = 100
@@ -269,13 +269,13 @@ def _execute(
     *,
     runner: Runner,
     timeout: int,
-    max_output_chars: int,
+    max_output_bytes: int,
 ) -> dict:
     started = time.monotonic()
     returncode, stdout, stderr = _run(root, cmd, timeout=timeout)
     duration = time.monotonic() - started
-    stdout_b, t1 = _bound(stdout, max_output_chars)
-    stderr_b, t2 = _bound(stderr, max_output_chars)
+    stdout_b, t1 = _bound(stdout, max_output_bytes)
+    stderr_b, t2 = _bound(stderr, max_output_bytes)
     return {
         "runner": runner.kind,
         "command": cmd,
@@ -293,7 +293,7 @@ def run_tests(
     *,
     file_path: str | None = None,
     timeout: int = DEFAULT_TIMEOUT,
-    max_output_chars: int = DEFAULT_MAX_OUTPUT_CHARS,
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> dict:
     """Run the project's test suite, optionally scoped to one file."""
     runner = _require_runner(root)
@@ -303,7 +303,7 @@ def run_tests(
             raise ExecutionError(f"File not found in project: {file_path}")
     cmd = _test_command(root, runner, file_path)
     return _execute(
-        root, cmd, runner=runner, timeout=timeout, max_output_chars=max_output_chars
+        root, cmd, runner=runner, timeout=timeout, max_output_bytes=max_output_bytes
     )
 
 
@@ -311,13 +311,13 @@ def run_build(
     root: Path,
     *,
     timeout: int = DEFAULT_TIMEOUT,
-    max_output_chars: int = DEFAULT_MAX_OUTPUT_CHARS,
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> dict:
     """Compile/build the project without running its tests."""
     runner = _require_runner(root)
     cmd = _build_command(root, runner)
     return _execute(
-        root, cmd, runner=runner, timeout=timeout, max_output_chars=max_output_chars
+        root, cmd, runner=runner, timeout=timeout, max_output_bytes=max_output_bytes
     )
 
 
@@ -631,7 +631,7 @@ def get_test_failures(
     *,
     file_path: str | None = None,
     timeout: int = DEFAULT_TIMEOUT,
-    max_output_chars: int = DEFAULT_MAX_OUTPUT_CHARS,
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> dict:
     """Run the tests and parse failing tests into structured entries.
 
@@ -653,7 +653,7 @@ def get_test_failures(
         try:
             result = _execute(
                 root, cmd, runner=runner, timeout=timeout,
-                max_output_chars=max_output_chars,
+                max_output_bytes=max_output_bytes,
             )
             try:
                 summary, failures = parse_junit(
@@ -672,13 +672,13 @@ def get_test_failures(
         cmd.append(directory if directory else "./...")
         result = _execute(
             root, cmd, runner=runner, timeout=timeout,
-            max_output_chars=max_output_chars,
+            max_output_bytes=max_output_bytes,
         )
         summary, failures = parse_go_json(result["stdout"] + result["stderr"])
     else:
         result = run_tests(
             root, file_path=file_path, timeout=timeout,
-            max_output_chars=max_output_chars,
+            max_output_bytes=max_output_bytes,
         )
         combined = (
             result["stdout"]
@@ -696,7 +696,7 @@ def get_test_failures(
         "summary": summary,
         "failure_count": len(failures),
         "failures": failures,
-        "output": (result["stdout"] + "\n" + result["stderr"])[:max_output_chars],
+        "output": (result["stdout"] + "\n" + result["stderr"])[:max_output_bytes],
         "truncated": result["truncated"],
     }
 
@@ -714,7 +714,7 @@ def get_coverage(
     *,
     file_path: str | None = None,
     timeout: int = DEFAULT_TIMEOUT,
-    max_output_chars: int = DEFAULT_MAX_OUTPUT_CHARS,
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> dict:
     """Run the tests under ``coverage`` and report per-file coverage.
 
@@ -758,11 +758,11 @@ def get_coverage(
     try:
         run_result = _execute(
             root, run_cmd, runner=runner, timeout=timeout,
-            max_output_chars=max_output_chars,
+            max_output_bytes=max_output_bytes,
         )
         json_result = _execute(
             root, [*prefix, "-m", "coverage", "json", "-o", json_out],
-            runner=runner, timeout=timeout, max_output_chars=max_output_chars,
+            runner=runner, timeout=timeout, max_output_bytes=max_output_bytes,
         )
         data = json.loads(Path(json_out).read_text(encoding="utf-8"))
     finally:
@@ -822,6 +822,6 @@ def get_coverage(
             + (("\n" if run_result["stdout"] or run_result["stderr"] else "")
             )
             + (json_result["stdout"] + json_result["stderr"])
-        )[:max_output_chars],
+        )[:max_output_bytes],
         "truncated": run_result["truncated"] or json_result["truncated"],
     }

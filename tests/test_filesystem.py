@@ -159,7 +159,7 @@ def test_read_file_oversize_rejected(project):
 
 
 def test_read_file_truncation(project):
-    result = fstools.read_file(project, "README.md", max_output_chars=10)
+    result = fstools.read_file(project, "README.md", max_output_bytes=10)
     assert result["content"] == "# Readme\nl"
     assert result["truncated"] is True
 
@@ -189,7 +189,7 @@ def test_read_files_empty_rejected(project):
 
 
 def test_read_files_budget(project):
-    result = fstools.read_files(project, [{"path": "README.md"}], max_output_chars=10)
+    result = fstools.read_files(project, [{"path": "README.md"}], max_output_bytes=10)
     assert result["files"][0]["content"] == "# Readme\nl"
     assert result["truncated"] is True
 

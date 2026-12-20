@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 DEFAULT_TIMEOUT = 30
-DEFAULT_MAX_OUTPUT_CHARS = 20000
+
 
 _COMMIT_FIELDS = "%H%x1f%an%x1f%ae%x1f%ad%x1f%P%x1f%s"
 _BRANCH_FIELDS = (
@@ -57,14 +57,12 @@ def _git(
     args: list[str],
     *,
     timeout: int = DEFAULT_TIMEOUT,
-    max_output_chars: int = DEFAULT_MAX_OUTPUT_CHARS,
-) -> tuple[str, bool]:
-    """Run a git command and return ``(stdout, truncated)`` on success."""
+) -> str:
+    """Run a git command and return stdout on success."""
     returncode, stdout, stderr = _run_git(root, args, timeout=timeout)
     if returncode != 0:
         raise GitError(stderr or f"git exited with status {returncode}")
-    truncated = len(stdout) > max_output_chars
-    return stdout[:max_output_chars], truncated
+    return stdout
 
 
 def _clamp(value: int, cap: int) -> int:
@@ -107,15 +105,12 @@ def status(
     untracked: bool = True,
     limit: int = 200,
     timeout: int = DEFAULT_TIMEOUT,
-    max_output_chars: int = DEFAULT_MAX_OUTPUT_CHARS,
 ) -> dict:
     """Working-tree status: branch, upstream tracking and changed files."""
     args = ["status", "--porcelain=v1", "--branch"]
     if not untracked:
         args.append("--untracked-files=no")
-    output, truncated = _git(
-        root, args, timeout=timeout, max_output_chars=max_output_chars
-    )
+    output = _git(root, args, timeout=timeout)
     branch = None
     upstream = None
     ahead = None
@@ -163,7 +158,6 @@ def status(
         "behind": behind,
         "counts": counts,
         "files": files[:limit],
-        "truncated": truncated or len(files) > limit,
     }
 
 
@@ -174,7 +168,6 @@ def diff(
     staged: bool = False,
     base: str | None = None,
     timeout: int = DEFAULT_TIMEOUT,
-    max_output_chars: int = DEFAULT_MAX_OUTPUT_CHARS,
 ) -> dict:
     """Unified diff of the worktree, the index, or against a revision."""
     if staged and base:
@@ -186,15 +179,12 @@ def diff(
         args.append(validate_ref(root, base, timeout=timeout))
     if file_path:
         args.extend(["--", validate_relative_path(file_path)])
-    output, truncated = _git(
-        root, args, timeout=timeout, max_output_chars=max_output_chars
-    )
+    output = _git(root, args, timeout=timeout)
     return {
         "staged": staged,
         "base": base,
         "path": validate_relative_path(file_path) if file_path else None,
         "diff": output,
-        "truncated": truncated,
     }
 
 
@@ -205,7 +195,6 @@ def log(
     file_path: str | None = None,
     since: str | None = None,
     timeout: int = DEFAULT_TIMEOUT,
-    max_output_chars: int = DEFAULT_MAX_OUTPUT_CHARS,
 ) -> dict:
     """Recent commits, optionally restricted to one file path."""
     n = _clamp(n, 100)
@@ -222,15 +211,10 @@ def log(
         args.append(f"--since={since}")
     if file_path:
         args.extend(["--", validate_relative_path(file_path)])
-    output, truncated = _git(
-        root, args, timeout=timeout, max_output_chars=max_output_chars
-    )
+    output = _git(root, args, timeout=timeout)
     commits = _parse_commit_lines(output)
     return {
         "commits": commits,
-        "count": len(commits),
-        "requested": n,
-        "truncated": truncated,
     }
 
 
@@ -264,7 +248,6 @@ def blame(
     end_line: int | None = None,
     limit: int = 200,
     timeout: int = DEFAULT_TIMEOUT,
-    max_output_chars: int = DEFAULT_MAX_OUTPUT_CHARS,
 ) -> dict:
     """Per-line commit attribution for a file, collapsed into runs."""
     path = validate_relative_path(file_path)
@@ -277,9 +260,7 @@ def blame(
             raise GitError("Invalid line range: require 1 <= start_line <= end_line.")
         args.extend(["-L", f"{start_line},{end_line}"])
     args.extend(["--", path])
-    output, truncated = _git(
-        root, args, timeout=timeout, max_output_chars=max_output_chars
-    )
+    output = _git(root, args, timeout=timeout)
     entries: list[dict] = []
     current: dict | None = None
     for line in output.splitlines():
@@ -328,7 +309,6 @@ def blame(
         "path": path,
         "revision": revision,
         "runs": runs[:limit],
-        "truncated": truncated or len(runs) > limit,
     }
 
 
@@ -339,7 +319,6 @@ def changed_files(
     head: str | None = None,
     limit: int = 500,
     timeout: int = DEFAULT_TIMEOUT,
-    max_output_chars: int = DEFAULT_MAX_OUTPUT_CHARS,
 ) -> dict:
     """Files changed between two revisions, or a revision and the worktree."""
     base = validate_ref(root, base, timeout=timeout)
@@ -349,9 +328,7 @@ def changed_files(
         args.extend([base, head])
     else:
         args.append(base)
-    output, truncated = _git(
-        root, args, timeout=timeout, max_output_chars=max_output_chars
-    )
+    output = _git(root, args, timeout=timeout)
     entries: list[dict] = []
     for line in output.splitlines():
         if not line.strip():
@@ -373,8 +350,6 @@ def changed_files(
         "base": base,
         "head": head,
         "files": entries[:limit],
-        "count": len(entries),
-        "truncated": truncated or len(entries) > limit,
     }
 
 
@@ -384,11 +359,10 @@ def commit_summary(
     revision: str = "HEAD",
     max_files: int = 100,
     timeout: int = DEFAULT_TIMEOUT,
-    max_output_chars: int = DEFAULT_MAX_OUTPUT_CHARS,
 ) -> dict:
     """A single commit: metadata, message and per-file change statistics."""
     revision = validate_ref(root, revision, timeout=timeout)
-    meta, meta_truncated = _git(
+    meta = _git(
         root,
         [
             "show",
@@ -398,7 +372,6 @@ def commit_summary(
             revision,
         ],
         timeout=timeout,
-        max_output_chars=max_output_chars,
     )
     fields = meta.split("\x1f")
     if len(fields) < 6:
@@ -406,7 +379,7 @@ def commit_summary(
     body = fields[5]
     if body.endswith("\n"):
         body = body[:-1]
-    out, _ = _git(
+    out = _git(
         root,
         [
             "diff-tree",
@@ -418,7 +391,6 @@ def commit_summary(
             revision,
         ],
         timeout=timeout,
-        max_output_chars=max_output_chars,
     )
     files: list[dict] = []
     totals: dict | None = None
@@ -460,7 +432,6 @@ def commit_summary(
         "insertions": (totals or {}).get("insertions", 0),
         "deletions": (totals or {}).get("deletions", 0),
         "files": files[:max_files],
-        "truncated": meta_truncated or len(files) > max_files,
     }
 
 
@@ -469,12 +440,11 @@ def branch_context(
     *,
     limit: int = 20,
     timeout: int = DEFAULT_TIMEOUT,
-    max_output_chars: int = DEFAULT_MAX_OUTPUT_CHARS,
 ) -> dict:
     """Current branch, upstream tracking, all branches and recent commits."""
-    output, _ = _git(root, ["branch", "--show-current"], timeout=timeout)
+    output = _git(root, ["branch", "--show-current"], timeout=timeout)
     current = output.strip() or None
-    branches_out, _ = _git(
+    branches_out = _git(
         root,
         [
             "for-each-ref",
@@ -483,7 +453,6 @@ def branch_context(
             f"--format={_BRANCH_FIELDS}",
         ],
         timeout=timeout,
-        max_output_chars=max_output_chars,
     )
     branches = []
     for line in branches_out.splitlines():
@@ -520,9 +489,7 @@ def branch_context(
             upstream = current_branch["upstream"]
             ahead = current_branch["ahead"]
             behind = current_branch["behind"]
-    commits, truncated = _recent_commits(
-        root, limit=limit, timeout=timeout, max_output_chars=max_output_chars
-    )
+    commits = _recent_commits(root, limit=limit, timeout=timeout)
     return {
         "branch": current,
         "upstream": upstream,
@@ -530,7 +497,6 @@ def branch_context(
         "behind": behind,
         "branches": branches,
         "recent_commits": commits,
-        "truncated": truncated,
     }
 
 
@@ -743,7 +709,6 @@ def commit_message(
     base: str | None = None,
     limit: int = 50,
     timeout: int = DEFAULT_TIMEOUT,
-    max_output_chars: int = DEFAULT_MAX_OUTPUT_CHARS,
 ) -> dict:
     """Generate a Conventional Commits message from a changeset.
 
@@ -765,9 +730,7 @@ def commit_message(
         args = ["diff", "--name-status", "-M"]
         if staged:
             args.insert(1, "--cached")
-    output, truncated = _git(
-        root, args, timeout=timeout, max_output_chars=max_output_chars
-    )
+    output = _git(root, args, timeout=timeout)
     entries = _parse_changeset(output)
     if not entries:
         if staged:
@@ -814,15 +777,14 @@ def commit_message(
             }
             for entry in listed
         ],
-        "truncated": truncated or len(entries) > limit,
     }
 
 
 def _recent_commits(
-    root: Path, *, limit: int, timeout: int, max_output_chars: int
-) -> tuple[list[dict], bool]:
+    root: Path, *, limit: int, timeout: int
+) -> list[dict]:
     limit = _clamp(limit, 100)
-    output, truncated = _git(
+    output = _git(
         root,
         [
             "log",
@@ -832,7 +794,6 @@ def _recent_commits(
             f"--pretty=format:{_COMMIT_FIELDS}",
         ],
         timeout=timeout,
-        max_output_chars=max_output_chars,
     )
     commits = []
     for line in output.splitlines():
@@ -849,4 +810,4 @@ def _recent_commits(
                 "subject": fields[5],
             }
         )
-    return commits, truncated
+    return commits

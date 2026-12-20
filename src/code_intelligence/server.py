@@ -173,10 +173,8 @@ class AppContext:
     watcher: ProjectWatcher | None = None
     lexical_weight: float = 1.0
     git_timeout: int = gitops.DEFAULT_TIMEOUT
-    git_max_output_chars: int = gitops.DEFAULT_MAX_OUTPUT_CHARS
-    filesystem_max_output_chars: int = fstools.DEFAULT_MAX_OUTPUT_CHARS
     execution_timeout: int = execops.DEFAULT_TIMEOUT
-    execution_max_output_chars: int = execops.DEFAULT_MAX_OUTPUT_CHARS
+    execution_max_output_bytes: int = execops.DEFAULT_MAX_OUTPUT_BYTES
     commit_message_model: str | None = None
     commit_message_base_url: str = "http://localhost:11434"
     commit_message_timeout: float = 60
@@ -569,24 +567,14 @@ async def app_lifespan(
 
     git_settings = indexing.get("git") or {}
     git_timeout = int(git_settings.get("timeout", gitops.DEFAULT_TIMEOUT))
-    git_max_output_chars = int(
-        git_settings.get("max_output_chars", gitops.DEFAULT_MAX_OUTPUT_CHARS)
-    )
-
-    filesystem_settings = indexing.get("filesystem") or {}
-    filesystem_max_output_chars = int(
-        filesystem_settings.get(
-            "max_output_chars", fstools.DEFAULT_MAX_OUTPUT_CHARS
-        )
-    )
 
     execution_settings = indexing.get("execution") or {}
     execution_timeout = int(
         execution_settings.get("timeout", execops.DEFAULT_TIMEOUT)
     )
-    execution_max_output_chars = int(
+    execution_max_output_bytes = int(
         execution_settings.get(
-            "max_output_chars", execops.DEFAULT_MAX_OUTPUT_CHARS
+            "max_output_bytes", execops.DEFAULT_MAX_OUTPUT_BYTES
         )
     )
 
@@ -681,10 +669,8 @@ async def app_lifespan(
                 (indexing.get("retrieval") or {}).get("lexical_weight", 1.0)
             ),
             git_timeout=git_timeout,
-            git_max_output_chars=git_max_output_chars,
-            filesystem_max_output_chars=filesystem_max_output_chars,
             execution_timeout=execution_timeout,
-            execution_max_output_chars=execution_max_output_chars,
+            execution_max_output_bytes=execution_max_output_bytes,
             commit_message_model=commit_message_model,
             commit_message_base_url=commit_message_base_url,
             commit_message_timeout=commit_message_timeout,
@@ -2444,14 +2430,6 @@ def index_status(
         "projects": output,
     })
 
-def _diagnostics_limit(value: int | None, default: int = 100) -> int:
-    try:
-        limit = int(value)
-    except (TypeError, ValueError):
-        limit = default
-    return max(1, min(limit, diagops.MAX_LIMIT))
-
-
 @mcp.tool(structured_output=False)
 def get_service_status(
     ctx: Context[AppContext],
@@ -2511,17 +2489,22 @@ def get_service_status(
 def get_recent_logs(
     ctx: Context[AppContext],
     limit: int = 100,
+    offset: int = 0,
     level: str | None = None,
     logger: str | None = None,
     since_minutes: float | None = None,
 ) -> str:
-    """Return recent captured server log entries (oldest to newest)."""
+    """Return captured server log entries (oldest to newest), paged.
+
+    ``offset``/``limit`` page from the start of the filtered list;
+    ``total_available`` is the exact number of matched entries.
+    """
 
     state = ctx.request_context.lifespan_context
     buffer = state.log_buffer
     if buffer is None:
         return json_result({"error": "Log buffer is not initialised."})
-    limit = _diagnostics_limit(limit)
+    limit, offset = clamp(limit, offset)
     try:
         matched = diagops.filter_entries(
             buffer.entries(),
@@ -2531,12 +2514,12 @@ def get_recent_logs(
         )
     except DiagnosticsError as exc:
         return json_result({"error": str(exc)})
-    truncated = len(matched) > limit
-    selected = matched[-limit:]
+    page = paginate(matched, offset, limit)
     return json_result({
-        "count": len(selected),
-        "truncated": truncated,
-        "entries": [diagops.entry_to_dict(entry) for entry in selected],
+        **envelope(
+            page, len(matched),
+            entries=[diagops.entry_to_dict(entry) for entry in page.items],
+        ),
     })
 
 
@@ -2548,14 +2531,15 @@ def search_logs(
     case_sensitive: bool = False,
     level: str | None = None,
     limit: int = 100,
+    offset: int = 0,
 ) -> str:
-    """Search captured server log messages with a literal substring or regular expression."""
+    """Search captured server log messages, paged from the start of the matches."""
 
     state = ctx.request_context.lifespan_context
     buffer = state.log_buffer
     if buffer is None:
         return json_result({"error": "Log buffer is not initialised."})
-    limit = _diagnostics_limit(limit)
+    limit, offset = clamp(limit, offset)
     try:
         matched = diagops.filter_entries(
             buffer.entries(),
@@ -2566,12 +2550,12 @@ def search_logs(
         )
     except DiagnosticsError as exc:
         return json_result({"error": str(exc)})
-    truncated = len(matched) > limit
-    selected = matched[-limit:]
+    page = paginate(matched, offset, limit)
     return json_result({
-        "count": len(selected),
-        "truncated": truncated,
-        "entries": [diagops.entry_to_dict(entry) for entry in selected],
+        **envelope(
+            page, len(matched),
+            entries=[diagops.entry_to_dict(entry) for entry in page.items],
+        ),
     })
 
 
@@ -2579,26 +2563,38 @@ def search_logs(
 def get_application_errors(
     ctx: Context[AppContext],
     limit: int = 50,
+    offset: int = 0,
     include_warnings: bool = False,
     since_minutes: float | None = None,
 ) -> str:
-    """Return recent ERROR-level log entries (optionally WARNING and above), with duplicate messages grouped and counted."""
+    """Return ERROR-level log entries (optionally WARNING+), grouped and paged.
+
+    Duplicate messages are grouped and counted; ``errors`` is the paged list
+    (newest first) and ``total_available`` is the exact number of matches.
+    """
 
     state = ctx.request_context.lifespan_context
     buffer = state.log_buffer
     if buffer is None:
         return json_result({"error": "Log buffer is not initialised."})
-    limit = _diagnostics_limit(limit, default=50)
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
     try:
         result = diagops.application_errors(
             buffer.entries(),
             include_warnings=include_warnings,
             since_minutes=since_minutes,
-            limit=limit,
+            limit=fetch_count,
         )
     except DiagnosticsError as exc:
         return json_result({"error": str(exc)})
-    return json_result(result)
+    errors = result["errors"]
+    page = paginate(errors, offset, limit)
+    return json_result({
+        "include_warnings": include_warnings,
+        "groups": result["groups"],
+        **envelope(page, result["count"], errors=list(page.items)),
+    })
 
 
 @mcp.tool(structured_output=False)
@@ -2631,13 +2627,21 @@ def get_system_resources(ctx: Context[AppContext]) -> str:
 @mcp.tool(structured_output=False)
 async def git_status(
     ctx: Context[AppContext],
-    untracked: bool = True,
     limit: int = 200,
+    offset: int = 0,
+    untracked: bool = True,
     project: str | None = None,
 ) -> str:
-    """Show working-tree status: branch, upstream tracking and changed files."""
+    """Show working-tree status: branch, upstream tracking and changed files.
+
+    ``files`` is paged with ``limit``/``offset``; ``total_available`` is the
+    number of changed files the working tree reports.
+    """
 
     state = ctx.request_context.lifespan_context
+
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
 
     with state.lock:
         try:
@@ -2649,14 +2653,23 @@ async def git_status(
                 gitops.status,
                 runtime.root,
                 untracked=untracked,
-                limit=limit,
+                limit=fetch_count,
                 timeout=state.git_timeout,
-                max_output_chars=state.git_max_output_chars,
             )
         except GitError as exc:
             return json_result({"error": str(exc), "project": runtime.name})
 
-    return json_result({"project": runtime.name, **result})
+    files = result["files"]
+    page = paginate(files, offset, limit)
+    return json_result({
+        "project": runtime.name,
+        "branch": result["branch"],
+        "upstream": result["upstream"],
+        "ahead": result["ahead"],
+        "behind": result["behind"],
+        "counts": result["counts"],
+        **envelope(page, len(files), files=list(page.items)),
+    })
 
 
 @mcp.tool(structured_output=False)
@@ -2684,7 +2697,6 @@ async def git_diff(
                 staged=staged,
                 base=base,
                 timeout=state.git_timeout,
-                max_output_chars=state.git_max_output_chars,
             )
         except GitError as exc:
             return json_result({"error": str(exc), "project": runtime.name})
@@ -2695,14 +2707,22 @@ async def git_diff(
 @mcp.tool(structured_output=False)
 async def git_log(
     ctx: Context[AppContext],
-    n: int = 20,
+    limit: int = 20,
+    offset: int = 0,
     file_path: str | None = None,
     since: str | None = None,
     project: str | None = None,
 ) -> str:
-    """List recent commits, optionally restricted to one file path."""
+    """List recent commits, optionally restricted to one file path, paged.
+
+    ``commits`` is paged with ``limit``/``offset`` (newest first);
+    ``total_available`` is the number of commits returned by git.
+    """
 
     state = ctx.request_context.lifespan_context
+
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
 
     with state.lock:
         try:
@@ -2713,16 +2733,20 @@ async def git_log(
             result = await asyncio.to_thread(
                 gitops.log,
                 runtime.root,
-                n=n,
+                n=fetch_count,
                 file_path=file_path,
                 since=since,
                 timeout=state.git_timeout,
-                max_output_chars=state.git_max_output_chars,
             )
         except GitError as exc:
             return json_result({"error": str(exc), "project": runtime.name})
 
-    return json_result({"project": runtime.name, **result})
+    commits = result["commits"]
+    page = paginate(commits, offset, limit)
+    return json_result({
+        "project": runtime.name,
+        **envelope(page, len(commits), commits=list(page.items)),
+    })
 
 
 
@@ -2734,11 +2758,19 @@ async def git_blame(
     start_line: int | None = None,
     end_line: int | None = None,
     limit: int = 200,
+    offset: int = 0,
     project: str | None = None,
 ) -> str:
-    """Show per-line commit attribution for a file, collapsed into runs."""
+    """Show per-line commit attribution for a file, collapsed into runs, paged.
+
+    ``runs`` is paged with ``limit``/``offset``; ``total_available`` is the
+    number of blame runs returned for the line range.
+    """
 
     state = ctx.request_context.lifespan_context
+
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
 
     with state.lock:
         try:
@@ -2753,14 +2785,20 @@ async def git_blame(
                 revision=revision,
                 start_line=start_line,
                 end_line=end_line,
-                limit=limit,
+                limit=fetch_count,
                 timeout=state.git_timeout,
-                max_output_chars=state.git_max_output_chars,
             )
         except GitError as exc:
             return json_result({"error": str(exc), "project": runtime.name})
 
-    return json_result({"project": runtime.name, **result})
+    runs = result["runs"]
+    page = paginate(runs, offset, limit)
+    return json_result({
+        "project": runtime.name,
+        "path": result["path"],
+        "revision": result["revision"],
+        **envelope(page, len(runs), runs=list(page.items)),
+    })
 
 
 @mcp.tool(structured_output=False)
@@ -2769,11 +2807,19 @@ async def git_changed_files(
     base: str,
     head: str | None = None,
     limit: int = 500,
+    offset: int = 0,
     project: str | None = None,
 ) -> str:
-    """List files changed between two revisions, or a revision and the worktree."""
+    """List files changed between two revisions, or a revision and the worktree.
+
+    ``files`` is paged with ``limit``/``offset`` (rename-aware);
+    ``total_available`` is the number of changed paths git reports.
+    """
 
     state = ctx.request_context.lifespan_context
+
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
 
     with state.lock:
         try:
@@ -2786,26 +2832,40 @@ async def git_changed_files(
                 runtime.root,
                 base=base,
                 head=head,
-                limit=limit,
+                limit=fetch_count,
                 timeout=state.git_timeout,
-                max_output_chars=state.git_max_output_chars,
             )
         except GitError as exc:
             return json_result({"error": str(exc), "project": runtime.name})
 
-    return json_result({"project": runtime.name, **result})
+    files = result["files"]
+    page = paginate(files, offset, limit)
+    return json_result({
+        "project": runtime.name,
+        "base": result["base"],
+        "head": result["head"],
+        **envelope(page, len(files), files=list(page.items)),
+    })
 
 
 @mcp.tool(structured_output=False)
 async def git_commit_summary(
     ctx: Context[AppContext],
     revision: str = "HEAD",
-    max_files: int = 100,
+    limit: int = 100,
+    offset: int = 0,
     project: str | None = None,
 ) -> str:
-    """Summarize a commit: author, date, message and per-file change statistics."""
+    """Summarize a commit: author, date, message and per-file change statistics.
+
+    ``files`` is paged with ``limit``/``offset``; ``total_available`` is the
+    number of files changed in the commit.
+    """
 
     state = ctx.request_context.lifespan_context
+
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
 
     with state.lock:
         try:
@@ -2817,25 +2877,47 @@ async def git_commit_summary(
                 gitops.commit_summary,
                 runtime.root,
                 revision=revision,
-                max_files=max_files,
+                max_files=fetch_count,
                 timeout=state.git_timeout,
-                max_output_chars=state.git_max_output_chars,
             )
         except GitError as exc:
             return json_result({"error": str(exc), "project": runtime.name})
 
-    return json_result({"project": runtime.name, **result})
+    files = result["files"]
+    page = paginate(files, offset, limit)
+    return json_result({
+        "project": runtime.name,
+        "commit": result["commit"],
+        "author": result["author"],
+        "email": result["email"],
+        "date": result["date"],
+        "subject": result["subject"],
+        "body": result["body"],
+        "files_changed": result["files_changed"],
+        "insertions": result["insertions"],
+        "deletions": result["deletions"],
+        **envelope(page, len(files), files=list(page.items)),
+    })
 
 
 @mcp.tool(structured_output=False)
 async def git_branch_context(
     ctx: Context[AppContext],
     limit: int = 20,
+    offset: int = 0,
     project: str | None = None,
 ) -> str:
-    """Show current branch, upstream tracking, all branches and recent commits."""
+    """Show current branch, upstream, ahead/behind, all branches and recent commits.
+
+    ``recent_commits`` is paged with ``limit``/``offset`` (newest first);
+    ``total_available`` is the number of commits returned by git.
+    ``branches`` is the complete local-branch list (not paged).
+    """
 
     state = ctx.request_context.lifespan_context
+
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
 
     with state.lock:
         try:
@@ -2846,14 +2928,23 @@ async def git_branch_context(
             result = await asyncio.to_thread(
                 gitops.branch_context,
                 runtime.root,
-                limit=limit,
+                limit=fetch_count,
                 timeout=state.git_timeout,
-                max_output_chars=state.git_max_output_chars,
             )
         except GitError as exc:
             return json_result({"error": str(exc), "project": runtime.name})
 
-    return json_result({"project": runtime.name, **result})
+    commits = result["recent_commits"]
+    page = paginate(commits, offset, limit)
+    return json_result({
+        "project": runtime.name,
+        "branch": result["branch"],
+        "upstream": result["upstream"],
+        "ahead": result["ahead"],
+        "behind": result["behind"],
+        "branches": result["branches"],
+        **envelope(page, len(commits), recent_commits=list(page.items)),
+    })
 
 
 @mcp.tool(structured_output=False)
@@ -2911,13 +3002,65 @@ async def _execution_call(state: AppContext, project: str | None, fn, **kwargs) 
                 fn,
                 runtime.root,
                 timeout=state.execution_timeout,
-                max_output_chars=state.execution_max_output_chars,
+                max_output_bytes=state.execution_max_output_bytes,
                 **kwargs,
             )
         except ExecutionError as exc:
             return json_result({"error": str(exc), "project": runtime.name})
 
     return json_result({"project": runtime.name, **result})
+
+
+async def _execution_call_paged(
+    state: AppContext,
+    project: str | None,
+    fn,
+    list_key: str,
+    limit: int,
+    offset: int,
+    total_key: str | None = None,
+    **kwargs,
+) -> str:
+    """Resolve the project, run a test/build tool and page its result list.
+
+    Unlike ``_execution_call`` (which returns the tool's full bounded payload),
+    this extracts the tool's flat result list (``list_key``), pages it with the
+    shared ``clamp``/``paginate``/``envelope`` helpers and returns the uniform
+    pagination envelope alongside the tool's other fields. ``total_key`` names
+    a result field holding the true item count (e.g. ``failure_count``); when
+    omitted, the returned list length is used as ``total_available``.
+    """
+    limit, offset = clamp(limit, offset)
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        name = runtime.name
+    try:
+        result = await asyncio.to_thread(
+            fn,
+            runtime.root,
+            timeout=state.execution_timeout,
+            max_output_bytes=state.execution_max_output_bytes,
+            **kwargs,
+        )
+    except ExecutionError as exc:
+        return json_result({"error": str(exc), "project": name})
+
+    items = result[list_key]
+    total_available = result[total_key] if total_key else len(items)
+    extras = {
+        key: value for key, value in result.items() if key not in (list_key, "count", "truncated")
+    }
+    page = paginate(items, offset, limit)
+    return json_result(
+        {
+            "project": name,
+            **extras,
+            **envelope(page, total_available, **{list_key: list(page.items)}),
+        }
+    )
 
 
 @mcp.tool(structured_output=False)
@@ -2974,19 +3117,29 @@ async def run_build(
 async def get_test_failures(
     ctx: Context[AppContext],
     file_path: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
     project: str | None = None,
 ) -> str:
     """Run the tests and return failing tests as structured entries.
 
-    Each failure carries the test name, source file and line where available,
-    the failure type and a bounded message/details. pytest failures come from
-    JUnit XML, go from ``go test -json``; cargo, jest, maven and gradle are
-    parsed from text output.
+    ``failures`` is paged with ``limit``/``offset``; ``total_available`` is the
+    total number of failures the runner reported (``failure_count``). Each
+    failure carries the test name, source file and line where available, the
+    failure type and a bounded message/details. pytest failures come from JUnit
+    XML, go from ``go test -json``; cargo, jest, maven and gradle are parsed
+    from text output.
     """
 
     state = ctx.request_context.lifespan_context
-    return await _execution_call(
-        state, project, execops.get_test_failures, file_path=file_path
+    return await _execution_call_paged(
+        state, project,
+        execops.get_test_failures,
+        list_key="failures",
+        limit=limit,
+        offset=offset,
+        total_key="failure_count",
+        file_path=file_path,
     )
 
 
@@ -2994,19 +3147,27 @@ async def get_test_failures(
 async def get_coverage(
     ctx: Context[AppContext],
     file_path: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
     project: str | None = None,
 ) -> str:
     """Run the Python test suite under coverage and report per-file coverage.
 
     Python (pytest) projects only; requires the ``coverage`` package in the
-    project's Python environment. ``file_path`` optionally scopes the test
-    run to one test file. Returns total and per-file line percentages plus
-    uncovered line ranges.
+    project's Python environment. ``file_path`` optionally scopes the test run
+    to one test file. ``files`` is paged with ``limit``/``offset``; the
+    aggregate ``total`` and per-file line percentages plus uncovered line
+    ranges are preserved.
     """
 
     state = ctx.request_context.lifespan_context
-    return await _execution_call(
-        state, project, execops.get_coverage, file_path=file_path
+    return await _execution_call_paged(
+        state, project,
+        execops.get_coverage,
+        list_key="files",
+        limit=limit,
+        offset=offset,
+        file_path=file_path,
     )
 
 
@@ -3028,6 +3189,47 @@ async def _filesystem_call(state: AppContext, project: str | None, fn, **kwargs)
     return json_result({"project": name, **result})
 
 
+async def _filesystem_call_paged(
+    state: AppContext,
+    project: str | None,
+    fn,
+    list_key: str,
+    limit: int,
+    offset: int,
+    **layer_kwargs,
+) -> str:
+    """Resolve the project, run a paged read-only filesystem tool.
+
+    Fetches up to ``offset + limit`` items from the backing tool (bounded by
+    the tool's own cap), pages the returned list (``list_key``) with the shared
+    ``clamp``/``paginate``/``envelope`` helpers and returns the uniform
+    pagination envelope alongside the tool's other fields.
+    """
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        name = runtime.name
+        root = runtime.root
+
+    try:
+        result = await asyncio.to_thread(fn, root, limit=fetch_count, **layer_kwargs)
+    except fstools.FilesystemError as exc:
+        return json_result({"error": str(exc), "project": name})
+
+    items = result[list_key]
+    extras = {
+        key: value for key, value in result.items() if key not in (list_key, "count", "truncated")
+    }
+    page = paginate(items, offset, limit)
+    return json_result(
+        {"project": name, **extras, **envelope(page, len(items), **{list_key: list(page.items)})}
+    )
+
+
 @mcp.tool(structured_output=False)
 async def list_directory(
     ctx: Context[AppContext],
@@ -3035,19 +3237,25 @@ async def list_directory(
     recursive: bool = False,
     max_depth: int = 3,
     limit: int = 500,
+    offset: int = 0,
     project: str | None = None,
 ) -> str:
-    """List directory contents, optionally recursive with a depth bound."""
+    """List directory contents, optionally recursive with a depth bound.
+
+    ``entries`` is paged with ``limit``/``offset``.
+    """
 
     state = ctx.request_context.lifespan_context
-    return await _filesystem_call(
+    return await _filesystem_call_paged(
         state,
         project,
         fstools.list_directory,
+        list_key="entries",
+        limit=limit,
+        offset=offset,
         path=path,
         recursive=recursive,
         max_depth=max_depth,
-        limit=limit,
     )
 
 
@@ -3062,7 +3270,6 @@ async def read_file(
     """Read a text file, optionally a 1-based inclusive line range."""
 
     state = ctx.request_context.lifespan_context
-    max_output_chars = state.filesystem_max_output_chars
     return await _filesystem_call(
         state,
         project,
@@ -3070,7 +3277,6 @@ async def read_file(
         path=path,
         start_line=start_line,
         end_line=end_line,
-        max_output_chars=max_output_chars,
     )
 
 
@@ -3083,13 +3289,11 @@ async def read_files(
     """Read several files in one request; each entry is {path, start_line?, end_line?}."""
 
     state = ctx.request_context.lifespan_context
-    max_output_chars = state.filesystem_max_output_chars
     return await _filesystem_call(
         state,
         project,
         fstools.read_files,
         files=files,
-        max_output_chars=max_output_chars,
     )
 
 
@@ -3110,22 +3314,32 @@ async def find_files(
     ctx: Context[AppContext],
     pattern: str,
     limit: int = 200,
+    offset: int = 0,
     project: str | None = None,
     all_projects: bool = False,
 ) -> str:
     """Find files matching a glob pattern, skipping excluded directories.
 
-    When ``all_projects=True`` the search runs against every loaded project
-    and ``files`` is the merged list (each entry carries a ``project`` field).
+    ``files`` is paged with ``limit``/``offset``. When ``all_projects=True``
+    the search runs against every loaded project and ``files`` is the merged
+    list (each entry carries a ``project`` field).
     """
 
     state = ctx.request_context.lifespan_context
 
     if not all_projects:
-        return await _filesystem_call(
-            state, project, fstools.find_files, pattern=pattern, limit=limit
+        return await _filesystem_call_paged(
+            state,
+            project,
+            fstools.find_files,
+            list_key="files",
+            limit=limit,
+            offset=offset,
+            pattern=pattern,
         )
 
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
     with state.lock:
         try:
             selected = _selected_runtimes(state, project, all_projects=True)
@@ -3134,26 +3348,24 @@ async def find_files(
         runs = [(runtime.name, runtime.root) for runtime in selected]
 
     files: list[dict[str, Any]] = []
-    truncated = False
-
     for name, root in runs:
         try:
             result = await asyncio.to_thread(
-                fstools.find_files, root, pattern=pattern, limit=limit
+                fstools.find_files, root, pattern=pattern, limit=fetch_count
             )
         except fstools.FilesystemError as exc:
             return json_result({"error": str(exc), "project": name})
-        truncated = truncated or result["truncated"]
         for entry in result["files"]:
             files.append({**entry, "project": name})
 
-    return json_result({
-        "all_projects": True,
-        "pattern": pattern,
-        "files": files,
-        "count": len(files),
-        "truncated": truncated,
-    })
+    page = paginate(files, offset, limit)
+    return json_result(
+        {
+            "all_projects": True,
+            "pattern": pattern,
+            **envelope(page, len(files), files=list(page.items)),
+        }
+    )
 
 
 @mcp.tool(structured_output=False)
@@ -3164,30 +3376,35 @@ async def search_text(
     case_sensitive: bool = False,
     path: str | None = None,
     limit: int = 100,
+    offset: int = 0,
     project: str | None = None,
     all_projects: bool = False,
 ) -> str:
     """Search file lines for a literal string or a validated regular expression.
 
-    When ``all_projects=True`` the search runs against every loaded project
-    and ``results`` is the merged list (each entry carries a ``project``
-    field).
+    ``results`` is paged with ``limit``/``offset``. When ``all_projects=True``
+    the search runs against every loaded project and ``results`` is the merged
+    list (each entry carries a ``project`` field).
     """
 
     state = ctx.request_context.lifespan_context
 
     if not all_projects:
-        return await _filesystem_call(
+        return await _filesystem_call_paged(
             state,
             project,
             fstools.search_text,
+            list_key="results",
+            limit=limit,
+            offset=offset,
             query=query,
             regex=regex,
             case_sensitive=case_sensitive,
             path=path,
-            limit=limit,
         )
 
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
     with state.lock:
         try:
             selected = _selected_runtimes(state, project, all_projects=True)
@@ -3196,8 +3413,6 @@ async def search_text(
         runs = [(runtime.name, runtime.root) for runtime in selected]
 
     results: list[dict[str, Any]] = []
-    truncated = False
-
     for name, root in runs:
         try:
             result = await asyncio.to_thread(
@@ -3207,22 +3422,22 @@ async def search_text(
                 regex=regex,
                 case_sensitive=case_sensitive,
                 path=path,
-                limit=limit,
+                limit=fetch_count,
             )
         except fstools.FilesystemError as exc:
             return json_result({"error": str(exc), "project": name})
-        truncated = truncated or result["truncated"]
         for entry in result["results"]:
             results.append({**entry, "project": name})
 
-    return json_result({
-        "all_projects": True,
-        "query": query,
-        "regex": regex,
-        "results": results,
-        "count": len(results),
-        "truncated": truncated,
-    })
+    page = paginate(results, offset, limit)
+    return json_result(
+        {
+            "all_projects": True,
+            "query": query,
+            "regex": regex,
+            **envelope(page, len(results), results=list(page.items)),
+        }
+    )
 
 
 @mcp.tool(structured_output=False)

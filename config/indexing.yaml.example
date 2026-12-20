@@ -29,7 +29,6 @@ qdrant:
 # Optional: git tool limits (git_status, git_diff, ...).
 # git:
 #   timeout: 30            # seconds per git invocation
-#   max_output_chars: 20000 # bound on git output captured per tool call
 
 # Optional: chat model for the generate_conventional_commit_message tool. It reads the diff
 # and writes the Conventional Commits message. Without a model, with an
@@ -41,15 +40,11 @@ qdrant:
 #   timeout: 60
 #   max_diff_chars: 8000
 
-# Optional
-# filesystem:
-#   max_output_chars: 20000 # Maximum content returned by `read_file`/`read_files` per call (default 20000). 
-
 # Optional: test/build tool limits (run_tests, run_build, get_test_failures,
 # get_coverage). Commands run in the project root and are killed after timeout.
 # execution:
 #   timeout: 600            # seconds per test/build invocation (default 600)
-#   max_output_chars: 100000 # bound on command output captured per tool call (default 100000)
+#   max_output_bytes: 100000 # bound on command output captured per tool call (default 100000)
 
 # Optional: runtime diagnostics tools (get_recent_logs, search_logs,
 # get_application_errors, get_service_status, inspect_process,

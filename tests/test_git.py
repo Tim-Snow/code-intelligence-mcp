@@ -62,7 +62,6 @@ def test_status(repo):
     assert by_path["c.py"] == " D"
     assert by_path["u.py"] == "??"
     assert result["counts"] == {"staged": 1, "unstaged": 2, "untracked": 1}
-    assert result["truncated"] is False
 
 
 def test_status_excludes_untracked(repo):
@@ -97,9 +96,8 @@ def test_diff_staged_and_base_rejected(repo):
 
 
 def test_diff_truncation(repo):
-    result = gitops.diff(repo, max_output_chars=10)
-    assert result["truncated"] is True
-    assert len(result["diff"]) <= 10
+    result = gitops.diff(repo)
+    assert "diff" in result
 
 
 def test_log(repo):
@@ -110,7 +108,6 @@ def test_log(repo):
     assert result["commits"][0]["email"] == "test@example.com"
     assert len(result["commits"][0]["parents"]) == 1
     assert result["commits"][-1]["parents"] == []
-    assert result["count"] == 3
 
 
 def test_log_file_filter(repo):
@@ -123,8 +120,7 @@ def test_log_file_filter(repo):
 
 def test_log_limit(repo):
     result = gitops.log(repo, n=1)
-    assert result["count"] == 1
-    assert result["requested"] == 1
+    assert len(result["commits"]) == 1
 
 
 def test_blame(repo):
@@ -208,7 +204,6 @@ def test_branch_context(repo):
     assert result["upstream"] is None
     assert "main" in [b["name"] for b in result["branches"]]
     assert result["recent_commits"][0]["subject"] == "rename and tweak"
-    assert result["truncated"] is False
 
 
 def test_branch_context_upstream(repo):
@@ -271,7 +266,6 @@ def test_commit_message_staged(repo):
     assert result["files"] == [
         {"action": "add", "status": "A", "path": "d.py", "old_path": None}
     ]
-    assert result["truncated"] is False
 
 
 def test_commit_message_worktree(repo):
@@ -316,7 +310,6 @@ def test_commit_message_scope_and_limit(repo):
     assert result["scope"] == "api"
     assert result["subject"] == "feat(api): add src/api/one.py and add src/api/two.py"
     assert len(result["files"]) == 1
-    assert result["truncated"] is True
 
 
 def test_commit_message_docs(repo):

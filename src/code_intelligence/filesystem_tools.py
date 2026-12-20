@@ -15,7 +15,7 @@ from pathlib import Path
 
 from code_intelligence.discovery import EXCLUDED_DIRS, MAX_FILE_SIZE
 
-DEFAULT_MAX_OUTPUT_CHARS = 20000
+DEFAULT_MAX_OUTPUT_BYTES = 20000
 MAX_SCAN_FILES = 2000
 
 _BINARY_PROBE_SIZE = 8192
@@ -176,7 +176,7 @@ def read_file(
     path: str,
     start_line: int | None = None,
     end_line: int | None = None,
-    max_output_chars: int = DEFAULT_MAX_OUTPUT_CHARS,
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> dict:
     """Read a text file, optionally a 1-based inclusive line range."""
     target = resolve_within_root(root, path)
@@ -227,9 +227,9 @@ def read_file(
         end = min(end_line, total_lines)
 
     content = "\n".join(lines[start - 1 : end])
-    truncated = len(content) > max_output_chars
+    truncated = len(content) > max_output_bytes
     if truncated:
-        content = content[:max_output_chars]
+        content = content[:max_output_bytes]
 
     return {
         "path": rel,
@@ -244,7 +244,7 @@ def read_file(
 def read_files(
     root: Path,
     files: list,
-    max_output_chars: int = DEFAULT_MAX_OUTPUT_CHARS,
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> dict:
     """Read several files; each entry is ``{path, start_line?, end_line?}``.
 
@@ -254,7 +254,7 @@ def read_files(
     if not isinstance(files, list) or not files:
         raise FilesystemError("files must be a non-empty list.")
 
-    budget = max(1, int(max_output_chars))
+    budget = max(1, int(max_output_bytes))
     results: list[dict] = []
     truncated = False
 
@@ -272,7 +272,7 @@ def read_files(
                 path,
                 start_line=spec.get("start_line"),
                 end_line=spec.get("end_line"),
-                max_output_chars=budget,
+                max_output_bytes=budget,
             )
         except FilesystemError as exc:
             results.append({"path": path, "error": str(exc)})

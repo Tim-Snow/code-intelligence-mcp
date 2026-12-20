@@ -118,7 +118,6 @@ def draft(
     timeout: float = DEFAULT_TIMEOUT,
     git_timeout: int = gitops.DEFAULT_TIMEOUT,
     max_diff_chars: int = DEFAULT_MAX_DIFF_CHARS,
-    max_output_chars: int = gitops.DEFAULT_MAX_OUTPUT_CHARS,
     client: httpx.Client | None = None,
 ) -> dict:
     """Draft a Conventional Commits message from a changeset.
@@ -138,7 +137,6 @@ def draft(
         staged=staged,
         base=base,
         timeout=git_timeout,
-        max_output_chars=max_output_chars,
     )
     if model is None:
         return {**heuristic, "model": None, "fallback_reason": "no model configured"}
@@ -149,12 +147,12 @@ def draft(
             staged=staged,
             base=base,
             timeout=git_timeout,
-            max_output_chars=max_diff_chars,
         )
+        diff_text = diff_info["diff"][:max_diff_chars]
         reply = ask(
             base_url,
             model,
-            build_prompt(heuristic["files"], diff_info["diff"]),
+            build_prompt(heuristic["files"], diff_text),
             timeout=timeout,
             client=client,
         )
