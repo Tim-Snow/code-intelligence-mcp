@@ -525,6 +525,28 @@ class LexicalStore:
             )
         }
 
+    def files_with_legacy_symbol_ids(self, project: str) -> set[str]:
+        """Files whose chunks carry ids from before the readable id scheme.
+
+        The current scheme derives ``symbol_id`` from the file's relative
+        path (``<relative_path>:<line>:<column>`` for code chunks,
+        ``<relative_path>:<start_line>:<end_line>`` for doc/config chunks),
+        so a legacy 64-hex digest id fails this prefix check. Both stores
+        agree on legacy ids, so divergence cannot detect them; reconciliation
+        re-indexes the reported files to emit the current ids.
+        """
+        with self._lock:
+            rows = self.fetchall(
+                "SELECT file_path, symbol_id FROM code_chunks_fts "
+                "WHERE project = ?",
+                (project,),
+            )
+        return {
+            row["file_path"]
+            for row in rows
+            if not row["symbol_id"].startswith(row["file_path"] + ":")
+        }
+
     def entry_point_symbols(self, project: str, limit: int = 50) -> list[dict]:
         """Defined symbols that no call edge in the project targets.
 

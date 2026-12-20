@@ -142,6 +142,8 @@ Every chunk has a `symbol_id` that identifies it within its file. It is a short,
 
 The locator is unique within a file: the column separates several symbols that sit on one line, and the end line separates repeated headings or keys that share a start line. Per-file uniqueness is a hard requirement — a chunk's Qdrant point ID is derived from its `symbol_id`, so two chunks with the same `symbol_id` in one file would collide on upsert and one would be lost.
 
+Because every current id starts with the file's own relative path, indexes written before the locator scheme existed can be detected by prefix alone. Reconciliation treats those files (legacy 64-hex digest ids) as stale and re-indexes them, so both stores converge on the readable ids that `get_file_structure`, `find_symbol`, `data_flow` and `get_symbol` exchange.
+
 The goal is to return useful code units rather than arbitrary fixed-size text fragments.
 
 ## Embeddings

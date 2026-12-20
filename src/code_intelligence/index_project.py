@@ -163,6 +163,7 @@ def print_report(project_name, report):
     print(f"Changed/new/interrupted files: {len(report.stale)}")
     print(f"Orphaned files: {len(report.orphaned)}")
     print(f"Files where Qdrant and SQLite differ: {len(report.diverged)}")
+    print(f"Files with legacy symbol ids: {len(report.legacy_ids)}")
 
 if __name__ == "__main__":
     main()

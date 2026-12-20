@@ -127,6 +127,46 @@ def test_edit_reverted_offline_is_reindexed(env):
     assert indexed_sources(env) == ["def alpha(): pass"]
 
 
+def test_legacy_symbol_ids_are_detected_and_reindexed(env):
+    # Simulate an index written before the readable id scheme: both stores
+    # agree on 64-hex digests, so divergence cannot detect them, yet the ids
+    # no longer match the current derivation.
+    reconcile(env)
+    legacy = "a" * 64
+    env.lexical.connection.execute(
+        "UPDATE code_chunks_fts SET symbol_id = ? "
+        "WHERE project = ? AND file_path = ?",
+        (legacy, PROJECT, "a.py"),
+    )
+    env.vector.files["a.py"] = [("a.py", legacy, "def alpha(): pass")]
+
+    report = check_project(
+        PROJECT, env.root, env.index_path, env.vector, env.lexical,
+        frozenset(),
+    )[0]
+    assert report.legacy_ids == {"a.py"}
+    assert not report.consistent
+
+    reconcile(env)
+
+    # The documented get_file_structure -> data_flow/get_symbol workflow:
+    # ids emitted from the store resolve by exact match.
+    ids = sorted(symbol_id for _, symbol_id, _ in env.lexical.file_records(PROJECT))
+    assert ids == ["a.py:1:1"]
+    row = env.lexical.fetchone(
+        "SELECT symbol_name FROM code_chunks_fts "
+        "WHERE project = ? AND symbol_id = ?",
+        (PROJECT, "a.py:1:1"),
+    )
+    assert row["symbol_name"] == "alpha"
+    assert is_consistent(env)
+
+    # Repaired files are not re-indexed again on the next pass.
+    env.embedder.files.clear()
+    reconcile(env)
+    assert env.embedder.files == []
+
+
 def test_interrupted_update_is_repaired(env):
     reconcile(env)
     (env.root / "a.py").write_text("def omega(): pass\n")

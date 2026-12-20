@@ -111,3 +111,16 @@ def test_doc_config_symbol_ids_are_unique():
         assert len(set(ids)) == len(ids), ids
         for chunk in chunks:
             assert chunk.symbol_id == f"{rel}:{chunk.start_line}:{chunk.end_line}"
+
+
+def test_derived_ids_are_prefix_scoped_to_their_file():
+    # The get_file_structure -> data_flow/get_symbol workflow and the
+    # reconciliation migration both rely on the derivation invariant: every
+    # id produced by the current scheme starts with ``<file_path>:``. Legacy
+    # 64-hex digests fail this prefix check and get re-indexed.
+    code = _code("src/app.py", "def run():\n    return 1\n", "python")
+    docs = _doc("README.md", "# Title\nbody text\n", "markdown")
+    assert code and docs
+    for chunk in code + docs:
+        assert chunk.symbol_id.startswith(chunk.file_path + ":"), chunk.symbol_id
+        _assert_readable(chunk.file_path, chunk.symbol_id)
