@@ -355,7 +355,28 @@ def test_hotspots_ranks_by_incoming_calls(graph_store):
     assert result["granularity"] == "symbol"
     assert result["hotspots"][0]["symbol_name"] == "base"
     assert result["hotspots"][0]["incoming_calls"] == 2
-    assert result["count"] == 7  # every symbol has at least one incoming edge
+    assert result["count"] == 7  # every defined symbol has at least one incoming edge
+
+
+def test_hotspots_excludes_builtins_and_undefined_targets(graph_store):
+    # util.py gains call/reference edges to names that are never defined in
+    # the project (builtins and library targets). They must not be ranked.
+    graph_store.replace_file_edges(
+        PROJECT,
+        "util.py",
+        [
+            EdgeStub("util.py", 2, "base", "call", "helper"),
+            EdgeStub("util.py", 3, "len", "call", "helper"),
+            EdgeStub("util.py", 4, "print", "call", "helper"),
+            EdgeStub("util.py", 5, "get", "reference", "helper"),
+        ],
+        [],
+    )
+    result = nav.hotspots(graph_store, PROJECT, limit=100)
+    names = {h["symbol_name"] for h in result["hotspots"]}
+    assert {"len", "print", "get"}.isdisjoint(names)
+    assert "base" in names and "helper" in names
+    assert result["count"] == 7
 
 
 def test_call_cycles_finds_strongly_connected_sets(graph_store):

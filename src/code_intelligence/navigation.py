@@ -383,9 +383,10 @@ def entry_points(store: LexicalStore, project: str, limit: int = 50) -> dict:
 def hotspots(store: LexicalStore, project: str, limit: int = 20) -> dict:
     """Most-referenced symbols, by incoming call and reference edges.
 
-    Answers "where does the code lean on": the names most of the project's
-    edges point at. Symbol-level where the index carries definitions;
-    file-level otherwise. Returns ``{"granularity", "count", "hotspots"}``.
+    Answers "where does the code lean on": the project-defined names most of
+    the project's edges point at. Builtins and library targets (names with no
+    local definition) are excluded. Symbol-level where the index carries
+    definitions; file-level otherwise. Returns ``{"granularity", "count", "hotspots"}``.
     """
 
     limit = max(1, min(limit, 1000))

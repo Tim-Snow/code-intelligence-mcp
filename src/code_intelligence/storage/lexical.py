@@ -587,16 +587,24 @@ class LexicalStore:
         return [dict(row) for row in rows][:limit]
 
     def symbol_fan_in(self, project: str, limit: int = 20) -> list[dict]:
-        """Symbols with the most incoming call/reference edges."""
+        """Symbols with the most incoming call/reference edges.
+
+        Only names defined in the project are ranked; edge targets without a
+        local definition (builtins like ``len``/``print``, library calls) are
+        excluded so the ranking reflects project symbols.
+        """
         limit = max(1, min(limit, 1000))
         rows = self.fetchall(
-            "SELECT dst_name, "
-            "    SUM(CASE WHEN edge_type = 'call' THEN 1 ELSE 0 END) AS calls, "
-            "    SUM(CASE WHEN edge_type = 'reference' THEN 1 ELSE 0 END) AS refs "
-            "FROM symbol_edges WHERE project = ? "
-            "GROUP BY dst_name "
-            "ORDER BY calls DESC, refs DESC, dst_name",
-            (project,),
+            "SELECT e.dst_name AS dst_name, "
+            "    SUM(CASE WHEN e.edge_type = 'call' THEN 1 ELSE 0 END) AS calls, "
+            "    SUM(CASE WHEN e.edge_type = 'reference' THEN 1 ELSE 0 END) AS refs "
+            "FROM symbol_edges e "
+            "JOIN (SELECT DISTINCT symbol_name FROM code_chunks_fts WHERE project = ?) d "
+            "    ON d.symbol_name = e.dst_name "
+            "WHERE e.project = ? "
+            "GROUP BY e.dst_name "
+            "ORDER BY calls DESC, refs DESC, e.dst_name",
+            (project, project),
         )
         return [
             {

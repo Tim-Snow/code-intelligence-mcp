@@ -342,9 +342,10 @@ def hotspots(
 ) -> str:
     """List the most-referenced symbols in the project.
 
-    Ranks symbols by their incoming call and reference edges: the names the
-    codebase leans on most. Falls back to file-level edge involvement when
-    the index carries no symbol attribution.
+    Ranks project-defined symbols by their incoming call and reference edges:
+    the names the codebase leans on most. Builtins and library targets with no
+    local definition are excluded. Falls back to file-level edge involvement
+    when the index carries no symbol attribution.
     """
     state = ctx.request_context.lifespan_context
 
