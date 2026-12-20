@@ -1,0 +1,301 @@
+"""filesystem MCP tool handlers."""
+from __future__ import annotations
+
+from code_intelligence.server import Any, AppContext, Context, _filesystem_call, _filesystem_call_paged, _project_error_payload, _selected_runtimes, asyncio, clamp, envelope, fstools, json_result, paginate
+from code_intelligence.tools._shared import register
+@register
+async def list_directory(
+    ctx: Context[AppContext],
+    path: str = ".",
+    recursive: bool = False,
+    max_depth: int = 3,
+    limit: int = 500,
+    offset: int = 0,
+    project: str | None = None,
+) -> str:
+    """List directory contents, optionally recursive with a depth bound.
+
+    ``entries`` is paged with ``limit``/``offset``.
+    """
+
+    state = ctx.request_context.lifespan_context
+    return await _filesystem_call_paged(
+        state,
+        project,
+        fstools.list_directory,
+        list_key="entries",
+        limit=limit,
+        offset=offset,
+        path=path,
+        recursive=recursive,
+        max_depth=max_depth,
+    )
+
+
+@register
+async def read_file(
+    ctx: Context[AppContext],
+    path: str,
+    start_line: int | None = None,
+    end_line: int | None = None,
+    project: str | None = None,
+) -> str:
+    """Read a text file, optionally a 1-based inclusive line range."""
+
+    state = ctx.request_context.lifespan_context
+    return await _filesystem_call(
+        state,
+        project,
+        fstools.read_file,
+        path=path,
+        start_line=start_line,
+        end_line=end_line,
+    )
+
+
+@register
+async def read_files(
+    ctx: Context[AppContext],
+    files: list,
+    project: str | None = None,
+) -> str:
+    """Read several files in one request; each entry is {path, start_line?, end_line?}."""
+
+    state = ctx.request_context.lifespan_context
+    return await _filesystem_call(
+        state,
+        project,
+        fstools.read_files,
+        files=files,
+    )
+
+
+@register
+async def get_file_info(
+    ctx: Context[AppContext],
+    path: str,
+    project: str | None = None,
+) -> str:
+    """Size, type, timestamps and word/line/character counts for a file."""
+
+    state = ctx.request_context.lifespan_context
+    return await _filesystem_call(state, project, fstools.get_file_info, path=path)
+
+
+@register
+async def find_files(
+    ctx: Context[AppContext],
+    pattern: str,
+    limit: int = 200,
+    offset: int = 0,
+    project: str | None = None,
+    all_projects: bool = False,
+) -> str:
+    """Find files matching a glob pattern, skipping excluded directories.
+
+    ``files`` is paged with ``limit``/``offset``. When ``all_projects=True``
+    the search runs against every loaded project and ``files`` is the merged
+    list (each entry carries a ``project`` field).
+    """
+
+    state = ctx.request_context.lifespan_context
+
+    if not all_projects:
+        return await _filesystem_call_paged(
+            state,
+            project,
+            fstools.find_files,
+            list_key="files",
+            limit=limit,
+            offset=offset,
+            pattern=pattern,
+        )
+
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
+    with state.lock:
+        try:
+            selected = _selected_runtimes(state, project, all_projects=True)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        runs = [(runtime.name, runtime.root) for runtime in selected]
+
+    files: list[dict[str, Any]] = []
+    for name, root in runs:
+        try:
+            result = await asyncio.to_thread(
+                fstools.find_files, root, pattern=pattern, limit=fetch_count
+            )
+        except fstools.FilesystemError as exc:
+            return json_result({"error": str(exc), "project": name})
+        for entry in result["files"]:
+            files.append({**entry, "project": name})
+
+    page = paginate(files, offset, limit)
+    return json_result(
+        {
+            "all_projects": True,
+            "pattern": pattern,
+            **envelope(page, len(files), files=list(page.items)),
+        }
+    )
+
+
+@register
+async def search_text(
+    ctx: Context[AppContext],
+    query: str,
+    regex: bool = False,
+    case_sensitive: bool = False,
+    path: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+    project: str | None = None,
+    all_projects: bool = False,
+) -> str:
+    """Search file lines for a literal string or a validated regular expression.
+
+    ``results`` is paged with ``limit``/``offset``. When ``all_projects=True``
+    the search runs against every loaded project and ``results`` is the merged
+    list (each entry carries a ``project`` field).
+    """
+
+    state = ctx.request_context.lifespan_context
+
+    if not all_projects:
+        return await _filesystem_call_paged(
+            state,
+            project,
+            fstools.search_text,
+            list_key="results",
+            limit=limit,
+            offset=offset,
+            query=query,
+            regex=regex,
+            case_sensitive=case_sensitive,
+            path=path,
+        )
+
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
+    with state.lock:
+        try:
+            selected = _selected_runtimes(state, project, all_projects=True)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        runs = [(runtime.name, runtime.root) for runtime in selected]
+
+    results: list[dict[str, Any]] = []
+    for name, root in runs:
+        try:
+            result = await asyncio.to_thread(
+                fstools.search_text,
+                root,
+                query=query,
+                regex=regex,
+                case_sensitive=case_sensitive,
+                path=path,
+                limit=fetch_count,
+            )
+        except fstools.FilesystemError as exc:
+            return json_result({"error": str(exc), "project": name})
+        for entry in result["results"]:
+            results.append({**entry, "project": name})
+
+    page = paginate(results, offset, limit)
+    return json_result(
+        {
+            "all_projects": True,
+            "query": query,
+            "regex": regex,
+            **envelope(page, len(results), results=list(page.items)),
+        }
+    )
+
+
+@register
+async def get_directory_tree(
+    ctx: Context[AppContext],
+    path: str = ".",
+    max_depth: int = 3,
+    max_entries: int = 500,
+    project: str | None = None,
+    all_projects: bool = False,
+) -> str:
+    """A bounded nested directory tree, skipping excluded directories.
+
+    When ``all_projects=True`` the tree is built for every loaded project and
+    returned as a ``projects`` list (each entry carries the project name and
+    its own tree).
+    """
+
+    state = ctx.request_context.lifespan_context
+
+    if not all_projects:
+        return await _filesystem_call(
+            state,
+            project,
+            fstools.get_directory_tree,
+            path=path,
+            max_depth=max_depth,
+            max_entries=max_entries,
+        )
+
+    with state.lock:
+        try:
+            selected = _selected_runtimes(state, project, all_projects=True)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        runs = [(runtime.name, runtime.root) for runtime in selected]
+
+    projects: list[dict[str, Any]] = []
+
+    for name, root in runs:
+        try:
+            result = await asyncio.to_thread(
+                fstools.get_directory_tree,
+                root,
+                path=path,
+                max_depth=max_depth,
+                max_entries=max_entries,
+            )
+        except fstools.FilesystemError as exc:
+            return json_result({"error": str(exc), "project": name})
+        projects.append({**result, "project": name})
+
+    return json_result({
+        "all_projects": True,
+        "path": path,
+        "projects": projects,
+        "count": len(projects),
+    })
+
+
+@register
+async def file_exists(
+    ctx: Context[AppContext],
+    path: str,
+    project: str | None = None,
+) -> str:
+    """Check whether a path exists inside the project root."""
+
+    state = ctx.request_context.lifespan_context
+    return await _filesystem_call(state, project, fstools.file_exists, path=path)
+
+
+@register
+async def get_project_roots(
+    ctx: Context[AppContext],
+) -> str:
+    """List configured projects with their source roots and load state."""
+
+    state = ctx.request_context.lifespan_context
+
+    with state.lock:
+        configured = {
+            name: dict(config or {}) for name, config in state.configured_projects.items()
+        }
+        loaded = set(state.projects)
+
+    roots = fstools.project_roots(configured, loaded)
+    return json_result({"project_count": len(roots), "projects": roots})

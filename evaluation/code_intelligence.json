@@ -165,7 +165,7 @@
     "query": "Which MCP tool returns the full source of a symbol?",
     "expected": [
       {
-        "file": "src/code_intelligence/server.py",
+        "file": "src/code_intelligence/tools/search.py",
         "symbol": "get_symbol"
       }
     ]
@@ -174,7 +174,7 @@
     "query": "How can a caller check whether an index is healthy?",
     "expected": [
       {
-        "file": "src/code_intelligence/server.py",
+        "file": "src/code_intelligence/tools/diagnostics.py",
         "symbol": "index_status"
       }
     ]

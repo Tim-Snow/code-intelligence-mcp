@@ -1,0 +1,384 @@
+"""diagnostics MCP tool handlers."""
+from __future__ import annotations
+
+from code_intelligence.server import Any, AppContext, Context, DiagnosticsError, PackageNotFoundError, _execution_call, _execution_call_paged, _project_error_payload, clamp, diagops, envelope, execops, json_result, load_index_metadata, os, package_version, paginate, platform, resolve_project, time
+from code_intelligence.tools._shared import register
+@register
+def index_status(
+    ctx: Context[AppContext],
+    project: str | None = None,
+) -> str:
+    """Report enabled projects, vector counts, lexical counts and index metadata."""
+
+    state = ctx.request_context.lifespan_context
+
+    output = []
+
+    with state.lock:
+        if project:
+            try:
+                selected = [resolve_project(state, project)]
+            except ValueError as exc:
+                return json_result(_project_error_payload(exc))
+        else:
+            selected = list(state.projects.values())
+
+        for runtime in selected:
+            with runtime.index_lock:
+                metadata = load_index_metadata(runtime.index_path)
+                vector_count = runtime.vector_store.count()
+                lexical_count = runtime.lexical_store.count(runtime.name)
+                edge_count = runtime.lexical_store.edge_count(runtime.name)
+                unsynced_files = sum(
+                    1
+                    for digest in runtime.lexical_store.file_states(
+                        runtime.name
+                    ).values()
+                    if not digest
+                )
+            with runtime.metrics_lock:
+                metrics = {
+                    "last_indexed_at": runtime.last_indexed_at,
+                    "last_error": runtime.last_error,
+                    "indexed_files_total": runtime.indexed_files_total,
+                    "indexed_chunks_total": runtime.indexed_chunks_total,
+                    "failed_files_total": runtime.failed_files_total,
+                    "state": runtime.index_state,
+                    "done": runtime.index_done,
+                    "total": runtime.index_total,
+                    "error": runtime.index_error,
+                }
+            watcher_status = (
+                state.watcher.status(runtime.name) if state.watcher else None
+            )
+            degraded = (
+                vector_count != lexical_count
+                or unsynced_files > 0
+                or metrics["state"] == "error"
+                or metrics["last_error"] is not None
+                or bool(watcher_status and watcher_status["retrying_files"])
+            )
+
+            output.append({
+                "project": runtime.name,
+                "root": str(runtime.root),
+                "index_path": str(runtime.index_path),
+                "vector_count": vector_count,
+                "lexical_count": lexical_count,
+                "edge_count": edge_count,
+                "counts_match": vector_count == lexical_count,
+                "unsynced_files": unsynced_files,
+                "health": "degraded" if degraded else "healthy",
+                "metadata": metadata,
+                "indexing": metrics,
+                "watcher": watcher_status,
+            })
+
+    return json_result({
+        "project_count": len(output),
+        "watcher": state.watcher.status() if state.watcher else None,
+        "projects": output,
+    })
+
+
+@register
+def get_service_status(
+    ctx: Context[AppContext],
+    include_dependencies: bool = True,
+) -> str:
+    """Report service identity and uptime, per-project index state, and reachability of Ollama and Qdrant."""
+
+    state = ctx.request_context.lifespan_context
+
+    with state.lock:
+        projects = []
+        for name, runtime in state.projects.items():
+            with runtime.metrics_lock:
+                info = {
+                    "name": name,
+                    "index_state": runtime.index_state,
+                    "index_done": runtime.index_done,
+                    "index_total": runtime.index_total,
+                    "last_indexed_at": runtime.last_indexed_at,
+                    "last_error": runtime.last_error,
+                    "failed_files_total": runtime.failed_files_total,
+                }
+            info["watcher"] = (
+                state.watcher.status(name) if state.watcher else None
+            )
+            projects.append(info)
+
+    try:
+        version = package_version("code-intelligence")
+    except PackageNotFoundError:
+        version = "unknown"
+
+    result: dict[str, Any] = {
+        "service": {
+            "name": "local-code-intelligence",
+            "version": version,
+            "python_version": platform.python_version(),
+            "pid": os.getpid(),
+            "started_at": state.service_started_at or None,
+            "uptime_seconds": (
+                round(time.time() - state.service_started_wall, 1)
+                if state.service_started_wall
+                else None
+            ),
+        },
+        "project_count": len(projects),
+        "projects": projects,
+    }
+    if include_dependencies:
+        result["dependencies"] = diagops.dependency_status(
+            state.embedder.base_url, state.qdrant_url
+        )
+    return json_result(result)
+
+
+@register
+def get_recent_logs(
+    ctx: Context[AppContext],
+    limit: int = 100,
+    offset: int = 0,
+    level: str | None = None,
+    logger: str | None = None,
+    since_minutes: float | None = None,
+) -> str:
+    """Return captured server log entries (oldest to newest), paged.
+
+    ``offset``/``limit`` page from the start of the filtered list;
+    ``total_available`` is the exact number of matched entries.
+    """
+
+    state = ctx.request_context.lifespan_context
+    buffer = state.log_buffer
+    if buffer is None:
+        return json_result({"error": "Log buffer is not initialised."})
+    limit, offset = clamp(limit, offset)
+    try:
+        matched = diagops.filter_entries(
+            buffer.entries(),
+            level=level,
+            logger=logger,
+            since_minutes=since_minutes,
+        )
+    except DiagnosticsError as exc:
+        return json_result({"error": str(exc)})
+    page = paginate(matched, offset, limit)
+    return json_result({
+        **envelope(
+            page, len(matched),
+            entries=[diagops.entry_to_dict(entry) for entry in page.items],
+        ),
+    })
+
+
+@register
+def search_logs(
+    ctx: Context[AppContext],
+    query: str,
+    regex: bool = False,
+    case_sensitive: bool = False,
+    level: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+) -> str:
+    """Search captured server log messages, paged from the start of the matches."""
+
+    state = ctx.request_context.lifespan_context
+    buffer = state.log_buffer
+    if buffer is None:
+        return json_result({"error": "Log buffer is not initialised."})
+    limit, offset = clamp(limit, offset)
+    try:
+        matched = diagops.filter_entries(
+            buffer.entries(),
+            level=level,
+            query=str(query),
+            regex=regex,
+            case_sensitive=case_sensitive,
+        )
+    except DiagnosticsError as exc:
+        return json_result({"error": str(exc)})
+    page = paginate(matched, offset, limit)
+    return json_result({
+        **envelope(
+            page, len(matched),
+            entries=[diagops.entry_to_dict(entry) for entry in page.items],
+        ),
+    })
+
+
+@register
+def get_application_errors(
+    ctx: Context[AppContext],
+    limit: int = 50,
+    offset: int = 0,
+    include_warnings: bool = False,
+    since_minutes: float | None = None,
+) -> str:
+    """Return ERROR-level log entries (optionally WARNING+), grouped and paged.
+
+    Duplicate messages are grouped and counted; ``errors`` is the paged list
+    (newest first) and ``total_available`` is the exact number of matches.
+    """
+
+    state = ctx.request_context.lifespan_context
+    buffer = state.log_buffer
+    if buffer is None:
+        return json_result({"error": "Log buffer is not initialised."})
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
+    try:
+        result = diagops.application_errors(
+            buffer.entries(),
+            include_warnings=include_warnings,
+            since_minutes=since_minutes,
+            limit=fetch_count,
+        )
+    except DiagnosticsError as exc:
+        return json_result({"error": str(exc)})
+    errors = result["errors"]
+    page = paginate(errors, offset, limit)
+    return json_result({
+        "include_warnings": include_warnings,
+        "groups": result["groups"],
+        **envelope(page, result["count"], errors=list(page.items)),
+    })
+
+
+@register
+def inspect_process(ctx: Context[AppContext]) -> str:
+    """Return process statistics for the server process: memory, threads, open file descriptors and CPU time."""
+
+    try:
+        return json_result(diagops.process_info())
+    except DiagnosticsError as exc:
+        return json_result({"error": str(exc)})
+
+
+@register
+def get_system_resources(ctx: Context[AppContext]) -> str:
+    """Return system memory, load and CPU statistics, and disk usage for each project's index directory."""
+
+    state = ctx.request_context.lifespan_context
+    with state.lock:
+        index_dirs = [
+            str(runtime.index_path)
+            for runtime in state.projects.values()
+        ]
+    try:
+        return json_result(
+            diagops.system_resources(index_dirs=index_dirs)
+        )
+    except DiagnosticsError as exc:
+        return json_result({"error": str(exc)})
+
+
+@register
+async def run_tests(
+    ctx: Context[AppContext],
+    file_path: str | None = None,
+    project: str | None = None,
+) -> str:
+    """Run the project's test suite, optionally scoped to one test file.
+
+    Detects the runner from the project root (Cargo.toml, go.mod, Python
+    project files, package.json, pom.xml or build.gradle) and returns the
+    exit code, pass/fail status, duration and full stdout/stderr. The
+    command runs in the project root and is killed on timeout.
+    """
+
+    state = ctx.request_context.lifespan_context
+    return await _execution_call(
+        state, project, execops.run_tests, file_path=file_path
+    )
+
+
+@register
+async def run_test_for_file(
+    ctx: Context[AppContext],
+    file_path: str,
+    project: str | None = None,
+) -> str:
+    """Run only the tests for one test file (path relative to the project root)."""
+
+    state = ctx.request_context.lifespan_context
+    return await _execution_call(
+        state, project, execops.run_tests, file_path=file_path
+    )
+
+
+@register
+async def run_build(
+    ctx: Context[AppContext],
+    project: str | None = None,
+) -> str:
+    """Compile/build the project without running its tests.
+
+    Uses the detected runner (cargo check, go build, compileall, npm run
+    build, mvn compile or gradle assemble) and reports exit status plus
+    full compiler output.
+    """
+
+    state = ctx.request_context.lifespan_context
+    return await _execution_call(state, project, execops.run_build)
+
+
+@register
+async def get_test_failures(
+    ctx: Context[AppContext],
+    file_path: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+    project: str | None = None,
+) -> str:
+    """Run the tests and return failing tests as structured entries.
+
+    ``failures`` is paged with ``limit``/``offset``; ``total_available`` is the
+    total number of failures the runner reported (``failure_count``). Each
+    failure carries the test name, source file and line where available, the
+    failure type and a bounded message/details. pytest failures come from JUnit
+    XML, go from ``go test -json``; cargo, jest, maven and gradle are parsed
+    from text output.
+    """
+
+    state = ctx.request_context.lifespan_context
+    return await _execution_call_paged(
+        state, project,
+        execops.get_test_failures,
+        list_key="failures",
+        limit=limit,
+        offset=offset,
+        total_key="failure_count",
+        file_path=file_path,
+    )
+
+
+@register
+async def get_coverage(
+    ctx: Context[AppContext],
+    file_path: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+    project: str | None = None,
+) -> str:
+    """Run the Python test suite under coverage and report per-file coverage.
+
+    Python (pytest) projects only; requires the ``coverage`` package in the
+    project's Python environment. ``file_path`` optionally scopes the test run
+    to one test file. ``files`` is paged with ``limit``/``offset``; the
+    aggregate ``total`` and per-file line percentages plus uncovered line
+    ranges are preserved.
+    """
+
+    state = ctx.request_context.lifespan_context
+    return await _execution_call_paged(
+        state, project,
+        execops.get_coverage,
+        list_key="files",
+        limit=limit,
+        offset=offset,
+        file_path=file_path,
+    )

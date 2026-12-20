@@ -1,0 +1,368 @@
+"""git MCP tool handlers."""
+from __future__ import annotations
+
+from code_intelligence.server import AppContext, Context, GitError, _project_error_payload, asyncio, clamp, commitmsg, envelope, gitops, json_result, paginate, resolve_project
+from code_intelligence.tools._shared import register
+@register
+async def git_status(
+    ctx: Context[AppContext],
+    limit: int = 200,
+    offset: int = 0,
+    untracked: bool = True,
+    project: str | None = None,
+) -> str:
+    """Show working-tree status: branch, upstream tracking and changed files.
+
+    ``files`` is paged with ``limit``/``offset``; ``total_available`` is the
+    number of changed files the working tree reports.
+    """
+
+    state = ctx.request_context.lifespan_context
+
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        try:
+            result = await asyncio.to_thread(
+                gitops.status,
+                runtime.root,
+                untracked=untracked,
+                limit=fetch_count,
+                timeout=state.git_timeout,
+            )
+        except GitError as exc:
+            return json_result({"error": str(exc), "project": runtime.name})
+
+    files = result["files"]
+    page = paginate(files, offset, limit)
+    return json_result({
+        "project": runtime.name,
+        "branch": result["branch"],
+        "upstream": result["upstream"],
+        "ahead": result["ahead"],
+        "behind": result["behind"],
+        "counts": result["counts"],
+        **envelope(page, len(files), files=list(page.items)),
+    })
+
+
+@register
+async def git_diff(
+    ctx: Context[AppContext],
+    file_path: str | None = None,
+    staged: bool = False,
+    base: str | None = None,
+    project: str | None = None,
+) -> str:
+    """Show a unified diff of the worktree, the index, or against a revision."""
+
+    state = ctx.request_context.lifespan_context
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        try:
+            result = await asyncio.to_thread(
+                gitops.diff,
+                runtime.root,
+                file_path=file_path,
+                staged=staged,
+                base=base,
+                timeout=state.git_timeout,
+            )
+        except GitError as exc:
+            return json_result({"error": str(exc), "project": runtime.name})
+
+    return json_result({"project": runtime.name, **result})
+
+
+@register
+async def git_log(
+    ctx: Context[AppContext],
+    limit: int = 20,
+    offset: int = 0,
+    file_path: str | None = None,
+    since: str | None = None,
+    project: str | None = None,
+) -> str:
+    """List recent commits, optionally restricted to one file path, paged.
+
+    ``commits`` is paged with ``limit``/``offset`` (newest first);
+    ``total_available`` is the number of commits returned by git.
+    """
+
+    state = ctx.request_context.lifespan_context
+
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        try:
+            result = await asyncio.to_thread(
+                gitops.log,
+                runtime.root,
+                n=fetch_count,
+                file_path=file_path,
+                since=since,
+                timeout=state.git_timeout,
+            )
+        except GitError as exc:
+            return json_result({"error": str(exc), "project": runtime.name})
+
+    commits = result["commits"]
+    page = paginate(commits, offset, limit)
+    return json_result({
+        "project": runtime.name,
+        **envelope(page, len(commits), commits=list(page.items)),
+    })
+
+
+@register
+async def git_blame(
+    ctx: Context[AppContext],
+    file_path: str,
+    revision: str = "HEAD",
+    start_line: int | None = None,
+    end_line: int | None = None,
+    limit: int = 200,
+    offset: int = 0,
+    project: str | None = None,
+) -> str:
+    """Show per-line commit attribution for a file, collapsed into runs, paged.
+
+    ``runs`` is paged with ``limit``/``offset``; ``total_available`` is the
+    number of blame runs returned for the line range.
+    """
+
+    state = ctx.request_context.lifespan_context
+
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        try:
+            result = await asyncio.to_thread(
+                gitops.blame,
+                runtime.root,
+                file_path=file_path,
+                revision=revision,
+                start_line=start_line,
+                end_line=end_line,
+                limit=fetch_count,
+                timeout=state.git_timeout,
+            )
+        except GitError as exc:
+            return json_result({"error": str(exc), "project": runtime.name})
+
+    runs = result["runs"]
+    page = paginate(runs, offset, limit)
+    return json_result({
+        "project": runtime.name,
+        "path": result["path"],
+        "revision": result["revision"],
+        **envelope(page, len(runs), runs=list(page.items)),
+    })
+
+
+@register
+async def git_changed_files(
+    ctx: Context[AppContext],
+    base: str,
+    head: str | None = None,
+    limit: int = 500,
+    offset: int = 0,
+    project: str | None = None,
+) -> str:
+    """List files changed between two revisions, or a revision and the worktree.
+
+    ``files`` is paged with ``limit``/``offset`` (rename-aware);
+    ``total_available`` is the number of changed paths git reports.
+    """
+
+    state = ctx.request_context.lifespan_context
+
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        try:
+            result = await asyncio.to_thread(
+                gitops.changed_files,
+                runtime.root,
+                base=base,
+                head=head,
+                limit=fetch_count,
+                timeout=state.git_timeout,
+            )
+        except GitError as exc:
+            return json_result({"error": str(exc), "project": runtime.name})
+
+    files = result["files"]
+    page = paginate(files, offset, limit)
+    return json_result({
+        "project": runtime.name,
+        "base": result["base"],
+        "head": result["head"],
+        **envelope(page, len(files), files=list(page.items)),
+    })
+
+
+@register
+async def git_commit_summary(
+    ctx: Context[AppContext],
+    revision: str = "HEAD",
+    limit: int = 100,
+    offset: int = 0,
+    project: str | None = None,
+) -> str:
+    """Summarize a commit: author, date, message and per-file change statistics.
+
+    ``files`` is paged with ``limit``/``offset``; ``total_available`` is the
+    number of files changed in the commit.
+    """
+
+    state = ctx.request_context.lifespan_context
+
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        try:
+            result = await asyncio.to_thread(
+                gitops.commit_summary,
+                runtime.root,
+                revision=revision,
+                max_files=fetch_count,
+                timeout=state.git_timeout,
+            )
+        except GitError as exc:
+            return json_result({"error": str(exc), "project": runtime.name})
+
+    files = result["files"]
+    page = paginate(files, offset, limit)
+    return json_result({
+        "project": runtime.name,
+        "commit": result["commit"],
+        "author": result["author"],
+        "email": result["email"],
+        "date": result["date"],
+        "subject": result["subject"],
+        "body": result["body"],
+        "files_changed": result["files_changed"],
+        "insertions": result["insertions"],
+        "deletions": result["deletions"],
+        **envelope(page, len(files), files=list(page.items)),
+    })
+
+
+@register
+async def git_branch_context(
+    ctx: Context[AppContext],
+    limit: int = 20,
+    offset: int = 0,
+    project: str | None = None,
+) -> str:
+    """Show current branch, upstream, ahead/behind, all branches and recent commits.
+
+    ``recent_commits`` is paged with ``limit``/``offset`` (newest first);
+    ``total_available`` is the number of commits returned by git.
+    ``branches`` is the complete local-branch list (not paged).
+    """
+
+    state = ctx.request_context.lifespan_context
+
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        try:
+            result = await asyncio.to_thread(
+                gitops.branch_context,
+                runtime.root,
+                limit=fetch_count,
+                timeout=state.git_timeout,
+            )
+        except GitError as exc:
+            return json_result({"error": str(exc), "project": runtime.name})
+
+    commits = result["recent_commits"]
+    page = paginate(commits, offset, limit)
+    return json_result({
+        "project": runtime.name,
+        "branch": result["branch"],
+        "upstream": result["upstream"],
+        "ahead": result["ahead"],
+        "behind": result["behind"],
+        "branches": result["branches"],
+        **envelope(page, len(commits), recent_commits=list(page.items)),
+    })
+
+
+@register
+async def generate_conventional_commit_message(
+    ctx: Context[AppContext],
+    staged: bool = True,
+    base: str | None = None,
+    project: str | None = None,
+) -> str:
+    """Draft a Conventional Commits message from the pending changes.
+
+    Asks the Ollama chat model configured under ``commit_message:`` in
+    ``indexing.yaml`` to read the diff and write the message; when no
+    model is configured, the model is unreachable, or its reply fails
+    validation, falls back to a deterministic heuristic over the
+    changeset (type from what changed, scope from the common directory,
+    description from the per-file actions). ``fallback_reason`` is null
+    when the model drafted the message. Summarizes staged changes by
+    default; pass staged=False for the worktree or base for a revision.
+    Nothing is committed.
+    """
+    state = ctx.request_context.lifespan_context
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        try:
+            result = await asyncio.to_thread(
+                commitmsg.draft,
+                runtime.root,
+                staged=staged,
+                base=base,
+                model=state.commit_message_model,
+                base_url=state.commit_message_base_url,
+                timeout=state.commit_message_timeout,
+                max_diff_chars=state.commit_message_max_diff_chars,
+                git_timeout=state.git_timeout,
+            )
+        except GitError as exc:
+            return json_result({"error": str(exc), "project": runtime.name})
+
+    return json_result({"project": runtime.name, **result})
