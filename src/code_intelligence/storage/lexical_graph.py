@@ -104,6 +104,7 @@ class LexicalGraphQueries:
                             edge.edge_type,
                             # getattr keeps plain-stub edges (tests) working.
                             getattr(edge, "src_symbol", None),
+                            getattr(edge, "receiver", None),
                         )
                         for edge in edges
                     ]
@@ -114,8 +115,8 @@ class LexicalGraphQueries:
                         """
                         INSERT INTO symbol_edges (
                             project, src_file, src_line, dst_name, edge_type,
-                            src_symbol
-                        ) VALUES (?, ?, ?, ?, ?, ?)
+                            src_symbol, receiver
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?)
                         """,
                         list(dict.fromkeys(rows)),
                     )
@@ -368,6 +369,20 @@ class LexicalGraphQueries:
             (project,),
         )
         return [(row[0], row[1], row[2]) for row in rows]
+
+    def self_call_receivers(self, project: str, name: str) -> list:
+        """Distinct receivers of self-named call edges (``dst_name`` = ``name``
+        attributed to ``name`` itself). ``None`` marks a bare call; rows may
+        predate the receiver column. Used to tell recursion from library-method
+        collisions in cycle detection.
+        """
+        rows = self.fetchall(
+            "SELECT DISTINCT receiver FROM symbol_edges "
+            "WHERE project = ? AND edge_type = 'call' "
+            "AND dst_name = ? AND src_symbol = ?",
+            (project, name, name),
+        )
+        return [row[0] for row in rows]
 
     def symbol_definition_files(self, project: str) -> list[tuple[str, str]]:
         """Distinct (symbol name, defining file) pairs for code chunks.

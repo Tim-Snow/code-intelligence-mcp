@@ -101,9 +101,23 @@ class LexicalStore(LexicalGraphQueries):
                 dst_name TEXT NOT NULL,
                 edge_type TEXT NOT NULL,
                 src_symbol TEXT,
+                receiver TEXT,
                 PRIMARY KEY (project, src_file, src_line, dst_name, edge_type)
             )
         """)
+
+        # Migration: databases created before the receiver column gain it
+        # here; existing rows keep NULL (treated as an unresolved receiver).
+        columns = {
+            row[1]
+            for row in self.connection.execute(
+                "PRAGMA table_info(symbol_edges)"
+            )
+        }
+        if "receiver" not in columns:
+            self.connection.execute(
+                "ALTER TABLE symbol_edges ADD COLUMN receiver TEXT"
+            )
 
         self.connection.execute("""
             CREATE INDEX IF NOT EXISTS idx_symbol_edges_name

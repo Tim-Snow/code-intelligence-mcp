@@ -84,6 +84,77 @@ def test_python_calls_are_attributed_to_enclosing_function():
     assert by_callee["helper"].src_symbol == "main"
 
 
+def test_self_named_calls_record_receiver():
+    src = (
+        b"class A:\n"
+        b"    def fetchall(self):\n"
+        b"        return self.fetchall()\n"
+        b"\n"
+        b"    def recurse(self):\n"
+        b"        return recurse()\n"
+        b"\n"
+        b"    def run(self, cursor):\n"
+        b"        return cursor.fetchall()\n"
+    )
+    edges, _ = extract_edges(src, "python", "file")
+    calls = {
+        e.dst_name: e
+        for e in edges
+        if e.edge_type == "call" and e.src_symbol == e.dst_name
+    }
+    # `self.fetchall()` inside `fetchall`: receiver recorded.
+    assert calls["fetchall"].receiver == "self"
+    # Bare `recurse()` inside `recurse`: no receiver.
+    assert calls["recurse"].receiver is None
+    # `cursor.fetchall()` inside `run` is not self-named: no receiver stored,
+    # and the edge is attributed to `run`.
+    cursor_call = [
+        e for e in edges
+        if e.edge_type == "call" and e.dst_name == "fetchall"
+        and e.src_symbol == "run"
+    ]
+    assert cursor_call and cursor_call[0].receiver is None
+
+
+def test_symbol_edges_receiver_column_migration(tmp_path):
+    import sqlite3
+
+    db_path = tmp_path / "legacy.db"
+    legacy = sqlite3.connect(db_path)
+    legacy.execute(
+        """
+        CREATE TABLE symbol_edges (
+            project TEXT NOT NULL,
+            src_file TEXT NOT NULL,
+            src_line INTEGER NOT NULL,
+            dst_name TEXT NOT NULL,
+            edge_type TEXT NOT NULL,
+            src_symbol TEXT,
+            PRIMARY KEY (project, src_file, src_line, dst_name, edge_type)
+        )
+        """
+    )
+    legacy.execute(
+        "INSERT INTO symbol_edges VALUES (?, ?, ?, ?, ?, ?)",
+        ("p", "a.py", 2, "fetchall", "call", "fetchall"),
+    )
+    legacy.commit()
+    legacy.close()
+
+    store = LexicalStore(db_path)
+    try:
+        # Legacy rows read as an unresolved (NULL) receiver; new writes populate it.
+        assert store.self_call_receivers("p", "fetchall") == [None]
+        store.replace_file_edges(
+            "p", "a.py",
+            [EdgeStub("a.py", 2, "fetchall", "call", symbol="fetchall", receiver="cursor")],
+            [],
+        )
+        assert store.self_call_receivers("p", "fetchall") == ["cursor"]
+    finally:
+        store.close()
+
+
 def test_python_calls_at_module_level_have_no_symbol():
     edges, _ = extract_edges(
         b"def f():\n"
@@ -242,12 +313,13 @@ def store(tmp_path):
 
 
 class EdgeStub:
-    def __init__(self, file, line, name, kind, symbol=None):
+    def __init__(self, file, line, name, kind, symbol=None, receiver=None):
         self.src_file = file
         self.src_line = line
         self.dst_name = name
         self.edge_type = kind
         self.src_symbol = symbol
+        self.receiver = receiver
 
 
 class ImportStub:

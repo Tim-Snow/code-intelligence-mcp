@@ -11,12 +11,13 @@ PROJECT = "navigation-project"
 
 
 class EdgeStub:
-    def __init__(self, file, line, name, kind, symbol=None):
+    def __init__(self, file, line, name, kind, symbol=None, receiver=None):
         self.src_file = file
         self.src_line = line
         self.dst_name = name
         self.edge_type = kind
         self.src_symbol = symbol
+        self.receiver = receiver
 
 
 class ImportStub:
@@ -503,6 +504,38 @@ def test_call_cycles_ignores_same_name_delegation(tmp_path):
     result = nav.call_cycles(db, PROJECT)
     assert result["granularity"] == "symbol"
     assert result["cycles"] == []
+    db.close()
+
+
+def test_call_cycles_drops_external_receiver_self_calls(tmp_path):
+    # `fetchall` in m.py calls `cursor.fetchall()` on an external receiver:
+    # a same-named library method, not recursion, so the one-element cycle
+    # is dropped.
+    db = LexicalStore(tmp_path / "lexical.db")
+    db.replace_file_edges(
+        PROJECT, "m.py",
+        [EdgeStub("m.py", 2, "fetchall", "call", symbol="fetchall", receiver="cursor")],
+        [],
+    )
+    db.replace_file(PROJECT, "m.py", [_chunk("m.py", "fetchall", "method", 1, 3)])
+    result = nav.call_cycles(db, PROJECT)
+    assert result["granularity"] == "symbol"
+    assert result["cycles"] == []
+    db.close()
+
+
+def test_call_cycles_keeps_self_and_bare_recursion(tmp_path):
+    # `recur` calling `self.recur()` is true recursion and is kept; a bare
+    # self-named call in a second method of the same name is kept too.
+    db = LexicalStore(tmp_path / "lexical.db")
+    db.replace_file_edges(
+        PROJECT, "m.py",
+        [EdgeStub("m.py", 2, "recur", "call", symbol="recur", receiver="self")],
+        [],
+    )
+    db.replace_file(PROJECT, "m.py", [_chunk("m.py", "recur", "method", 1, 3)])
+    result = nav.call_cycles(db, PROJECT)
+    assert result["cycles"] == [["recur"]]
     db.close()
 
 

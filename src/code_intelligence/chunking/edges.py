@@ -35,6 +35,10 @@ class Edge:
     # Nearest enclosing named definition (function, method, class, ...),
     # or None for module-level sites.
     src_symbol: str | None = None
+    # For self-named calls (callee name equals the enclosing symbol), the
+    # receiver expression text (e.g. "self", "cursor"); None for bare calls
+    # and for calls whose name differs from the enclosing symbol.
+    receiver: str | None = None
 
 
 @dataclass(frozen=True)
@@ -119,6 +123,13 @@ def _split_path(text: str, sep: str) -> tuple[str, str]:
     if idx <= 0:
         return "", text
     return text[:idx], text[idx + len(sep):]
+
+
+def _receiver_prefix(callee_text: str, name: str) -> str:
+    """Receiver text of a dotted self-named call (``self.fetch`` -> ``self``)."""
+    prefix = callee_text[: max(0, len(callee_text) - len(name))]
+    stripped = prefix.rstrip(".:")
+    return stripped or prefix
 
 
 @dataclass(frozen=True)
@@ -530,16 +541,28 @@ def extract_edges(
 
     for node in call_nodes:
         name = _callee_name(node, name_types, spec.callee_node)
-        if name:
-            edges.append(
-                Edge(
-                    src_file,
-                    node.start_point.row + 1,
-                    name,
-                    "call",
-                    _enclosing_symbol(node, canonical),
-                )
+        if not name:
+            continue
+        src_symbol = _enclosing_symbol(node, canonical)
+        receiver = None
+        if name == src_symbol:
+            # Self-named call: record the receiver so cycle detection can
+            # tell ``self.name()`` recursion from ``cursor.name()``
+            # collisions with a same-named library method.
+            callee = spec.callee_node(node)
+            callee_text = callee.text.decode() if callee is not None else ""
+            if callee_text and callee_text != name:
+                receiver = _receiver_prefix(callee_text, name)
+        edges.append(
+            Edge(
+                src_file,
+                node.start_point.row + 1,
+                name,
+                "call",
+                src_symbol,
+                receiver,
             )
+        )
 
     for node in import_nodes:
         for path, name in spec.import_edges(node):

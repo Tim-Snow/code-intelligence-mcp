@@ -520,14 +520,14 @@ def call_cycles(store: LexicalStore, project: str, limit: int = 20) -> dict:
     dropped, and a same-name edge is treated as self-recursion only when the
     name is not defined elsewhere (a same-named symbol in another module --
     e.g. an MCP tool delegating to the query of the same name -- is not
-    recursion). Edges to names with no local definition (builtins, library
-    targets) are sinks and cannot close a cycle. Multi-member components are
-    reported with their members sorted; a symbol calling itself is a
-    one-element cycle. Caveat: one-element cycles on common method names
-    (``clear``, ``fetchall``, ``close``, ``__init__``) are frequently
-    name-attribution collisions with same-named library methods (e.g.
-    ``cursor.fetchall()`` inside ``fetchall``) rather than true recursion;
-    treat them as candidates to verify in the source. Falls back to file-level
+    recursion). One-element cycles are additionally checked against call-site
+    receivers: a self-named call through an external receiver (e.g.
+    ``cursor.fetchall()`` inside ``fetchall``) is treated as a library-method
+    collision and dropped, while bare calls and ``self``/``this``/``cls``
+    receivers count as recursion. Edges to names with no local definition
+    (builtins, library targets) are sinks and cannot close a cycle.
+    Multi-member components are reported with their members sorted; a symbol
+    calling itself is a one-element cycle. Falls back to file-level
     cycles when the index carries no attributed edges. Returns
     ``{"granularity", "count", "truncated", "cycles"}``.
     """
@@ -584,6 +584,24 @@ def call_cycles(store: LexicalStore, project: str, limit: int = 20) -> dict:
         if len(component) > 1
         or (len(component) == 1 and component[0] in adj.get(component[0], ()))
     ]
+
+    # One-element cycles are the common case for same-named library-method
+    # collisions (``cursor.fetchall()`` inside ``fetchall``). Drop them when
+    # every self-named call site goes through an external receiver; bare
+    # calls and self/this/cls receivers count as true recursion.
+    if granularity == "symbol":
+        self_receivers = {"self", "this", "cls"}
+        kept = []
+        for cycle in cycles:
+            if len(cycle) == 1:
+                receivers = store.self_call_receivers(project, cycle[0])
+                if receivers and all(
+                    r is not None and r not in self_receivers for r in receivers
+                ):
+                    continue
+            kept.append(cycle)
+        cycles = kept
+
     cycles.sort(key=lambda c: (len(c), c[0]))
 
     return {

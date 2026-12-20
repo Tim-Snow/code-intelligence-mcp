@@ -425,10 +425,11 @@ def call_cycles(
     cycle. Call edges are attributed by name: an edge is only counted when
     the callee name resolves to a single definition, so same-named symbols in
     different files (name collisions) and same-name cross-module delegation
-    do not fabricate cycles. Caveat: one-element cycles on common method names
-    (``clear``, ``fetchall``, ``close``, ``__init__``) are often attribution
-    collisions with same-named library methods, not true recursion — verify
-    in the source before acting. Falls back to file-level cycles when the
+    do not fabricate cycles. One-element cycles are additionally checked
+    against call-site receivers: a self-named call through an external
+    receiver (``cursor.fetchall()`` inside ``fetchall``) is treated as a
+    library-method collision and dropped, while bare calls and self/this/cls
+    receivers count as recursion. Falls back to file-level cycles when the
     index carries no symbol attribution.
     """
     state = ctx.request_context.lifespan_context
