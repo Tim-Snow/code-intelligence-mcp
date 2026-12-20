@@ -7,6 +7,7 @@ from pathlib import Path
 
 from code_intelligence.chunking.ast import CodeChunk
 from code_intelligence.chunking.docs import DOC_CHUNK_KINDS
+from code_intelligence.discovery import ALL_LANGUAGES
 
 STOPWORDS = {
     "a", "an", "and", "are", "as", "at", "be", "by",
@@ -32,20 +33,59 @@ def normalize_identifiers(text: str) -> str:
 def _import_path_variants(file_path: str) -> list[str]:
     """Import path forms that may point at an indexed file.
 
-    ``src/app.py`` may be imported as ``src/app.py``, ``src/app`` or, when
-    imported relatively, simply ``app``. This is a heuristic: several files
-    may match, so callers must treat matches as candidates and report the
-    basis of the match.
+    A file path with a known extension (``src/pkg/app.py``) may be imported
+    as ``src/pkg/app.py``, ``src/pkg/app``, ``pkg.app`` or, when imported
+    relatively, simply ``app``. A dotted target with no extension
+    (``pkg.app``) is a module path, not a file name: it matches its exact
+    path and its final segment, never a truncated parent, so files importing
+    the parent package are not reported for the submodule. This is a
+    heuristic: several files may match, so callers must treat matches as
+    candidates and report the basis of the match.
     """
     parts = file_path.replace("\\", "/")
     base = parts.rsplit("/", 1)[-1]
     variants = [parts]
-    if "." in base:
+    if "." not in base:
+        return variants
+    if "/" in parts:
         stem = parts.rsplit(".", 1)[0]
         variants.append(stem)
+        segments = stem.split("/")
+        variants.extend(".".join(segments[i:]) for i in range(len(segments)))
         if base != parts:
             variants.append(base.rsplit(".", 1)[0])
+    elif "." + base.rsplit(".", 1)[-1] in ALL_LANGUAGES:
+        # Bare file name with a known extension: module form without it.
+        variants.append(base.rsplit(".", 1)[0])
+    else:
+        # Dotted module path with no file extension: final segment only.
+        variants.append(base.rsplit(".", 1)[1])
     return list(dict.fromkeys(variants))
+
+
+def _parent_import_forms(file_path: str) -> tuple[list[str], str]:
+    """(import_path forms, import_name) for ``from <parent> import <name>``.
+
+    A module can be bound through ``from <parent> import <name>`` where the
+    parent is a dotted contiguous slice of the file's module path minus its
+    last segment. Returns the candidate parent import paths and the bound
+    final-segment name; empty parents when the target has no segments to
+    pair (a bare name or single-segment stem).
+    """
+    parts = file_path.replace("\\", "/")
+    base = parts.rsplit("/", 1)[-1]
+    if "." not in base:
+        return [], ""
+    if "/" in parts:
+        segments = parts.rsplit(".", 1)[0].split("/")
+    else:
+        segments = parts.split(".")
+    if len(segments) < 2:
+        return [], ""
+    parents = [
+        ".".join(segments[i : len(segments) - 1]) for i in range(len(segments) - 1)
+    ]
+    return list(dict.fromkeys(parents)), segments[-1]
 
 
 #: Version of the edge extraction persisted per file in ``edge_state``.
@@ -724,15 +764,32 @@ class LexicalStore:
     def files_importing(
         self, project: str, file_path: str, limit: int = 100
     ) -> list[dict]:
-        """Files whose import paths may point at ``file_path`` (heuristic)."""
+        """Files whose import paths may point at ``file_path`` (heuristic).
+
+        Matching covers dotted module forms of the file (``pkg.mod`` for
+        ``src/pkg/mod.py``) via exact comparison, plus ``from <parent> import
+        <name>`` bindings paired on the final segment, so a parent-package
+        import only counts when it binds the module's own name. Parent forms
+        are never matched on their own.
+        """
         variants = _import_path_variants(file_path)
-        placeholders = ", ".join("?" for _ in variants)
+        parents, final = _parent_import_forms(file_path)
+        conditions = [
+            f"import_path IN ({', '.join('?' for _ in variants)})"
+        ]
+        parameters: list = [project, *variants]
+        if parents:
+            conditions.append(
+                f"(import_path IN ({', '.join('?' for _ in parents)}) "
+                "AND import_name = ?)"
+            )
+            parameters.extend([*parents, final])
         rows = self.fetchall(
             "SELECT DISTINCT src_file, import_path, import_name "
             "FROM symbol_imports "
-            f"WHERE project = ? AND import_path IN ({placeholders}) "
+            f"WHERE project = ? AND ({' OR '.join(conditions)}) "
             "ORDER BY src_file, import_path",
-            [project, *variants],
+            parameters,
         )
         return [dict(row) for row in rows][:limit]
 

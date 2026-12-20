@@ -26,6 +26,7 @@ directly. All of these are read-only; they never mutate the index.
 
 from __future__ import annotations
 
+from code_intelligence.chunking.docs import DOC_CHUNK_KINDS
 from code_intelligence.storage.lexical import LexicalStore
 
 #: Default ceiling on returned rows. Kept high enough for large symbols but
@@ -75,8 +76,11 @@ def importers(
 ) -> list[dict]:
     """Files whose import records point at the module ``target``.
 
-    ``target`` may be a relative file path (``src/app.py``) or a bare module
-    name (``app``). Each row:
+    ``target`` may be a relative file path (``src/pkg/app.py``), a dotted
+    module path (``pkg.app``) or a bare module name (``app``). Dotted targets
+    match their exact path, their final segment and ``from <parent> import
+    <name>`` bindings that bind the module's own name; a parent-package
+    import that does not bind it is not reported. Each row:
     ``{"src_file", "import_path", "import_name"}``.
     """
     return store.files_importing(project, target, limit=limit)
@@ -271,6 +275,7 @@ def impact(
     symbol_name: str,
     max_depth: int = 3,
     limit: int = DEFAULT_LIMIT,
+    symbol_id: str | None = None,
 ) -> dict:
     """Follow incoming call edges to ``symbol_name``: its transitive dependents.
 
@@ -279,11 +284,44 @@ def impact(
     level of caller, and returns every symbol reached, with the depth of
     first visit and the files where it is defined. Stops early on cycles or
     when no new caller symbols are reachable.
-    Returns ``{"symbol_name", "max_depth", "count", "truncated", "nodes"}``.
+
+    Call edges are attributed by name, so a name defined in several files
+    merges all its same-named symbols; the result carries ``ambiguous`` (true
+    when more than one code definition shares the name). ``symbol_id`` anchors
+    the query to one indexed definition: the name is resolved from the id and
+    the result carries ``symbol_id`` and the definition's ``file_path``. The
+    walk itself remains name-based, so ``ambiguous`` can still be true.
+    Returns ``{"symbol_name", "max_depth", "count", "truncated",
+    "ambiguous", "nodes"}``, or ``{"error", "symbol_id"}`` when the id is
+    unknown.
     """
 
     max_depth = max(1, min(int(max_depth), 10))
     limit = max(1, min(limit, 1000))
+
+    seed_file = None
+    if symbol_id:
+        row = store.fetchone(
+            "SELECT symbol_name, file_path FROM code_chunks_fts "
+            "WHERE project = ? AND symbol_id = ? LIMIT 1",
+            (project, symbol_id),
+        )
+        if row is None:
+            return {"error": f"Symbol not found: {symbol_id}", "symbol_id": symbol_id}
+        symbol_name = row["symbol_name"]
+        seed_file = row["file_path"]
+
+    placeholders = ", ".join("?" for _ in DOC_CHUNK_KINDS)
+    definition_files = [
+        row[0]
+        for row in store.fetchall(
+            "SELECT DISTINCT file_path FROM code_chunks_fts "
+            "WHERE project = ? AND symbol_name = ? "
+            f"AND symbol_kind NOT IN ({placeholders})",
+            (project, symbol_name, *sorted(DOC_CHUNK_KINDS)),
+        )
+    ]
+    ambiguous = len(definition_files) > 1
 
     nodes: list[dict] = []
     seen = {symbol_name}
@@ -326,13 +364,18 @@ def impact(
         if truncated:
             break
 
-    return {
+    result = {
         "symbol_name": symbol_name,
         "max_depth": max_depth,
         "count": len(nodes),
         "truncated": truncated,
+        "ambiguous": ambiguous,
         "nodes": nodes,
     }
+    if symbol_id:
+        result["symbol_id"] = symbol_id
+        result["file_path"] = seed_file
+    return result
 
 
 def entry_points(store: LexicalStore, project: str, limit: int = 50) -> dict:

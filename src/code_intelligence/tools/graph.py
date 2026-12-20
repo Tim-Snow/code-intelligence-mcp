@@ -438,6 +438,7 @@ def impact(
     limit: int = 200,
     offset: int = 0,
     all_projects: bool = False,
+    symbol_id: str | None = None,
 ) -> str:
     """Find the symbols whose behavior could change if ``symbol_name`` changes.
 
@@ -445,6 +446,13 @@ def impact(
     ``max_depth`` hops (1 to 10) and returns every symbol reached, with the
     depth of first visit and the files where it is defined. The opposite
     direction of :func:`trace_symbol`: "who uses this, transitively".
+
+    Call edges are attributed by name, so a name defined in several files
+    merges its same-named symbols; ``ambiguous`` is true when more than one
+    code definition shares the name. Pass ``symbol_id`` (from
+    :func:`find_symbol` or :func:`search_code`) to anchor the query to one
+    indexed definition: the name is resolved from the id and the result
+    carries ``symbol_id`` and the definition's ``file_path``.
 
     When ``all_projects=True`` the trace runs against every loaded project
     and ``nodes`` is the merged list (each node carries a ``project`` field).
@@ -459,7 +467,10 @@ def impact(
 
     nodes: list[dict[str, Any]] = []
     truncated = False
+    ambiguous = False
+    resolution: dict[str, Any] = {}
     first_runtime: ProjectRuntime | None = None
+    resolution_error: dict[str, Any] | None = None
 
     with state.lock:
         try:
@@ -476,26 +487,49 @@ def impact(
                 symbol_name,
                 max_depth=max_depth,
                 limit=fetch_count,
+                symbol_id=symbol_id,
             )
+            if "error" in result:
+                resolution_error = result
+                continue
+            resolution_error = None
             truncated = truncated or result["truncated"]
+            ambiguous = ambiguous or result["ambiguous"]
+            if symbol_id and not resolution:
+                resolution = {
+                    "symbol_id": result["symbol_id"],
+                    "file_path": result["file_path"],
+                }
             for node in result["nodes"]:
                 if all_projects:
                     node = {**node, "project": runtime.name}
                 nodes.append(node)
 
+    if resolution_error is not None and not nodes:
+        return json_result({
+            "project": first_runtime.name if not all_projects else None,
+            "symbol_name": symbol_name,
+            **resolution_error,
+        })
+
     page = paginate(nodes, offset, limit)
     total_available = None if truncated else len(nodes)
 
+    payload = {
+        "symbol_name": symbol_name,
+        "ambiguous": ambiguous,
+        **resolution,
+    }
     if all_projects:
         return json_result({
             "all_projects": True,
-            "symbol_name": symbol_name,
+            **payload,
             **envelope(page, total_available, nodes=list(page.items)),
         })
 
     return json_result({
         "project": first_runtime.name,
-        "symbol_name": symbol_name,
+        **payload,
         **envelope(page, total_available, nodes=list(page.items)),
     })
 
@@ -766,9 +800,12 @@ def importers(
 ) -> str:
     """Find the files that *import* the module ``target``.
 
-    ``target`` may be a relative file path (``src/app.py``) or a bare module
-    name (``app``). Each result row carries the importing file plus the
-    import path and name as recorded.
+    ``target`` may be a relative file path (``src/pkg/app.py``), a dotted
+    module path (``pkg.app``) or a bare module name (``app``). Dotted targets
+    match their exact path, their final segment and ``from <parent> import
+    <name>`` bindings that bind the module's own name, so importers of a
+    parent package are not over-reported. Each result row carries the
+    importing file plus the import path and name as recorded.
     """
     state = ctx.request_context.lifespan_context
 

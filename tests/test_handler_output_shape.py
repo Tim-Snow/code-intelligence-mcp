@@ -337,7 +337,7 @@ def test_trace_symbol_envelope_unknown_total(monkeypatch):
 def test_impact_envelope(monkeypatch):
     nodes = [{"symbol_name": f"s{i}", "depth": 1, "definition": []} for i in range(6)]
     monkeypatch.setattr(
-        server.nav, "impact", lambda *a, **k: {"nodes": nodes, "truncated": False}
+        server.nav, "impact", lambda *a, **k: {"nodes": nodes, "truncated": False, "ambiguous": False}
     )
     payload = _payload(server.impact, "main", _make_ctx(), limit=3, offset=0)
     _assert_envelope_fields(payload)
@@ -345,6 +345,43 @@ def test_impact_envelope(monkeypatch):
     assert payload["total_available"] == 6
     assert payload["truncated"] is True
     assert payload["nodes"] == nodes[:3]
+    assert payload["ambiguous"] is False
+
+
+def test_impact_symbol_id_resolution_passthrough(monkeypatch):
+    nodes = [{"symbol_name": "run", "depth": 1, "files": ["caller.py"]}]
+    monkeypatch.setattr(
+        server.nav,
+        "impact",
+        lambda *a, **k: {
+            "nodes": nodes,
+            "truncated": False,
+            "ambiguous": True,
+            "symbol_id": k["symbol_id"],
+            "file_path": "one.py",
+        },
+    )
+    payload = _payload(
+        server.impact, "main", _make_ctx(), symbol_id="one.py::main", limit=10, offset=0
+    )
+    assert payload["symbol_id"] == "one.py::main"
+    assert payload["file_path"] == "one.py"
+    assert payload["ambiguous"] is True
+    assert payload["nodes"] == nodes
+
+
+def test_impact_unknown_symbol_id_error(monkeypatch):
+    monkeypatch.setattr(
+        server.nav,
+        "impact",
+        lambda *a, **k: {"error": f"Symbol not found: {k['symbol_id']}", "symbol_id": k["symbol_id"]},
+    )
+    payload = _payload(
+        server.impact, "main", _make_ctx(), symbol_id="ghost::main", limit=10, offset=0
+    )
+    assert "error" in payload
+    assert payload["symbol_id"] == "ghost::main"
+    assert "nodes" not in payload
 
 
 def test_entry_points_envelope(monkeypatch):

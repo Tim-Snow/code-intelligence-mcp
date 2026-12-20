@@ -248,11 +248,11 @@ Read-only navigation over the precomputed symbol-edge index (best-effort; treat 
 | `references_in` | Files and lines that reference a symbol. |
 | `callees` | Symbols that a given file calls. |
 | `references_out` | Symbols that a given file references. |
-| `importers` | Files whose imports point at a module. |
+| `importers` | Files whose imports point at a module (dotted paths and from-import bindings; parent-package imports not over-reported). |
 | `importees` | Modules that a given file imports. |
 | `trace_symbol` | Multi-hop caller trace: who calls a symbol, and who calls those callers, with enclosing-symbol attribution. |
 | `explain_module` | Bounded summary of a module: its symbols, imports, importers and outgoing calls. |
-| `impact` | Transitive dependents of a symbol: what code could break if it changes. |
+| `impact` | Transitive dependents of a symbol: what code could break if it changes. Optional `symbol_id` anchors one definition; results flag ambiguous same-name collisions. |
 | `entry_points` | Code symbols or files with no incoming calls: graph entry points (CLI, `main`, tests). Doc sections excluded. |
 | `hotspots` | Most-referenced symbols by incoming call and reference edges. |
 | `call_cycles` | Groups of symbols that call each other (mutual recursion). |

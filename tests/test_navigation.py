@@ -648,3 +648,99 @@ def test_graph_summary_edges_sorted_deterministically(edge_type_store):
     result = nav.graph_summary(edge_type_store, PROJECT, "center", max_depth=3)
     keys = [(e["src"], e["dst"], e["edge_type"]) for e in result["edges"]]
     assert keys == sorted(keys)
+
+
+@pytest.fixture
+def package_store(tmp_path):
+    """Package-style imports of src/pkg/mod.py.
+
+    app.py imports ``pkg.mod`` (bound as run); other.py imports the parent
+    package ``pkg`` itself (side-effect import); third.py binds the module
+    via ``from pkg import mod``. src/pkg/mod.py defines run (1-3).
+    """
+    db = LexicalStore(tmp_path / "lexical.db")
+    db.replace_file_edges(
+        PROJECT,
+        "app.py",
+        [EdgeStub("app.py", 2, "run", "call")],
+        [ImportStub("app.py", "pkg.mod", "run", "python")],
+    )
+    db.replace_file_edges(
+        PROJECT,
+        "other.py",
+        [],
+        [ImportStub("other.py", "pkg", "pkg", "python")],
+    )
+    db.replace_file_edges(
+        PROJECT,
+        "third.py",
+        [],
+        [ImportStub("third.py", "pkg", "mod", "python")],
+    )
+    db.replace_file(PROJECT, "src/pkg/mod.py", [_chunk("src/pkg/mod.py", "run", "function", 1, 3)])
+    yield db
+    db.close()
+
+
+def test_importers_no_parent_prefix_overmatch(package_store):
+    # A dotted target matches its exact path, its final segment, and
+    # ``from pkg import mod`` bindings; a bare ``import pkg`` is not reported.
+    rows = nav.importers(package_store, PROJECT, "pkg.mod")
+    assert [r["src_file"] for r in rows] == ["app.py", "third.py"]
+    # A bare ``pkg`` target also collects the ``from pkg import mod`` row:
+    # that statement loads the parent package too.
+    assert [r["src_file"] for r in nav.importers(package_store, PROJECT, "pkg")] == [
+        "other.py",
+        "third.py",
+    ]
+
+
+def test_importers_finds_dotted_imports_of_file(package_store):
+    # The file's dotted module form resolves the recorded `pkg.mod` import,
+    # so explain_module no longer reports an empty importer list.
+    by_path = nav.importers(package_store, PROJECT, "src/pkg/mod.py")
+    assert [r["src_file"] for r in by_path] == ["app.py", "third.py"]
+    result = nav.explain_module(package_store, PROJECT, "src/pkg/mod.py")
+    assert [r["src_file"] for r in result["importers"]] == ["app.py", "third.py"]
+    assert result["truncated"] is False
+
+
+@pytest.fixture
+def ambiguous_main_store(tmp_path):
+    """Two files each define `main`; caller.py's run calls `main`."""
+    db = LexicalStore(tmp_path / "lexical.db")
+    db.replace_file(PROJECT, "one.py", [_chunk("one.py", "main", "function", 1, 3)])
+    db.replace_file(PROJECT, "two.py", [_chunk("two.py", "main", "function", 1, 3)])
+    db.replace_file_edges(
+        PROJECT, "caller.py", [EdgeStub("caller.py", 2, "main", "call", symbol="run")], []
+    )
+    db.replace_file(PROJECT, "caller.py", [_chunk("caller.py", "run", "function", 1, 4)])
+    yield db
+    db.close()
+
+
+def test_impact_name_collision_is_ambiguous(ambiguous_main_store):
+    result = nav.impact(ambiguous_main_store, PROJECT, "main")
+    assert result["ambiguous"] is True
+    assert {n["symbol_name"] for n in result["nodes"]} == {"run"}
+
+
+def test_impact_symbol_id_anchors_definition(ambiguous_main_store):
+    result = nav.impact(ambiguous_main_store, PROJECT, "main", symbol_id="one.py::main")
+    assert result["symbol_id"] == "one.py::main"
+    assert result["file_path"] == "one.py"
+    # The walk is still name-based: both `main` definitions' callers merge.
+    assert result["ambiguous"] is True
+    assert {n["symbol_name"] for n in result["nodes"]} == {"run"}
+
+
+def test_impact_unknown_symbol_id(ambiguous_main_store):
+    result = nav.impact(ambiguous_main_store, PROJECT, "main", symbol_id="ghost::main")
+    assert result["error"]
+    assert result["symbol_id"] == "ghost::main"
+    assert "nodes" not in result
+
+
+def test_impact_unique_name_not_ambiguous(graph_store):
+    result = nav.impact(graph_store, PROJECT, "base", max_depth=1)
+    assert result["ambiguous"] is False
