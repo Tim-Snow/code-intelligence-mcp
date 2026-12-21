@@ -56,7 +56,14 @@ def find_symbol(
     fetch_count = offset + limit
 
     normalized = normalize_identifiers(name)
-    pattern = f"%{name}%"
+    # Escape LIKE wildcards so a name containing '%' or '_' matches
+    # literally instead of acting as a pattern.
+    escaped = name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    normalized_escaped = (
+        normalized.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    )
+    pattern = f"%{escaped}%"
+    normalized_pattern = f"%{normalized_escaped}%"
 
     # Build the WHERE clause (shared between main query and count query)
     where = "WHERE project = ?"
@@ -74,15 +81,15 @@ def find_symbol(
     else:
         where += """
             AND (
-                normalized_symbol LIKE ?
-                OR normalized_qualified LIKE ?
-                OR symbol_name LIKE ?
-                OR qualified_name LIKE ?
+                normalized_symbol LIKE ? ESCAPE '\\'
+                OR normalized_qualified LIKE ? ESCAPE '\\'
+                OR symbol_name LIKE ? ESCAPE '\\'
+                OR qualified_name LIKE ? ESCAPE '\\'
             )
         """
         where_params.extend([
-            f"%{normalized}%",
-            f"%{normalized}%",
+            normalized_pattern,
+            normalized_pattern,
             pattern,
             pattern,
         ])

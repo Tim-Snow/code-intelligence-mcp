@@ -1276,6 +1276,45 @@ def _paging_ctx(rows_per_project: int = 5):
     return SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
 
 
+def test_find_symbol_escapes_like_wildcards():
+    # A name containing '%' or '_' must match literally, not act as a
+    # LIKE pattern; the WHERE clause carries an ESCAPE clause and the
+    # parameters carry escaped wildcards.
+    seen: dict = {}
+
+    def fetchall(_sql, params):
+        seen["sql"] = _sql
+        seen["params"] = params
+        return [dict(_SAMPLE_ROW)]
+
+    lexical_store = SimpleNamespace(
+        fetchall=fetchall,
+        fetchone=lambda _sql, _params: {"total": 1},
+    )
+    runtime = SimpleNamespace(
+        name="proj",
+        index_lock=threading.RLock(),
+        root="proj",
+        retriever=SimpleNamespace(search=lambda **_kwargs: []),
+        lexical_store=lexical_store,
+    )
+    state = AppContext(
+        projects={"proj": runtime},
+        embedder=object(),
+        lock=threading.RLock(),
+        configured_projects={},
+    )
+    ctx = SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
+
+    payload = _payload(server.find_symbol, "we%rd_1", ctx)
+    assert payload["count"] == 1
+    assert "ESCAPE" in seen["sql"]
+    # The raw-name patterns carry escaped wildcards; the escape backslash
+    # itself is doubled.
+    literal_patterns = [p for p in seen["params"] if isinstance(p, str) and p.startswith("%we")]
+    assert "%we\\%rd\\_1%" in literal_patterns
+
+
 def test_find_symbol_offset_applied_once():
     payload = _payload(
         server.find_symbol, "row", _paging_ctx(), limit=1, offset=2
