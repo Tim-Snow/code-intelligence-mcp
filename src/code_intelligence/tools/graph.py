@@ -812,7 +812,8 @@ async def navigate_traceback(
     chain with :func:`get_test_failures`: the tests are run, the traceback
     text of each failing test (up to 10) is parsed and navigated, and
     ``results`` carries one entry per failure (``test`` plus the navigation
-    fields); ``total_available`` is the exact failure count. ``max_depth``
+    fields); ``total_available`` is the exact failure count, plus the explicit
+    traceback entry when both inputs are provided. ``max_depth``
     bounds the caller-trace hops (1-10); ``results`` is paged with
     ``limit``/``offset``.
     """
@@ -858,7 +859,10 @@ async def navigate_traceback(
             return json_result({"error": str(exc), "project": runtime.name})
 
         failures = run["failures"][:tnav.MAX_FAILURES_TO_NAVIGATE]
-        total_available = run["failure_count"]
+        # ``tests`` already carries the explicit traceback entry when both
+        # inputs are provided; include it in the exact total so ``truncated``
+        # and offset paging stay aligned with the full result set.
+        total_available = run["failure_count"] + len(tests)
         tests.extend(failure.get("test") for failure in failures)
         texts.extend(failure.get("details") or failure.get("message") or "" for failure in failures)
 

@@ -674,6 +674,60 @@ def test_navigate_traceback_chains_test_failures(monkeypatch):
     assert seen_texts == ["tb A", "tb B"]
 
 
+def test_navigate_traceback_combined_mode_counts_explicit_traceback(monkeypatch):
+    from code_intelligence.tools import graph as graph_tools
+
+    run = {
+        "failure_count": 2,
+        "failures": [
+            {"test": "test_a", "details": "tb A"},
+            {"test": "test_b", "details": "tb B"},
+        ],
+    }
+    monkeypatch.setattr(
+        graph_tools.execops, "get_test_failures", lambda *a, **k: run
+    )
+    monkeypatch.setattr(
+        graph_tools.tnav,
+        "navigate",
+        lambda *a, **k: _navigation_result([{"file": "a.py", "line": 1}], []),
+    )
+
+    payload = asyncio.run(
+        server.navigate_traceback(
+            _traceback_ctx(),
+            traceback="Traceback:\n  ...",
+            test_file="tests/test_a.py",
+            limit=2,
+            offset=0,
+        )
+    )
+    data = json.loads(payload)
+    _assert_envelope_fields(data)
+    # Explicit traceback entry plus the two failures is the exact total.
+    assert data["count"] == 2
+    assert data["total_available"] == 3
+    # One entry is still beyond the page, so it must be flagged truncated.
+    assert data["truncated"] is True
+    assert [entry["test"] for entry in data["results"]] == [None, "test_a"]
+
+    # Paging to the final entry stays aligned and reports no truncation.
+    payload = asyncio.run(
+        server.navigate_traceback(
+            _traceback_ctx(),
+            traceback="Traceback:\n  ...",
+            test_file="tests/test_a.py",
+            limit=1,
+            offset=2,
+        )
+    )
+    data = json.loads(payload)
+    assert data["count"] == 1
+    assert data["total_available"] == 3
+    assert data["truncated"] is False
+    assert data["results"][0]["test"] == "test_b"
+
+
 def test_navigate_traceback_rejects_absolute_test_file():
     payload = asyncio.run(
         server.navigate_traceback(_traceback_ctx(), test_file="/etc/passwd")
