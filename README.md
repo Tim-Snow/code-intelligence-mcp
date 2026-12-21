@@ -244,7 +244,7 @@ Search the project's documentation and configuration content — README files, M
 | Tool | Purpose |
 | --- | --- |
 | `search_docs` | Search documentation and configuration content; `kind` filters to `readme`, `api-spec`, `adr`, `guide` or `note`; `verbose=True` adds `symbol_id`. |
-| `get_readme` | Read the project README from the index; default returns a section index, `section` fetches one section, `full=true` returns everything. |
+| `get_readme` | Read the project README from the index; default returns a section index, `section` fetches one section, `file` selects among multiple indexed READMEs (others are listed as `other_readme_files`), `full=true` returns everything. |
 | `get_config` | Read the project's live configuration entry from `config/projects.yaml` (path, index path, enabled state, …). |
 | `get_doc_config` | List the project's indexed YAML/JSON configuration files, or read one by path or key. |
 | `search_adrs` | Search indexed Architecture Decision Records (ADRs); `verbose=True` adds `symbol_id`. |

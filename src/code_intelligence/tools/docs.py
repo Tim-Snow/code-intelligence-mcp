@@ -110,6 +110,7 @@ def get_readme(
     ctx: Context[AppContext],
     project: str | None = None,
     section: str | None = None,
+    file: str | None = None,
     full: bool = False,
 ) -> str:
     """Read the project README from the indexed documentation chunks.
@@ -117,6 +118,10 @@ def get_readme(
     The README is indexed as one chunk per Markdown section (heading). To
     keep responses small, the default call returns a section index —
     heading names with their line ranges — without any content.
+
+    When several README files are indexed (e.g. nested directories), the
+    first one by path order is used; the remaining candidates are reported
+    as ``other_readme_files`` and ``file`` selects one of them.
 
     Pass ``section`` to fetch a single section's content. The heading is
     matched case-insensitively; a partial match is accepted when it is
@@ -155,8 +160,22 @@ def get_readme(
             "error": "No README found in the index.",
         })
 
-    first_file = rows[0]["file_path"]
-    sections = [dict(row) for row in rows if row["file_path"] == first_file]
+    all_files = sorted({row["file_path"] for row in rows})
+
+    if file:
+        if file not in all_files:
+            return json_result({
+                "project": runtime.name,
+                "error": f"README file {file!r} not found in the index.",
+                "available_files": all_files,
+            })
+        selected = file
+    else:
+        selected = all_files[0]
+
+    sections = [dict(row) for row in rows if row["file_path"] == selected]
+    others = [path for path in all_files if path != selected]
+    others_field = {"other_readme_files": others} if others else {}
 
     if full:
         content_parts = [
@@ -165,9 +184,10 @@ def get_readme(
         ]
         return json_result({
             "project": runtime.name,
-            "file_path": first_file,
+            "file_path": selected,
             "sections": len(sections),
             "content": "\n\n".join(content_parts)[:50_000],
+            **others_field,
         })
 
     if section:
@@ -185,26 +205,29 @@ def get_readme(
             available = sorted({str(row["symbol_name"]) for row in sections})
             return json_result({
                 "project": runtime.name,
-                "file_path": first_file,
+                "file_path": selected,
                 "error": f"Section {section!r} not found.",
                 "available_sections": available,
+                **others_field,
             })
         names = sorted({str(row["symbol_name"]) for row in matched})
         if len(names) > 1:
             return json_result({
                 "project": runtime.name,
-                "file_path": first_file,
+                "file_path": selected,
                 "error": f"Section {section!r} is ambiguous.",
                 "available_sections": names,
+                **others_field,
             })
         content = "\n\n".join(str(row["source"]) for row in matched)[:50_000]
         return json_result({
             "project": runtime.name,
-            "file_path": first_file,
+            "file_path": selected,
             "section": names[0],
             "start_line": matched[0]["start_line"],
             "end_line": matched[-1]["end_line"],
             "content": content,
+            **others_field,
         })
 
     index = [
@@ -215,12 +238,16 @@ def get_readme(
         }
         for row in sections
     ]
+    hint = "Pass section='...' to fetch a single section, or full=true for the whole README."
+    if others:
+        hint += " Other indexed README files are listed in other_readme_files; pass file='...' to read one."
     return json_result({
         "project": runtime.name,
-        "file_path": first_file,
+        "file_path": selected,
         "sections": index,
         "count": len(index),
-        "hint": "Pass section='...' to fetch a single section, or full=true for the whole README.",
+        "hint": hint,
+        **others_field,
     })
 
 

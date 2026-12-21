@@ -1031,9 +1031,10 @@ _README_ROWS = [
 ]
 
 
-def _readme_ctx():
+def _readme_ctx(rows: list | None = None):
     """Build a fake ctx whose lexical store returns per-section README rows."""
-    lexical_store = SimpleNamespace(fetchall=lambda _sql, _params: list(_README_ROWS))
+    readme_rows = _README_ROWS if rows is None else rows
+    lexical_store = SimpleNamespace(fetchall=lambda _sql, _params: list(readme_rows))
     runtime = SimpleNamespace(
         name="proj",
         index_lock=threading.RLock(),
@@ -1099,6 +1100,60 @@ def test_get_readme_full_keeps_legacy_dump():
     assert payload["sections"] == 3
     assert "<!-- Project (lines 1-3) -->" in payload["content"]
     assert "pip install" in payload["content"]
+
+
+_NESTED_README_ROW = {
+    "symbol_id": "docs/guide/README.md:1:5",
+    "symbol_name": "Guide",
+    "qualified_name": "Guide",
+    "symbol_kind": "readme",
+    "language": "markdown",
+    "file_path": "docs/guide/README.md",
+    "start_line": 1,
+    "end_line": 5,
+    "parent_context": "",
+    "preview": "# Guide",
+    "source": "# Guide\n\nNested readme content.",
+}
+
+
+def test_get_readme_single_file_omits_other_readme_files():
+    payload = _payload(server.get_readme, _readme_ctx())
+    assert "other_readme_files" not in payload
+
+
+def test_get_readme_multiple_files_reports_other_candidates():
+    ctx = _readme_ctx(list(_README_ROWS) + [_NESTED_README_ROW])
+    payload = _payload(server.get_readme, ctx)
+    assert payload["file_path"] == "README.md"
+    assert payload["other_readme_files"] == ["docs/guide/README.md"]
+    assert "other_readme_files" in payload["hint"]
+    assert "file=" in payload["hint"]
+
+
+def test_get_readme_file_selects_a_nested_readme():
+    ctx = _readme_ctx(list(_README_ROWS) + [_NESTED_README_ROW])
+    payload = _payload(server.get_readme, ctx, file="docs/guide/README.md")
+    assert payload["file_path"] == "docs/guide/README.md"
+    assert payload["count"] == 1
+    assert payload["sections"][0]["name"] == "Guide"
+    assert payload["other_readme_files"] == ["README.md"]
+
+
+def test_get_readme_file_selects_nested_readme_section():
+    ctx = _readme_ctx(list(_README_ROWS) + [_NESTED_README_ROW])
+    payload = _payload(
+        server.get_readme, ctx, file="docs/guide/README.md", section="guide"
+    )
+    assert payload["section"] == "Guide"
+    assert payload["content"] == _NESTED_README_ROW["source"]
+
+
+def test_get_readme_unknown_file_lists_candidates():
+    ctx = _readme_ctx(list(_README_ROWS) + [_NESTED_README_ROW])
+    payload = _payload(server.get_readme, ctx, file="nope.md")
+    assert payload["error"].startswith("README file 'nope.md' not found")
+    assert payload["available_files"] == ["README.md", "docs/guide/README.md"]
 
 
 def _explain_architecture_ctx() -> SimpleNamespace:
