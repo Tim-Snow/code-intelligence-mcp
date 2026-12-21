@@ -144,6 +144,7 @@ def status(
     ahead = None
     behind = None
     files: list[dict] = []
+    header_counts = ""
     for line in output.splitlines():
         if line.startswith("## "):
             header = line[3:]
@@ -156,6 +157,7 @@ def status(
                 branch = match.group("branch")
                 upstream = match.group("upstream")
                 counts = match.group("counts") or ""
+                header_counts = counts
                 if "ahead" in counts:
                     ahead = int(re.search(r"ahead (\d+)", counts).group(1))
                 if "behind" in counts:
@@ -165,14 +167,33 @@ def status(
             rest = line[3:]
             old_path = None
             if " -> " in rest:
-                old_path, rest = rest.rsplit(" -> ", 1)
+                # Porcelain quotes renames as "old" -> "new". Partition on
+                # the quoted separator, then strip the leftover quote edge
+                # from each side so both arrive unquoted; fall back to the
+                # plain split when the line is not fully quoted.
+                if rest.startswith('"') and '" -> "' in rest:
+                    old_path, _, rest = rest.partition('" -> "')
+                    old_path = old_path[1:]  # drop the opening quote
+                    if rest.endswith('"'):
+                        rest = rest[:-1]  # drop the trailing quote
+                else:
+                    old_path, rest = rest.rsplit(" -> ", 1)
             if len(rest) >= 2 and rest.startswith('"') and rest.endswith('"'):
                 rest = rest[1:-1]
+            if old_path is not None and len(old_path) >= 2 \
+                    and old_path.startswith('"') and old_path.endswith('"'):
+                old_path = old_path[1:-1]
             files.append({"status": code, "path": rest, "old_path": old_path})
     if upstream is not None:
-        h_ahead, h_behind = _tracking_counts(root, "HEAD", timeout=timeout)
-        if h_ahead is not None:
-            ahead, behind = h_ahead, h_behind
+        # Porcelain reports only the nonzero side (e.g. "[ahead 2]" with no
+        # "behind 0"), so a single-sided header leaves the other side's count
+        # unknown. Confirm with the tracking refs unless the header states
+        # both sides or neither.
+        stated = ("ahead" in header_counts, "behind" in header_counts)
+        if not all(stated):
+            h_ahead, h_behind = _tracking_counts(root, "HEAD", timeout=timeout)
+            if h_ahead is not None:
+                ahead, behind = h_ahead, h_behind
     limit = _clamp(limit, 1000)
     counts = {
         "staged": sum(1 for item in files if item["status"][0] not in " ?"),

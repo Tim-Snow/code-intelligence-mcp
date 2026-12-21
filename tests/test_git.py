@@ -71,6 +71,53 @@ def test_status_excludes_untracked(repo):
     assert result["counts"]["untracked"] == 0
 
 
+def test_status_rename_paths_are_unquoted(repo):
+    """A staged rename reports both sides without porcelain quoting.
+
+    Uses a clean sub-repo: rename detection needs the rename to be the
+    only change so git pairs the delete/add into an R entry.
+    """
+    plain = repo.parent / "plain-rename"
+    plain.mkdir()
+    _run(plain, "init", "-q", "-b", "main")
+    _run(plain, "config", "user.name", "Test User")
+    _run(plain, "config", "user.email", "test@example.com")
+    (plain / "keep.py").write_text("k = 1\n")
+    (plain / "old.py").write_text("o = 1\n")
+    _run(plain, "add", "-A")
+    _run(plain, "commit", "-qm", "base")
+    (plain / "old.py").rename(plain / "renamed.py")
+    _run(plain, "add", "-A")
+
+    result = gitops.status(plain)
+    rename = next(f for f in result["files"] if f["old_path"])
+    assert rename["path"] == "renamed.py"
+    assert rename["old_path"] == "old.py"
+    # No stray quote characters survive on either side.
+    for field in ("path", "old_path"):
+        assert '"' not in rename[field]
+
+
+def test_status_quoted_rename_with_special_characters(repo):
+    """Git quotes rename paths containing special characters; both sides
+    must arrive unquoted."""
+    weird = repo.parent / "weird-rename"
+    weird.mkdir()
+    _run(weird, "init", "-q", "-b", "main")
+    _run(weird, "config", "user.name", "Test User")
+    _run(weird, "config", "user.email", "test@example.com")
+    (weird / "w eird (1).py").write_text("x = 1\n")
+    (weird / "w eird (2).py").write_text("x = 1\n")
+    _run(weird, "add", "-A")
+    _run(weird, "commit", "-qm", "pair")
+    _run(weird, "mv", "w eird (1).py", "n eird (1).py")
+
+    result = gitops.status(weird)
+    rename = next(f for f in result["files"] if f["old_path"])
+    assert rename["path"] == "n eird (1).py"
+    assert rename["old_path"] == "w eird (1).py"
+
+
 def test_diff_worktree(repo):
     result = gitops.diff(repo)
     assert "return 99" in result["diff"]
