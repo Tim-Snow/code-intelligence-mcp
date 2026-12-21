@@ -165,6 +165,7 @@ from code_intelligence.tools.flow import (  # noqa: F401
 
 from code_intelligence.tools.reports import (  # noqa: F401
     investigate_symbol,
+    review_changes,
 )
 
 

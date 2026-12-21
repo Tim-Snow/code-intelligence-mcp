@@ -995,6 +995,6 @@ def test_every_tool_module_is_registered_on_the_shared_server():
         # flow
         "data_flow", "dataflow_trace",
         # reports
-        "investigate_symbol",
+        "investigate_symbol", "review_changes",
     }
     assert names == expected

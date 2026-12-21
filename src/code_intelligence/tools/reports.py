@@ -5,6 +5,7 @@ from typing import Any
 
 from mcp.server.mcpserver import Context
 
+from code_intelligence import change_review
 from code_intelligence import navigation as nav
 from code_intelligence.app import (
     AppContext,
@@ -13,6 +14,7 @@ from code_intelligence.app import (
     resolve_project,
 )
 from code_intelligence.chunking.docs import DOC_CHUNK_KINDS
+from code_intelligence.git import GitError
 from code_intelligence.retrieval.hybrid import is_test_chunk
 from code_intelligence.tools._shared import register
 from code_intelligence.tools.adr import adr_record_rows
@@ -27,6 +29,10 @@ _INVESTIGATE_IMPACT_DEPTH = 2
 _INVESTIGATE_IMPACT_LIMIT = 50
 _INVESTIGATE_TEST_LIMIT = 20
 _INVESTIGATE_DECISION_LIMIT = 5
+
+# Argument bounds for the review_changes report.
+_REVIEW_SYMBOL_CAP = 100
+_REVIEW_MAX_DEPTH_CAP = 10
 
 
 @register
@@ -157,3 +163,57 @@ def investigate_symbol(
                 }
 
     return json_result(report)
+
+
+@register
+def review_changes(
+    base: str,
+    ctx: Context[AppContext],
+    head: str | None = None,
+    max_symbols: int = 20,
+    max_depth: int = 2,
+    project: str | None = None,
+) -> str:
+    """Per-changed-symbol review digest for a changeset: scopes a review.
+
+    Lists the files changed between ``base`` and ``head`` (or the worktree
+    when ``head`` is omitted), then matches each changed file's new-side diff
+    line ranges against the indexed code definitions of that file. Every
+    definition a changed line touches is digested with its transitive
+    dependents (the same name-based, ambiguous-aware walk as ``impact``) and
+    its direct call sites collapsed to the calling files, so the report says
+    which symbols an edit actually put in play. Deleted files and files with
+    no indexed definitions are listed but carry no digest.
+
+    Bounded, not paged: ``max_symbols`` (1 to 100, default 20) caps the
+    digested definitions and ``truncated`` is true when more candidates
+    existed; ``max_depth`` (1 to 10) bounds the impact walk; the file
+    listing is capped at 200 entries with ``files_truncated``. Call edges
+    are attributed by name, so a name defined in several files merges its
+    same-named symbols and ``ambiguous`` is flagged per symbol.
+    """
+    state = ctx.request_context.lifespan_context
+
+    max_symbols = max(1, min(int(max_symbols), _REVIEW_SYMBOL_CAP))
+    max_depth = max(1, min(int(max_depth), _REVIEW_MAX_DEPTH_CAP))
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        try:
+            report = change_review.review(
+                runtime.lexical_store,
+                runtime.name,
+                runtime.root,
+                base=base,
+                head=head,
+                max_symbols=max_symbols,
+                max_depth=max_depth,
+                timeout=state.git_timeout,
+            )
+        except GitError as exc:
+            return json_result({"error": str(exc), "project": runtime.name})
+
+    return json_result({"project": runtime.name, **report})
