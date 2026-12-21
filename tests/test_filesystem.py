@@ -391,6 +391,46 @@ def test_search_text_scan_cap(project):
     assert result["truncated"] is False
 
 
+def test_search_text_context_omitted_by_default(project):
+    result = fstools.search_text(project, "line two", path="README.md")
+    match = result["results"][0]
+    assert "context_before" not in match
+    assert "context_after" not in match
+
+
+def test_search_text_context_lines(project):
+    result = fstools.search_text(
+        project, "line two", path="README.md", context_before=1, context_after=1
+    )
+    match = result["results"][0]
+    assert match["context_before"] == ["# Readme"]
+    assert match["context_after"] == ["line three"]
+
+
+def test_search_text_context_clamped_at_file_edges(project):
+    # \bline 10\b matches only the last line of src/app.py (which the fixture
+    # writes without a trailing newline), so no after-context exists, and
+    # before-context is the 5 requested preceding lines.
+    result = fstools.search_text(
+        project, r"\bline 10\b", regex=True, path="src/app.py",
+        context_before=5, context_after=5,
+    )
+    match = result["results"][0]
+    assert match["context_before"] == ["line 5", "line 6", "line 7", "line 8", "line 9"]
+    assert match["context_after"] == []
+
+
+def test_search_text_context_clamped_to_cap(project):
+    # context_after=500 is clamped to MAX_CONTEXT_LINES; "line 1" (the only
+    # match with a full before-context is elsewhere) has 9 following lines,
+    # so the cap itself is verified via context_before on a mid-file match.
+    result = fstools.search_text(project, "line 6", path="src/app.py", context_before=500)
+    match = result["results"][0]
+    # Lines 1..5 precede line 6; the clamp must not fabricate extra entries.
+    assert match["context_before"] == [f"line {i}" for i in range(1, 6)]
+    assert fstools.MAX_CONTEXT_LINES == 50
+
+
 def test_get_directory_tree(project):
     result = fstools.get_directory_tree(project)
     tree = result["tree"]

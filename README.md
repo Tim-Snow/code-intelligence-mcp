@@ -357,7 +357,7 @@ Inspection of the project source tree, constrained to the project root (paths th
 | `read_files` | Read several files in one request (at most 50 entries and 512 KB of returned content in total); per-file errors do not abort the batch. |
 | `get_file_info` | Size, type, timestamps and word/line/character counts. |
 | `find_files` | Glob-based file discovery; wildcards match at any depth by default (`recursive=True`), set `recursive=False` to limit matches to one directory level. |
-| `search_text` | Line-based literal or regular expression search. |
+| `search_text` | Line-based literal or regular expression search; `context_before`/`context_after` return the surrounding source lines per match (up to 50 lines each). |
 | `get_directory_tree` | Bounded nested directory tree. |
 | `file_exists` | Check whether a path exists (paths outside the root report `exists: false`). |
 | `get_project_roots` | Configured projects, their source roots, index paths and load state. |
@@ -365,7 +365,7 @@ Inspection of the project source tree, constrained to the project root (paths th
 | `delete_file` | Delete one file or symlink and remove its records from both indexes (idempotent no-op if never indexed), with the same bounded project-lock wait. |
 | `append_file` | Append text to an existing file; an optional `anchor` must match the current end of the file (trailing newlines ignored), and the file is reindexed afterwards when indexable, with the same bounded project-lock wait. |
 
-Paths are relative to the project root (an optional `project` argument selects it when several are loaded). Indexer-excluded directories (`.git`, `node_modules`, `venv`, …) are skipped, binary files are rejected, and every output is bounded with an explicit `truncated` flag. In `find_files`, patterns that already contain `**` are used as written. In `read_file`/`read_files`, `truncated` is true only when the requested `end_line` was clamped to the end of the file, and `more_after` is true when the file has content beyond the returned range. In `search_text`, at most `filesystem.max_scan_files` files are opened per search (default 2000); `scan_truncated` is true when that cap was reached.
+Paths are relative to the project root (an optional `project` argument selects it when several are loaded). Indexer-excluded directories (`.git`, `node_modules`, `venv`, …) are skipped, binary files are rejected, and every output is bounded with an explicit `truncated` flag. In `find_files`, patterns that already contain `**` are used as written. In `read_file`/`read_files`, `truncated` is true only when the requested `end_line` was clamped to the end of the file, and `more_after` is true when the file has content beyond the returned range. In `search_text`, at most `filesystem.max_scan_files` files are opened per search (default 2000); `scan_truncated` is true when that cap was reached. With `context_before`/`context_after` set, each match additionally carries the surrounding lines (stripped and capped at 50 per side); the context keys are omitted when no context is requested.
 
 The write tools declare MCP tool annotations (`readOnlyHint: false`, with a per-tool `destructiveHint`/`idempotentHint` and `openWorldHint: false`) so agents can auto-approve them by risk: `delete_file` is destructive and idempotent, `write_file` destructive and non-idempotent (`overwrite` defaults to false), `append_file` non-destructive and non-idempotent.
 

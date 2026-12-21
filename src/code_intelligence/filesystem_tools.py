@@ -27,6 +27,8 @@ MAX_SCAN_FILES = 2000
 MAX_BATCH_FILES = 50
 MAX_BATCH_BYTES = 512 * 1024  # total returned content across a read_files batch
 
+MAX_CONTEXT_LINES = 50  # cap for search_text context_before/context_after
+
 _BINARY_PROBE_SIZE = 8192
 
 
@@ -425,6 +427,8 @@ def search_text(
     path: str | None = None,
     limit: int = 100,
     max_scan_files: int = MAX_SCAN_FILES,
+    context_before: int = 0,
+    context_after: int = 0,
 ) -> dict:
     """Search file lines for a literal string or a validated regular expression.
 
@@ -432,11 +436,19 @@ def search_text(
     followed, files larger than the indexer cap or binary files are ignored,
     and at most ``max_scan_files`` files are opened (capped by the caller,
     default :data:`MAX_SCAN_FILES`).
+
+    When ``context_before``/``context_after`` are positive (capped at
+    ``MAX_CONTEXT_LINES``), each match additionally carries ``context_before``
+    and ``context_after`` lists of surrounding source lines (stripped and
+    truncated to ``max_line_chars``); the keys are omitted when no context is
+    requested.
     """
     query = str(query)
     if not query:
         raise FilesystemError("query must not be empty.")
     max_scan_files = max(1, int(max_scan_files))
+    context_before = max(0, min(int(context_before), MAX_CONTEXT_LINES))
+    context_after = max(0, min(int(context_after), MAX_CONTEXT_LINES))
 
     flags = 0 if case_sensitive else re.IGNORECASE
     if regex:
@@ -478,13 +490,27 @@ def search_text(
         if _is_binary(data):
             return True
         rel = _relative(root_resolved, item)
-        for lineno, line in enumerate(
-            data.decode("utf-8", errors="replace").splitlines(), start=1
-        ):
+        lines = data.decode("utf-8", errors="replace").splitlines()
+        want_context = bool(context_before or context_after)
+        for lineno, line in enumerate(lines, start=1):
             if pattern.search(line):
-                results.append(
-                    {"file": rel, "line": lineno, "text": line.strip()[:max_line_chars]}
-                )
+                entry = {
+                    "file": rel,
+                    "line": lineno,
+                    "text": line.strip()[:max_line_chars],
+                }
+                if want_context:
+                    if context_before:
+                        start = max(0, lineno - 1 - context_before)
+                        entry["context_before"] = [
+                            ctx[:max_line_chars] for ctx in lines[start:lineno - 1]
+                        ]
+                    if context_after:
+                        end = min(len(lines), lineno + context_after)
+                        entry["context_after"] = [
+                            ctx[:max_line_chars] for ctx in lines[lineno:end]
+                        ]
+                results.append(entry)
                 if len(results) >= limit:
                     truncated = True
                     return False

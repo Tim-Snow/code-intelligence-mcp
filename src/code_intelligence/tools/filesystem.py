@@ -302,6 +302,8 @@ async def search_text(
     offset: int = 0,
     project: str | None = None,
     all_projects: bool = False,
+    context_before: int = 0,
+    context_after: int = 0,
 ) -> str:
     """Search file lines for a literal string or a validated regular expression.
 
@@ -309,6 +311,9 @@ async def search_text(
     ``filesystem.max_scan_files`` files are opened per scan. When
     ``all_projects=True`` the search runs against every loaded project and
     ``results`` is the merged list (each entry carries a ``project`` field).
+    With ``context_before``/``context_after`` set, each match additionally
+    returns the surrounding source lines as ``context_before``/``context_after``
+    lists (capped at 50 lines each), so no follow-up ``read_file`` is needed.
     """
 
     state = ctx.request_context.lifespan_context
@@ -326,6 +331,8 @@ async def search_text(
             case_sensitive=case_sensitive,
             path=path,
             max_scan_files=state.filesystem_max_scan_files,
+            context_before=context_before,
+            context_after=context_after,
         )
 
     limit, offset = clamp(limit, offset)
@@ -350,6 +357,8 @@ async def search_text(
                 path=path,
                 limit=fetch_count,
                 max_scan_files=state.filesystem_max_scan_files,
+                context_before=context_before,
+                context_after=context_after,
             )
         except fstools.FilesystemError as exc:
             return json_result({"error": str(exc), "project": name})
