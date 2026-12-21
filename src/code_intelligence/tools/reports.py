@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from mcp.server.mcpserver import Context
@@ -20,7 +22,7 @@ from code_intelligence.execution import ExecutionError
 from code_intelligence.git import GitError
 from code_intelligence.retrieval.hybrid import is_test_chunk
 from code_intelligence.tools._shared import register
-from code_intelligence.tools.adr import adr_record_rows
+from code_intelligence.tools.adr import adr_record_rows, search_doc_kinds
 
 
 # Section bounds for the investigate_symbol report. Kept small enough that
@@ -40,6 +42,13 @@ _REVIEW_MAX_DEPTH_CAP = 10
 # Argument bound for the affected_tests run phase: how many affected test
 # files one call runs.
 _AFFECTED_RUNS_CAP = 50
+
+# Bounds for the affected_tests run phase (roadmap P2 #7): files run
+# concurrently (at most ``_AFFECTED_RUN_WORKERS`` at a time) and the whole
+# run phase is capped by an overall wall-time budget so it cannot take up
+# to ``max_runs`` times ``execution_timeout``.
+_AFFECTED_RUN_WORKERS = 4
+_AFFECTED_RUN_BUDGET_S = 1800
 
 
 @register
@@ -158,15 +167,18 @@ def investigate_symbol(
             }
 
         if include_decisions:
-            adr_results = runtime.retriever.search(
-                query=symbol_name,
-                project=runtime.name,
-                limit=_INVESTIGATE_DECISION_LIMIT,
+            # One hybrid search over all documentation kinds, split
+            # client-side; only the ADR records feed this section.
+            adr_results, _ = search_doc_kinds(
+                runtime,
+                state.lexical_weight,
+                symbol_name,
+                limit=_INVESTIGATE_DECISION_LIMIT * 4,
                 candidate_limit=max(20, _INVESTIGATE_DECISION_LIMIT * 4),
-                lexical_weight=state.lexical_weight,
-                kinds={"adr"},
             )
-            decision_rows = adr_record_rows(runtime, adr_results)
+            decision_rows = adr_record_rows(
+                runtime, adr_results[:_INVESTIGATE_DECISION_LIMIT]
+            )
             report["decisions"] = {
                 "count": len(decision_rows),
                 "records": decision_rows,
@@ -237,38 +249,62 @@ async def review_changes(
     return json_result({"project": name, **report})
 
 
-def _run_affected_tests(root, test_files: list[dict], max_runs: int, timeout: int):
-    """Run affected test files sequentially through the detected runner.
+def _run_affected_tests(root, test_files: list[dict], max_runs: int, timeout: int, budget_s: int):
+    """Run affected test files through the detected runner in bounded batches.
 
     Files that are gone from disk are skipped (reason ``missing``); files
-    beyond ``max_runs`` are skipped with reason ``max_runs``. Returns
-    ``(runs, skipped, runs_truncated)``; each run carries the per-file
-    result of ``execution.run_tests`` (stdout/stderr bounded like the
-    standalone tool).
+    beyond ``max_runs`` are skipped with reason ``max_runs``; files that
+    cannot start before ``budget_s`` of wall time elapse are skipped with
+    reason ``budget``. Files run concurrently (at most
+    ``_AFFECTED_RUN_WORKERS`` at a time) and each batch is bounded by the
+    budget remaining after the batches before it, so the whole run phase
+    cannot exceed ``budget_s`` of wall time. Returns ``(runs, skipped,
+    runs_truncated)``; each run carries the per-file result of
+    ``execution.run_tests`` (stdout/stderr bounded like the standalone tool).
     """
     runs: list[dict] = []
     skipped: list[dict] = []
     runs_truncated = False
+    runnable: list[str] = []
     for entry in test_files:
         path = entry["file_path"]
         if not entry["exists"]:
             skipped.append({"file_path": path, "reason": "missing"})
             continue
-        if len(runs) >= max_runs:
+        if len(runnable) >= max_runs:
             runs_truncated = True
             skipped.append({"file_path": path, "reason": "max_runs"})
             continue
-        result = execops.run_tests(root, file_path=path, timeout=timeout)
-        runs.append({
-            "file_path": path,
-            "runner": result["runner"],
-            "success": result["success"],
-            "exit_code": result["exit_code"],
-            "duration_s": result["duration_s"],
-            "stdout": result["stdout"],
-            "stderr": result["stderr"],
-            "truncated": result["truncated"],
-        })
+        runnable.append(path)
+
+    started = time.monotonic()
+    for start in range(0, len(runnable), _AFFECTED_RUN_WORKERS):
+        batch = runnable[start:start + _AFFECTED_RUN_WORKERS]
+        remaining = budget_s - (time.monotonic() - started)
+        if remaining <= 0:
+            for path in batch:
+                skipped.append({"file_path": path, "reason": "budget"})
+            continue
+        per_file_timeout = min(timeout, max(1, int(remaining)))
+        with ThreadPoolExecutor(max_workers=len(batch)) as pool:
+            futures = [
+                (path, pool.submit(
+                    execops.run_tests, root, file_path=path, timeout=per_file_timeout
+                ))
+                for path in batch
+            ]
+            for path, future in futures:
+                result = future.result()
+                runs.append({
+                    "file_path": path,
+                    "runner": result["runner"],
+                    "success": result["success"],
+                    "exit_code": result["exit_code"],
+                    "duration_s": result["duration_s"],
+                    "stdout": result["stdout"],
+                    "stderr": result["stderr"],
+                    "truncated": result["truncated"],
+                })
     return runs, skipped, runs_truncated
 
 
@@ -281,6 +317,7 @@ async def affected_tests(
     max_depth: int = 2,
     run: bool = False,
     max_runs: int = 10,
+    budget_s: int | None = None,
     project: str | None = None,
 ) -> str:
     """Map a changeset to the test files that exercise it, optionally running them.
@@ -293,19 +330,25 @@ async def affected_tests(
     Changed test files are always included; each entry reports ``changed``,
     ``exists`` (present on disk, so deleted files are not runnable) and the
     changed ``symbols`` reaching it. With ``run=true`` the affected test
-    files are run sequentially through the detected runner like ``run_tests``
-    (``max_runs`` (1 to 50, default 10) caps the runs with ``runs_truncated``;
-    files missing from disk are skipped and listed under ``runs_skipped``),
-    and ``all_tests_passed`` aggregates the runs. Complements
-    ``review_changes``: the mapping closes the Understand-Verify loop and is
-    cheap without running anything. Name-based coupling only: import-only
-    reach is not traced.
+    files are run through the detected runner like ``run_tests``: files run
+    concurrently (bounded pool) under an overall wall-time budget
+    (``budget_s``, default 1800) so the run phase cannot take up to
+    ``max_runs`` times the per-file timeout. ``max_runs`` (1 to 50, default
+    10) caps the runs with ``runs_truncated``; files missing from disk are
+    skipped and listed under ``runs_skipped`` (reasons ``missing``,
+    ``max_runs`` or ``budget``), and ``all_tests_passed`` aggregates the
+    runs. Complements ``review_changes``: the mapping closes the
+    Understand-Verify loop and is cheap without running anything.
+    Name-based coupling only: import-only reach is not traced.
     """
     state = ctx.request_context.lifespan_context
 
     max_symbols = max(1, min(int(max_symbols), _REVIEW_SYMBOL_CAP))
     max_depth = max(1, min(int(max_depth), _REVIEW_MAX_DEPTH_CAP))
     max_runs = max(1, min(int(max_runs), _AFFECTED_RUNS_CAP))
+    budget = (
+        _AFFECTED_RUN_BUDGET_S if budget_s is None else max(1, int(budget_s))
+    )
 
     with state.lock:
         try:
@@ -338,12 +381,14 @@ async def affected_tests(
                 report["test_files"],
                 max_runs,
                 state.execution_timeout,
+                budget,
             )
         except ExecutionError as exc:
             return json_result({"error": str(exc), "project": runtime.name})
         report["test_runs"] = runs
         report["runs_skipped"] = skipped
         report["runs_truncated"] = runs_truncated
+        report["run_budget_s"] = budget
         report["all_tests_passed"] = (
             all(entry["success"] for entry in runs) if runs else None
         )

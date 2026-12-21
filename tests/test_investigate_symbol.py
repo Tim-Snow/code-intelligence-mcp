@@ -79,6 +79,7 @@ def store(tmp_path):
 _ADR_HIT = {
     "file_path": "docs/adr/0001.md",
     "symbol_name": "Use SQLite",
+    "symbol_kind": "adr",
     "start_line": 1,
     "end_line": 6,
     "source": "## Use SQLite\n\n## Status\n\nAccepted\n",
@@ -89,15 +90,16 @@ _ADR_HIT = {
 def _make_ctx(store, adr_hits=None):
     """Build a fake MCP ctx whose runtime uses the real lexical store.
 
-    Only the retriever is stubbed: it returns the ADR hits for ``kinds={'adr'}``
-    queries and nothing else, so the tests and decisions sections exercise the
-    handler's own filtering and grouping logic.
+    Only the retriever is stubbed: it returns the ADR hits for searches over
+    all documentation kinds (the handler splits adr/non-adr client-side), so
+    the tests and decisions sections exercise the handler's own filtering and
+    grouping logic.
     """
     hits = adr_hits if adr_hits is not None else [_ADR_HIT]
 
     def search(query, project=None, limit=10, candidate_limit=40,
                lexical_weight=1.0, kinds=None, exclude_tests=False):
-        if kinds == {"adr"}:
+        if kinds and "adr" in kinds:
             return hits[:limit]
         return []
 

@@ -10,6 +10,7 @@ import asyncio
 import json
 import subprocess
 import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -20,6 +21,7 @@ from code_intelligence.app import AppContext
 from code_intelligence.chunking.ast import CodeChunk
 from code_intelligence.execution import ExecutionError
 from code_intelligence.storage.lexical import LexicalStore
+from code_intelligence.tools import reports
 
 affected_tests = server.affected_tests
 
@@ -223,11 +225,47 @@ def test_run_executes_affected_files(store, repo, monkeypatch):
     assert calls == ["tests/test_core.py"]
     assert payload["runs_truncated"] is False
     assert payload["runs_skipped"] == []
+    assert payload["run_budget_s"] == reports._AFFECTED_RUN_BUDGET_S
     assert payload["all_tests_passed"] is True
     run = payload["test_runs"][0]
     assert run["file_path"] == "tests/test_core.py"
     assert run["success"] is True
     assert run["runner"] == "pytest"
+
+
+def test_run_budget_skips_remaining_files(store, repo, monkeypatch):
+    """The run phase honours an overall wall-time budget: the first bounded
+    batch runs, later batches are skipped with reason ``budget``."""
+    def slow_run(root, file_path=None, timeout=None):
+        time.sleep(1.2)
+        return {
+            "runner": "pytest",
+            "command": ["python", "-m", "pytest", file_path],
+            "exit_code": 0,
+            "success": True,
+            "duration_s": 1.2,
+            "stdout": "1 passed",
+            "stderr": "",
+            "truncated": False,
+        }
+
+    monkeypatch.setattr(execution, "run_tests", slow_run)
+    test_files = [
+        {"file_path": f"tests/test_{i}.py", "exists": True} for i in range(6)
+    ]
+    runs, skipped, truncated = reports._run_affected_tests(
+        repo, test_files, max_runs=10, timeout=60, budget_s=1
+    )
+
+    # The first batch of four runs concurrently (~1.2s), overrunning the
+    # 1s budget; the second batch is skipped.
+    assert len(runs) == reports._AFFECTED_RUN_WORKERS
+    assert not truncated
+    budget_skips = [s for s in skipped if s["reason"] == "budget"]
+    assert len(budget_skips) == len(test_files) - len(runs)
+    assert [s["file_path"] for s in budget_skips] == [
+        entry["file_path"] for entry in test_files[len(runs):]
+    ]
 
 
 def test_run_skips_missing_files(store, repo, monkeypatch):

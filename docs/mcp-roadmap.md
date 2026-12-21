@@ -3,7 +3,12 @@
 > **Status update (2026-12-21):** All five P1 items are implemented and
 > verified (full suite 848 passed; new lock-scope, scan-cap and truncation
 > tests added). `impact` was additionally unified on the lock-release
-> pattern. P2/P3 items below remain open.
+> pattern. **P2 items #6–#9 are now implemented and verified as well**
+> (single doc-kind search in `find_related_decisions`/`investigate_symbol`,
+> budgeted + concurrent `affected_tests` run phase, SQL aggregation in
+> `get_doc_config` list mode, index-backed prefix pass in `find_symbol`
+> partial mode with a new `(project, normalized_symbol)` index; full suite
+> 851 passed). P3 items below remain open.
 
 Audit of all 86 registered MCP tool handlers (src/code_intelligence/tools/),
 plus shared support internals (app, pagination, locking, dispatch), performed
@@ -96,19 +101,24 @@ directory tree) all functional; all four project indexes healthy.
    errors; `.get()` edge-type sort key; `truncated` flag in get_readme
    (section and full modes).
 
-### P2 — medium effort, high benefit
+### P2 — medium effort, high benefit — **all done 2026-12-21**
 
-6. **Single retriever call in find_related_decisions / investigate_symbol**
+6. ✅ **Single retriever call in find_related_decisions / investigate_symbol**
    (effort: S-M, benefit: M). One embedding + one hybrid search over all doc
-   kinds, split adr/non-adr client-side. Halves Ollama round-trips per query.
-7. **Overall time budget + parallel runs for affected_tests run phase**
-   (effort: M, benefit: M-H). Cap total wall time; optionally run files
-   concurrently through the executor with a bounded pool.
-8. **SQL aggregation for get_doc_config list mode** (effort: S, benefit: M).
-   GROUP BY file_path in SQLite instead of loading all chunks.
-9. **Prefix/FTS support for find_symbol partial mode** (effort: M, benefit:
-   M). Exact-prefix matching via the existing normalized_symbol index, or an
-   FTS5 table; keeps `%x%` fallback for compatibility.
+   kinds, split adr/non-adr client-side via `search_doc_kinds` in
+   tools/adr.py. Halves Ollama round-trips per find_related_decisions query.
+7. ✅ **Overall time budget + parallel runs for affected_tests run phase**
+   (effort: M, benefit: M-H). Files run in bounded concurrent batches (4 at
+   a time) under an overall wall-time budget (default 1800 s, overridable
+   with `budget_s`); skipped files carry reason `budget`, the report echoes
+   `run_budget_s`.
+8. ✅ **SQL aggregation for get_doc_config list mode** (effort: S, benefit:
+   M). GROUP BY file_path with a unit-separator GROUP_CONCAT of keys in
+   SQLite; name mode still loads chunk sources.
+9. ✅ **Prefix/FTS support for find_symbol partial mode** (effort: M,
+   benefit: M). Index-backed prefix pass on symbol_name/normalized_symbol
+   (new additive index `idx_code_chunks_project_normalized_symbol`);
+   `%x%` substring search remains as the per-project fallback.
 
 ### P3 — larger effort
 

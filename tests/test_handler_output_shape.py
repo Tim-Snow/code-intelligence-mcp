@@ -954,22 +954,50 @@ def test_get_config_falls_back_to_runtime_without_config_entry():
 
 
 def test_get_doc_config_list_envelope_offset_zero():
-    ctx = _make_ctx()
+    ctx = _make_grouped_config_ctx([
+        {"file_path": "config/app.yaml", "keys_blob": "server" + "\x1f" + "logging"},
+    ])
     payload = _payload(server.get_doc_config, ctx, "proj", limit=10, offset=0)
     _assert_envelope_fields(payload)
     assert payload["count"] == 1
     assert payload["total_available"] == 1
     assert payload["truncated"] is False
-    assert payload["files"]
+    assert payload["files"][0]["keys"] == ["server", "logging"]
 
 
 def test_get_doc_config_list_envelope_past_end():
-    ctx = _make_ctx()
+    ctx = _make_grouped_config_ctx([
+        {"file_path": "config/app.yaml", "keys_blob": "server"},
+    ])
     payload = _payload(server.get_doc_config, ctx, "proj", limit=10, offset=99)
     _assert_envelope_fields(payload)
     assert payload["count"] == 0
     assert payload["total_available"] == 1
     assert payload["truncated"] is False
+
+
+def _make_grouped_config_ctx(rows: list) -> SimpleNamespace:
+    """Fake ctx whose lexical store returns pre-aggregated doc-config rows
+    (list mode GROUP BY output: ``file_path`` plus a unit-separator keys
+    blob), mirroring the SQLite aggregation the handler runs."""
+    lexical_store = SimpleNamespace(
+        fetchall=lambda _sql, _params: list(rows),
+        fetchone=lambda _sql, _params: {"total": len(rows)},
+    )
+    runtime = SimpleNamespace(
+        name="proj",
+        index_lock=threading.RLock(),
+        root="proj",
+        retriever=SimpleNamespace(search=lambda **_: []),
+        lexical_store=lexical_store,
+    )
+    state = AppContext(
+        projects={"proj": runtime},
+        embedder=object(),
+        lock=threading.RLock(),
+        configured_projects={},
+    )
+    return SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
 
 
 def test_get_doc_config_name_mode_returns_full_file_content():
@@ -1433,7 +1461,7 @@ def test_explain_architecture_handles_sqlite_row_records():
 def test_find_related_decisions_title_is_the_record_heading():
     # The record's first section heading is its title, not the title of the
     # section the hit happened to match.
-    payload = _payload(server.find_related_decisions, "q", _make_ctx())
+    payload = _payload(server.find_related_decisions, "q", _make_adr_ctx())
     assert payload["decisions"][0]["title"] == _SAMPLE_ROW["symbol_name"]
 
 
@@ -1447,7 +1475,7 @@ def test_find_related_decisions_envelope_fields():
 
 
 def test_find_related_decisions_omits_symbol_id_by_default():
-    row = _payload(server.find_related_decisions, "q", _make_ctx())["decisions"][0]
+    row = _payload(server.find_related_decisions, "q", _make_adr_ctx())["decisions"][0]
     assert "symbol_id" not in row
     for key in ("title", "file_path", "start_line", "end_line",
                 "sections_in_record", "status", "preview"):
@@ -1456,7 +1484,7 @@ def test_find_related_decisions_omits_symbol_id_by_default():
 
 def test_find_related_decisions_includes_symbol_id_when_verbose():
     row = _payload(
-        server.find_related_decisions, "q", _make_ctx(), verbose=True
+        server.find_related_decisions, "q", _make_adr_ctx(), verbose=True
     )["decisions"][0]
     assert row["symbol_id"] == _SAMPLE_ROW["symbol_id"]
 
@@ -1464,10 +1492,36 @@ def test_find_related_decisions_includes_symbol_id_when_verbose():
 def test_find_related_decisions_groups_hits_by_record_file():
     # The stub returns the same row (one file_path) for every hit, so all
     # hits collapse into a single grouped decision.
-    payload = _payload(server.find_related_decisions, "q", _make_ctx())
+    payload = _payload(server.find_related_decisions, "q", _make_adr_ctx())
     assert len(payload["decisions"]) == 1
     assert payload["decisions"][0]["file_path"] == _SAMPLE_ROW["file_path"]
     assert payload["decisions"][0]["status"] is None
+
+
+def _make_adr_ctx() -> SimpleNamespace:
+    """Fake ctx whose single doc-kind search returns one ADR record hit and
+    one non-ADR hit, so the client-side split populates both lists."""
+    adr_row = {**_SAMPLE_ROW, "symbol_kind": "adr"}
+    note_row = {**_SAMPLE_ROW, "symbol_kind": "note", "symbol_id": "a.md:1:1"}
+    retriever = SimpleNamespace(search=lambda **_kwargs: [adr_row, note_row])
+    lexical_store = SimpleNamespace(
+        fetchall=lambda _sql, _params: [_SAMPLE_ROW],
+        fetchone=lambda _sql, _params: {"total": 1},
+    )
+    runtime = SimpleNamespace(
+        name="proj",
+        index_lock=threading.RLock(),
+        root="proj",
+        retriever=retriever,
+        lexical_store=lexical_store,
+    )
+    state = AppContext(
+        projects={"proj": runtime},
+        embedder=object(),
+        lock=threading.RLock(),
+        configured_projects={},
+    )
+    return SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
 
 
 def test_search_docs_rejects_unknown_kind():
@@ -1717,10 +1771,100 @@ def test_find_symbol_escapes_like_wildcards():
     payload = _payload(server.find_symbol, "we%rd_1", ctx)
     assert payload["count"] == 1
     assert "ESCAPE" in seen["sql"]
-    # The raw-name patterns carry escaped wildcards; the escape backslash
-    # itself is doubled.
-    literal_patterns = [p for p in seen["params"] if isinstance(p, str) and p.startswith("%we")]
-    assert "%we\\%rd\\_1%" in literal_patterns
+    # The partial mode runs the prefix pass first: the pattern carries the
+    # escaped wildcards without a leading wildcard (index seekable) and the
+    # escape backslash itself is doubled.
+    assert "we\\%rd\\_1%" in seen["params"]
+
+
+def _find_symbol_probe_ctx(seen: dict):
+    """Fake ctx for find_symbol query-plan probing tests.
+
+    ``fetchall``/``fetchone`` record which query mode ran: the substring
+    (contains) patterns carry a leading wildcard, the prefix patterns do
+    not. Prefix mode returns nothing; contains mode returns one row.
+    """
+
+    def is_contains(params):
+        return any(
+            isinstance(p, str) and p.startswith("%we") for p in params
+        )
+
+    def fetchall(_sql, params):
+        seen.setdefault("queries", []).append(
+            "contains" if is_contains(params) else "prefix"
+        )
+        if is_contains(params):
+            return [dict(_SAMPLE_ROW)]
+        return []
+
+    def fetchone(_sql, params):
+        return {"total": 1 if is_contains(params) else 0}
+
+    lexical_store = SimpleNamespace(fetchall=fetchall, fetchone=fetchone)
+    runtime = SimpleNamespace(
+        name="proj",
+        index_lock=threading.RLock(),
+        root="proj",
+        retriever=SimpleNamespace(search=lambda **_kwargs: []),
+        lexical_store=lexical_store,
+    )
+    state = AppContext(
+        projects={"proj": runtime},
+        embedder=object(),
+        lock=threading.RLock(),
+        configured_projects={},
+    )
+    return SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
+
+
+def test_find_symbol_falls_back_to_substring_when_no_prefix_match():
+    # Prefix pass finds nothing; the handler falls back to the substring
+    # query so compatibility is preserved.
+    seen: dict = {}
+    ctx = _find_symbol_probe_ctx(seen)
+    payload = _payload(server.find_symbol, "we%rd_1", ctx)
+
+    assert seen["queries"] == ["prefix", "contains"]
+    assert payload["count"] == 1
+    assert payload["total_available"] == 1
+
+
+def test_find_symbol_prefix_match_skips_substring_scan():
+    # When the prefix pass returns rows, the substring scan must not run.
+    seen: dict = {"queries": [], "contains_rows": [dict(_SAMPLE_ROW)]}
+
+    def fetchall(_sql, params):
+        contains = any(
+            isinstance(p, str) and p.startswith("%we") for p in params
+        )
+        seen["queries"].append("contains" if contains else "prefix")
+        if contains:
+            return seen["contains_rows"]
+        return [dict(_SAMPLE_ROW)]
+
+    lexical_store = SimpleNamespace(
+        fetchall=fetchall,
+        fetchone=lambda _sql, params: {"total": 1},
+    )
+    runtime = SimpleNamespace(
+        name="proj",
+        index_lock=threading.RLock(),
+        root="proj",
+        retriever=SimpleNamespace(search=lambda **_kwargs: []),
+        lexical_store=lexical_store,
+    )
+    state = AppContext(
+        projects={"proj": runtime},
+        embedder=object(),
+        lock=threading.RLock(),
+        configured_projects={},
+    )
+    ctx = SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
+
+    payload = _payload(server.find_symbol, "we%rd_1", ctx)
+    assert seen["queries"] == ["prefix"]
+    assert payload["count"] == 1
 
 
 def test_find_symbol_offset_applied_once():

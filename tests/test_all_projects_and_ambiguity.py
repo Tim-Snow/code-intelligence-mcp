@@ -437,6 +437,27 @@ def test_impact_single_project_error_payload_unchanged(monkeypatch):
     assert "nodes" not in payload
 
 
+def _make_mixed_doc_ctx(project_names: list[str]) -> SimpleNamespace:
+    """Ctx for find_related_decisions: one search returns an ADR hit and a
+    non-ADR hit per project, so both lists of the split are populated."""
+    projects = {}
+    for name in project_names:
+        runtime = _make_runtime(name, Path("."))
+        adr_row = {**_row_for(name, name), "symbol_kind": "adr"}
+        note_row = {**_row_for(name, name), "symbol_kind": "note"}
+        runtime.retriever = SimpleNamespace(
+            search=lambda _adr=adr_row, _note=note_row, **_kwargs: [_adr, _note]
+        )
+        projects[name] = runtime
+    state = AppContext(
+        projects=projects,
+        embedder=object(),
+        lock=threading.RLock(),
+        configured_projects={},
+    )
+    return SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
+
+
 # --- all_projects on docs/adr tools ---------------------------------------
 
 
@@ -467,7 +488,7 @@ def test_search_adrs_all_projects_merges_and_tags():
 
 
 def test_find_related_decisions_all_projects_merges_and_tags():
-    ctx = _make_ctx(["alpha", "beta"], {})
+    ctx = _make_mixed_doc_ctx(["alpha", "beta"])
     payload = _payload(server.find_related_decisions, "q", ctx, all_projects=True)
     assert payload["all_projects"] is True
     assert {row["project"] for row in payload["decisions"]} == {"alpha", "beta"}
@@ -475,7 +496,7 @@ def test_find_related_decisions_all_projects_merges_and_tags():
 
 
 def test_find_related_decisions_single_project_passthrough_unchanged():
-    ctx = _make_ctx(["alpha"], {})
+    ctx = _make_mixed_doc_ctx(["alpha"])
     payload = _payload(server.find_related_decisions, "q", ctx)
     assert "all_projects" not in payload
     assert payload["project"] == "alpha"

@@ -31,6 +31,39 @@ from code_intelligence.pagination import clamp, envelope, paginate
 from code_intelligence.tools._shared import register
 
 
+# ``find_related_decisions`` returns a small set of non-ADR documentation
+# sections alongside the ADR records; both come from ONE hybrid search over
+# all documentation kinds (one embedding round-trip), split client-side.
+_RELATED_DOCS_LIMIT = 5
+
+
+def search_doc_kinds(
+    runtime: ProjectRuntime,
+    lexical_weight: float,
+    query: str,
+    limit: int,
+    candidate_limit: int,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """One hybrid search over all documentation kinds, split client-side.
+
+    Returns ``(adr_results, other_results)`` in fused rank order. Sharing a
+    single search — and its embedding round-trip — between the ADR and the
+    non-ADR documentation parts halves the network cost versus two
+    kind-restricted searches (roadmap P2 #6).
+    """
+    results = runtime.retriever.search(
+        query=query,
+        project=runtime.name,
+        limit=limit,
+        candidate_limit=candidate_limit,
+        lexical_weight=lexical_weight,
+        kinds=set(DOC_CHUNK_KINDS),
+    )
+    adr_results = [item for item in results if item.get("symbol_kind") == "adr"]
+    other_results = [item for item in results if item.get("symbol_kind") != "adr"]
+    return adr_results, other_results
+
+
 def _read_document(resolved: Path) -> str:
     """Read a document off the event loop (blocking file I/O)."""
     return resolved.read_bytes().decode("utf-8", errors="replace")
@@ -435,26 +468,20 @@ def find_related_decisions(
 
     # Retrieval runs outside ``state.lock``: the hybrid retriever performs
     # network I/O (embedding + Qdrant) and other tools must not stall behind
-    # the app lock. ``runtime.index_lock`` guards store consistency.
+    # the app lock. ``runtime.index_lock`` guards store consistency. One
+    # search over all documentation kinds serves both the ADR records and
+    # the non-ADR sections (single embedding round-trip).
     for runtime in selected:
         if first_runtime is None:
             first_runtime = runtime
+        fetch_window = fetch_count + _RELATED_DOCS_LIMIT
         with runtime.index_lock:
-            adr_results = runtime.retriever.search(
-                query=query,
-                project=runtime.name,
-                limit=fetch_count,
-                candidate_limit=max(40, fetch_count * 4),
-                lexical_weight=state.lexical_weight,
-                kinds={"adr"},
-            )
-            other_results = runtime.retriever.search(
-                query=query,
-                project=runtime.name,
-                limit=5,
-                candidate_limit=20,
-                lexical_weight=state.lexical_weight,
-                kinds=set(DOC_CHUNK_KINDS) - {"adr"},
+            adr_results, other_results = search_doc_kinds(
+                runtime,
+                state.lexical_weight,
+                query,
+                limit=fetch_window,
+                candidate_limit=max(80, fetch_window * 4),
             )
 
         # A project whose ADR results fill the fetch window can hide further
@@ -469,7 +496,7 @@ def find_related_decisions(
                 row["project"] = runtime.name
         per_project.append(decisions)
 
-        for result in other_results:
+        for result in other_results[:_RELATED_DOCS_LIMIT]:
             row = {
                 "symbol_name": result.get("symbol_name"),
                 "symbol_kind": result.get("symbol_kind"),

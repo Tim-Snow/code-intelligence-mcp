@@ -42,6 +42,11 @@ def find_symbol(
     ``start_line`` and ``end_line``. Pass ``verbose=True`` to also
     include the ``symbol_id``.
 
+    Partial mode prefers index-backed prefix matches on the symbol-name
+    columns; a project without any prefix match falls back to substring
+    matching on all name columns, so substring results are preserved for
+    compatibility.
+
     ``results`` is paged with ``limit``/``offset`` and the response carries
     ``count``, ``offset``, ``total_available`` and ``truncated``.
 
@@ -64,8 +69,13 @@ def find_symbol(
     )
     pattern = f"%{escaped}%"
     normalized_pattern = f"%{normalized_escaped}%"
+    # Prefix patterns (no leading wildcard) can seek the btree indexes on
+    # (project, symbol_name) and (project, normalized_symbol); a leading-%
+    # substring LIKE cannot.
+    prefix_pattern = f"{escaped}%"
+    normalized_prefix = f"{normalized_escaped}%"
 
-    # Build the WHERE clause (shared between main query and count query)
+    # Build the WHERE clauses (shared between main queries and count queries)
     where = "WHERE project = ?"
 
     where_params: list[Any] = []
@@ -79,7 +89,15 @@ def find_symbol(
         """
         where_params.extend([normalized, normalized])
     else:
-        where += """
+        prefix_where = where + """
+            AND (
+                normalized_symbol LIKE ? ESCAPE '\\'
+                OR symbol_name LIKE ? ESCAPE '\\'
+            )
+        """
+        prefix_where_params = [normalized_prefix, prefix_pattern]
+
+        contains_where = where + """
             AND (
                 normalized_symbol LIKE ? ESCAPE '\\'
                 OR normalized_qualified LIKE ? ESCAPE '\\'
@@ -87,45 +105,35 @@ def find_symbol(
                 OR qualified_name LIKE ? ESCAPE '\\'
             )
         """
-        where_params.extend([
+        contains_where_params = [
             normalized_pattern,
             normalized_pattern,
             pattern,
             pattern,
-        ])
+        ]
 
-    count_sql = f"SELECT COUNT(*) AS total FROM code_chunks {where}"
-
-    sql = f"""
-        SELECT
-            symbol_id,
-            symbol_name,
-            qualified_name,
-            symbol_kind,
-            language,
-            file_path,
-            start_line,
-            end_line
-        FROM code_chunks
-        {where}
-        ORDER BY
-            CASE
-                WHEN normalized_symbol = ? THEN 0
-                WHEN normalized_qualified = ? THEN 1
-                ELSE 2
-            END,
-            start_line
-        LIMIT ?
-    """
-
-    # The SQL fetches the whole window from row 0; ``paginate`` applies the
-    # caller's offset once on the merged rows. Passing ``offset`` here too
-    # would skip the offset twice.
-    query_params: list[Any] = where_params + [
-        normalized,
-        normalized,
-        fetch_count,
-    ]
+    def main_sql(where_clause: str) -> str:
+        return f"""
+            SELECT
+                symbol_id,
+                symbol_name,
+                qualified_name,
+                symbol_kind,
+                language,
+                file_path,
+                start_line,
+                end_line
+            FROM code_chunks
+            {where_clause}
+            ORDER BY
+                CASE
+                    WHEN normalized_symbol = ? THEN 0
+                    WHEN normalized_qualified = ? THEN 1
+                    ELSE 2
+                END,
+                start_line
+            LIMIT ?
+        """
 
     results: list[dict[str, Any]] = []
     first_runtime: ProjectRuntime | None = None
@@ -144,19 +152,66 @@ def find_symbol(
             if first_runtime is None:
                 first_runtime = runtime
 
-            # Count query: [project, *where_params]
-            count_params = [runtime.name] + where_params
-            row = runtime.lexical_store.fetchone(count_sql, count_params)
-            project_total = row["total"] if row else 0
+            if exact:
+                # Count query: [project, *where_params]
+                count_params = [runtime.name] + where_params
+                row = runtime.lexical_store.fetchone(
+                    f"SELECT COUNT(*) AS total FROM code_chunks {where}",
+                    count_params,
+                )
+                project_total = row["total"] if row else 0
+                # Main query: [project, *where_params, normalized,
+                #              normalized, fetch_count]
+                main_params = [runtime.name] + where_params + [
+                    normalized,
+                    normalized,
+                    fetch_count,
+                ]
+                rows = runtime.lexical_store.fetchall(
+                    main_sql(where), main_params
+                )
+            else:
+                # Prefix pass first: the LIKE patterns have no leading
+                # wildcard, so the (project, symbol_name) and
+                # (project, normalized_symbol) indexes are seekable.
+                count_row = runtime.lexical_store.fetchone(
+                    f"SELECT COUNT(*) AS total FROM code_chunks {prefix_where}",
+                    [runtime.name] + prefix_where_params,
+                )
+                prefix_total = count_row["total"] if count_row else 0
+                prefix_rows = runtime.lexical_store.fetchall(
+                    main_sql(prefix_where),
+                    [runtime.name] + prefix_where_params + [
+                        normalized,
+                        normalized,
+                        fetch_count,
+                    ],
+                )
+                if prefix_rows or prefix_total:
+                    project_total = prefix_total
+                    rows = prefix_rows
+                else:
+                    # Compatibility fallback: substring matching on all
+                    # name columns for projects with no prefix matches.
+                    count_row = runtime.lexical_store.fetchone(
+                        f"SELECT COUNT(*) AS total FROM code_chunks {contains_where}",
+                        [runtime.name] + contains_where_params,
+                    )
+                    project_total = count_row["total"] if count_row else 0
+                    rows = runtime.lexical_store.fetchall(
+                        main_sql(contains_where),
+                        [runtime.name] + contains_where_params + [
+                            normalized,
+                            normalized,
+                            fetch_count,
+                        ],
+                    )
+
             total_sum += project_total
             # A project whose match count reaches the fetch window can hide
             # further matches, so the summed total is no longer exact.
             if total_sum >= fetch_count:
                 count_reached_cap = True
-
-            # Main query: [project, *where_params, normalized, normalized, fetch_count]
-            main_params = [runtime.name] + query_params
-            rows = runtime.lexical_store.fetchall(sql, main_params)
 
             for row in rows:
                 record = {

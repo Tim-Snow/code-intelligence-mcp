@@ -94,6 +94,14 @@ class LexicalStore(LexicalGraphQueries):
             CREATE INDEX IF NOT EXISTS idx_code_chunks_project_symbol_name
             ON code_chunks (project, symbol_name)
         """)
+        # Index-backed prefix lookups for ``find_symbol`` partial mode: a
+        # leading-% substring LIKE cannot seek any btree index, so the tool
+        # prefers prefix matches on this column and falls back to substring
+        # search only when a project has no prefix matches.
+        self.connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_code_chunks_project_normalized_symbol
+            ON code_chunks (project, normalized_symbol)
+        """)
 
         row = self.fetchone(
             "SELECT sql FROM sqlite_master WHERE name = 'code_chunks_fts'"

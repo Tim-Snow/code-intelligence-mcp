@@ -380,23 +380,47 @@ def get_doc_config(
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
 
-        rows = runtime.lexical_store.fetchall(
-            """
-            SELECT
-                file_path,
-                symbol_name,
-                symbol_kind,
-                start_line,
-                end_line,
-                source
-            FROM code_chunks
-            WHERE project = ?
-                AND language IN ('yaml', 'json')
-                AND symbol_kind <> 'api-spec'
-            ORDER BY file_path ASC, start_line ASC
-            """,
-            (runtime.name,),
-        )
+        if name:
+            # Name mode needs every chunk's source, so the full rows load.
+            rows = runtime.lexical_store.fetchall(
+                """
+                SELECT
+                    file_path,
+                    symbol_name,
+                    symbol_kind,
+                    start_line,
+                    end_line,
+                    source
+                FROM code_chunks
+                WHERE project = ?
+                    AND language IN ('yaml', 'json')
+                    AND symbol_kind <> 'api-spec'
+                ORDER BY file_path ASC, start_line ASC
+                """,
+                (runtime.name,),
+            )
+        else:
+            # List mode aggregates in SQLite: one row per file with the
+            # keys joined by a unit separator (ordered by start_line inside
+            # the subquery), instead of loading every chunk's source.
+            rows = runtime.lexical_store.fetchall(
+                """
+                SELECT
+                    file_path,
+                    GROUP_CONCAT(symbol_name, char(31)) AS keys_blob
+                FROM (
+                    SELECT file_path, symbol_name
+                    FROM code_chunks
+                    WHERE project = ?
+                        AND language IN ('yaml', 'json')
+                        AND symbol_kind <> 'api-spec'
+                    ORDER BY file_path ASC, start_line ASC
+                )
+                GROUP BY file_path
+                ORDER BY file_path ASC
+                """,
+                (runtime.name,),
+            )
 
     if not rows:
         return json_result({
@@ -444,14 +468,15 @@ def get_doc_config(
             "truncated": len(content) > 50_000,
         })
 
-    files: dict[str, dict] = {}
-    for row in rows:
-        fp = row["file_path"]
-        if fp not in files:
-            files[fp] = {"file_path": fp, "keys": []}
-        files[fp]["keys"].append(row["symbol_name"])
-
-    all_files = list(files.values())
+    # List mode: the SQL aggregation returns one row per file with the
+    # top-level keys joined by a unit separator.
+    all_files = [
+        {
+            "file_path": row["file_path"],
+            "keys": str(row["keys_blob"]).split("\x1f"),
+        }
+        for row in rows
+    ]
     page = paginate(all_files, offset, limit)
     total_available = len(all_files)
 
