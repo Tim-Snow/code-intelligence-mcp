@@ -12,7 +12,6 @@ from code_intelligence.app import (
     _project_error_payload,
     _selected_runtimes,
     json_result,
-    resolve_project,
 )
 from code_intelligence.pagination import clamp, envelope, paginate
 from code_intelligence.tools._shared import register

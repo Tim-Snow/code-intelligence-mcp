@@ -85,10 +85,6 @@ def search_adrs(
     })
 
 
-
-
-
-
 def _adr_status(source: str) -> str | None:
     """Extract the value of a MADR-style Status section, if present.
 

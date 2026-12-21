@@ -296,6 +296,27 @@ def test_handler_db_list_databases_paged(project):
     assert payload["databases"][0]["path"] == "data/app.db"
 
 
+def test_handler_db_list_databases_cap_reports_unknown_total(tmp_path, monkeypatch):
+    """A capped discovery must not present the capped length as the total."""
+    root = tmp_path / "proj"
+    root.mkdir()
+    for name in ("one.db", "two.db", "three.db"):
+        conn = sqlite3.connect(root / name)
+        conn.execute("CREATE TABLE t (x)")
+        conn.commit()
+        conn.close()
+    monkeypatch.setattr(dbops, "MAX_DISCOVERED", 2)
+    (tmp_path / "idx").mkdir()
+    project = SimpleNamespace(root=root, index_path=tmp_path / "idx")
+
+    payload = _call(
+        server_db_list_databases, _state(project), limit=10, offset=0
+    )
+    assert payload["count"] == 2
+    # Discovery hit the cap, so the true total is unknown.
+    assert payload["total_available"] is None
+
+
 def test_handler_db_query_error_payload(project):
     payload = _call(
         server_db_query, _state(project), sql="UPDATE users SET name = 'x'"

@@ -20,6 +20,8 @@ from code_intelligence.indexing import index_file, remove_file
 from code_intelligence.locking import IndexBusy, project_lock
 from code_intelligence.pagination import clamp, envelope, paginate
 from code_intelligence.tools._shared import register
+
+
 @register
 async def list_directory(
     ctx: Context[AppContext],

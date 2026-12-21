@@ -97,6 +97,8 @@ from code_intelligence.tools.filesystem import (  # noqa: F401
     file_exists,
     get_project_roots,
     append_file,
+    write_file,
+    delete_file,
 )
 
 from code_intelligence.tools.git import (  # noqa: F401
@@ -125,6 +127,7 @@ from code_intelligence.tools.database import (  # noqa: F401
 
 from code_intelligence.tools.diagnostics import (  # noqa: F401
     index_status,
+    reindex_project,
     get_service_status,
     get_recent_logs,
     search_logs,

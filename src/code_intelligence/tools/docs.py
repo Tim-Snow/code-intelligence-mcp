@@ -42,6 +42,11 @@ def search_docs(
 
     state = ctx.request_context.lifespan_context
 
+    if kind and kind not in DOC_CHUNK_KINDS:
+        return json_result({
+            "error": f"kind must be one of: {', '.join(sorted(DOC_CHUNK_KINDS))}"
+        })
+
     limit, offset = clamp(limit, offset, 30)
     fetch_count = offset + limit
 
@@ -370,6 +375,11 @@ def list_docs(
     """
 
     state = ctx.request_context.lifespan_context
+
+    if kind and kind not in DOC_CHUNK_KINDS:
+        return json_result({
+            "error": f"kind must be one of: {', '.join(sorted(DOC_CHUNK_KINDS))}"
+        })
 
     limit, offset = clamp(limit, offset, 200)
     fetch_count = offset + limit

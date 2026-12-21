@@ -5,6 +5,7 @@ All five Phase-1 handlers return a uniform pagination envelope with
 The ``verbose`` flag gates ``symbol_id`` and retrieval diagnostics.
 """
 
+import asyncio
 import json
 import sqlite3
 import threading
@@ -921,3 +922,58 @@ def test_find_related_decisions_groups_hits_by_record_file():
     assert len(payload["decisions"]) == 1
     assert payload["decisions"][0]["file_path"] == _SAMPLE_ROW["file_path"]
     assert payload["decisions"][0]["status"] is None
+
+
+def test_search_docs_rejects_unknown_kind():
+    payload = _payload(server.search_docs, "q", _make_ctx(), kind="readmes")
+    assert "kind must be one of" in payload["error"]
+    for kind in ("readme", "api-spec", "adr", "guide", "note"):
+        assert kind in payload["error"]
+
+
+def test_list_docs_rejects_unknown_kind():
+    payload = _payload(server.list_docs, _make_ctx(), kind="code")
+    assert "kind must be one of" in payload["error"]
+
+
+def test_every_tool_module_is_registered_on_the_shared_server():
+    """Importing the tools package registers every handler module."""
+    from code_intelligence.mcp_server import mcp
+
+    names = {tool.name for tool in asyncio.run(mcp.list_tools())}
+    expected = {
+        # search
+        "search_code",
+        # docs
+        "search_docs", "get_readme", "get_config", "get_doc_config",
+        "list_docs", "explain_architecture",
+        # adr
+        "search_adrs", "find_related_decisions",
+        # symbols
+        "find_symbol", "query_symbol_edges", "get_file_structure", "get_symbol",
+        # filesystem
+        "list_directory", "read_file", "read_files", "get_file_info",
+        "find_files", "search_text", "get_directory_tree", "file_exists",
+        "get_project_roots", "append_file", "write_file", "delete_file",
+        # git
+        "git_status", "git_diff", "git_log", "git_blame", "git_changed_files",
+        "git_commit_summary", "git_branch_context", "git_stage", "git_commit",
+        "git_checkout", "generate_conventional_commit_message",
+        # database
+        "db_list_databases", "db_inspect_schema", "db_relationships",
+        "db_migrations", "db_search_sql", "db_query", "db_explain",
+        # diagnostics
+        "index_status", "reindex_project", "get_service_status",
+        "get_recent_logs", "search_logs", "get_application_errors",
+        "inspect_process", "get_system_resources", "run_tests",
+        "run_test_for_file", "run_build", "get_test_failures", "get_coverage",
+        # graph
+        "graph_summary", "explain_module", "entry_points", "hotspots",
+        "call_cycles", "impact", "trace_symbol", "callers", "callees",
+        "references_in", "references_out", "importees", "importers",
+        # flow
+        "data_flow", "dataflow_trace",
+        # reports
+        "investigate_symbol",
+    }
+    assert names == expected

@@ -39,9 +39,9 @@ async def db_list_databases(
     """List SQLite database files discovered under the project root.
 
     ``databases`` is paged with ``limit``/``offset``; ``total_available`` is
-    the number of discovered databases. Files without a SQLite header and
-    files under excluded directories or the project index directory are
-    skipped.
+    the number of discovered databases, or ``None`` when discovery hit its
+    result cap. Files without a SQLite header and files under excluded
+    directories or the project index directory are skipped.
     """
 
     state = ctx.request_context.lifespan_context
@@ -64,10 +64,13 @@ async def db_list_databases(
             return _db_error(exc, runtime.name)
 
     databases = result["databases"]
+    # Discovery is capped: when the cap was hit the true total is unknown,
+    # so report None instead of the capped list length.
+    total_available = None if result["truncated"] else len(databases)
     page = paginate(databases, offset, limit)
     return json_result({
         "project": runtime.name,
-        **envelope(page, len(databases), databases=list(page.items)),
+        **envelope(page, total_available, databases=list(page.items)),
     })
 
 

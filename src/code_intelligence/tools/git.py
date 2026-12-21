@@ -16,6 +16,8 @@ from code_intelligence.app import (
 from code_intelligence.git import GitError
 from code_intelligence.pagination import clamp, envelope, paginate
 from code_intelligence.tools._shared import register
+
+
 @register
 async def git_status(
     ctx: Context[AppContext],
