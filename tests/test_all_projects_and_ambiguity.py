@@ -159,6 +159,74 @@ def test_search_code_all_projects_interleaves_round_robin():
     assert order == ["alpha", "beta", "alpha", "beta"]
 
 
+def test_search_code_all_projects_exact_total_when_no_project_capped():
+    # Two projects each return fewer rows than the fetch window (limit=2,
+    # offset=0), so the merged total is exact even though it fills the page.
+    def _one_row_runtime(name: str) -> SimpleNamespace:
+        rows = [_row_for(name, name)]
+        retriever = SimpleNamespace(search=lambda **_kwargs: rows)
+        return SimpleNamespace(
+            name=name,
+            index_lock=threading.RLock(),
+            retriever=retriever,
+            lexical_store=SimpleNamespace(
+                fetchall=lambda _sql, _params: rows,
+                fetchone=lambda _sql, _params: {"total": 1},
+            ),
+            root=Path("."),
+        )
+
+    state = AppContext(
+        projects={"alpha": _one_row_runtime("alpha"), "beta": _one_row_runtime("beta")},
+        embedder=object(),
+        lock=threading.RLock(),
+        configured_projects={},
+    )
+    ctx = SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
+    payload = _payload(
+        server.search_code, "q", ctx, all_projects=True, limit=2, offset=0
+    )
+    assert payload["total_available"] == 2
+    assert payload["count"] == 2
+    assert payload["truncated"] is False
+
+
+def test_search_code_all_projects_total_unknown_when_project_capped():
+    # One project fills its fetch window (fetch_count=2) while the other
+    # returns fewer rows: the capped project may hide further matches, so
+    # the merged total is not exact.
+    def _runtime(name: str, rows: list[dict]) -> SimpleNamespace:
+        retriever = SimpleNamespace(search=lambda **_kwargs: rows)
+        return SimpleNamespace(
+            name=name,
+            index_lock=threading.RLock(),
+            retriever=retriever,
+            lexical_store=SimpleNamespace(
+                fetchall=lambda _sql, _params: rows,
+                fetchone=lambda _sql, _params: {"total": len(rows)},
+            ),
+            root=Path("."),
+        )
+
+    alpha_rows = [
+        _row_for("alpha", "alpha"),
+        {**_row_for("alpha", "alpha"), "symbol_name": "second_alpha"},
+    ]
+    beta_rows = [_row_for("beta", "beta")]
+    state = AppContext(
+        projects={"alpha": _runtime("alpha", alpha_rows), "beta": _runtime("beta", beta_rows)},
+        embedder=object(),
+        lock=threading.RLock(),
+        configured_projects={},
+    )
+    ctx = SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
+    payload = _payload(
+        server.search_code, "q", ctx, all_projects=True, limit=2, offset=0
+    )
+    assert payload["total_available"] is None
+    assert payload["truncated"] is True
+
+
 def test_find_symbol_all_projects_merges_and_tags():
     ctx = _make_ctx(["alpha", "beta"], {})
     payload = _payload(server.find_symbol, "main", ctx, all_projects=True)

@@ -65,6 +65,7 @@ def search_code(
 
     per_project: list[list[dict[str, Any]]] = []
     first_runtime: ProjectRuntime | None = None
+    capped = False
 
     with state.lock:
         try:
@@ -85,6 +86,14 @@ def search_code(
                     kinds=kind_set,
                     exclude_tests=exclude_tests,
                 )
+
+            # A project whose results fill the fetch window can hide further
+            # matches, so the merged total is no longer exact (same guard as
+            # find_symbol). Per-project capping cannot be inferred from the
+            # merged length: one capped project still leaves len(output) below
+            # fetch_count when fewer rows survive fusion in other projects.
+            if len(results) >= fetch_count:
+                capped = True
 
             rows: list[dict[str, Any]] = []
             for result in results:
@@ -128,7 +137,7 @@ def search_code(
         output = [row for rows in per_project for row in rows]
 
     page = paginate(output, offset, limit)
-    total_available = len(output) if len(output) < fetch_count else None
+    total_available = None if capped else len(output)
 
     if all_projects:
         return json_result({
