@@ -12,6 +12,7 @@ import posixpath
 import re
 from pathlib import Path
 
+from code_intelligence.discovery import LANGUAGES
 from code_intelligence.git import (
     DEFAULT_TIMEOUT,
     GitError,
@@ -111,13 +112,19 @@ def _classify_file(path: str) -> str:
         return "ci"
     if name in _BUILD_FILES:
         return "build"
-    parts = path.lower().rsplit("/", 1)
-    if (
-        name.endswith(_DOC_SUFFIXES)
-        or name.split(".", 1)[0] in _DOC_NAMES
-        or (len(parts) > 1 and parts[0].rsplit("/", 1)[-1] in ("doc", "docs"))
-    ):
+    doc_suffix = name.endswith(_DOC_SUFFIXES)
+    doc_name = name.split(".", 1)[0] in _DOC_NAMES and (
+        "." not in name or doc_suffix or name.endswith(".txt")
+    )
+    if doc_suffix or doc_name:
         return "docs"
+    parent = path.lower().rsplit("/", 1)[0].rsplit("/", 1)[-1] if "/" in path else ""
+    # A doc/ or docs/ directory only marks non-code files as documentation;
+    # code files under it (docs/conf.py, code samples) keep their category.
+    if parent in ("doc", "docs"):
+        suffix = posixpath.splitext(name)[1]
+        if "." not in name or suffix not in LANGUAGES:
+            return "docs"
     if (
         name in _CONFIG_FILES
         or name.startswith("requirements")
@@ -126,6 +133,16 @@ def _classify_file(path: str) -> str:
     ):
         return "config"
     return "source"
+
+
+_CATEGORY_PRIORITY = ("test", "docs", "ci", "build", "config")
+_TYPE_BY_CATEGORY = {
+    "test": "test",
+    "docs": "docs",
+    "ci": "ci",
+    "build": "build",
+    "config": "chore",
+}
 
 
 def _resolve_type(entries: list[dict]) -> str:
@@ -140,16 +157,13 @@ def _resolve_type(entries: list[dict]) -> str:
         if "update" in actions:
             return "fix"
         return "refactor"
-    for category, commit_type in (
-        ("test", "test"),
-        ("docs", "docs"),
-        ("ci", "ci"),
-        ("build", "build"),
-        ("config", "chore"),
-    ):
-        if category in categories:
-            return commit_type
-    return "chore"
+    # Without source files, the majority of the remaining categories decides
+    # the type; ties keep the behavioural-first precedence order.
+    counts: dict[str, int] = {}
+    for entry in entries:
+        counts[entry["category"]] = counts.get(entry["category"], 0) + 1
+    category = max(_CATEGORY_PRIORITY, key=lambda c: counts.get(c, 0))
+    return _TYPE_BY_CATEGORY[category]
 
 
 def _resolve_scope(entries: list[dict]) -> str | None:
@@ -235,11 +249,12 @@ def commit_message(
     Summarizes the index (staged changes) by default, the worktree when
     ``staged`` is False, or the diff against ``base`` when that is given.
     The type comes from what changed (added source is feat, modified
-    source is fix, deleted or renamed source is refactor; test, doc, CI,
-    build and config files map to test, docs, ci, build and chore), the
-    scope from the files' common directory, and the description from the
-    per-file actions. The result is deterministic and needs no external
-    service.
+    source is fix, deleted or renamed source is refactor; when no source
+    files changed, the majority of test, doc, CI, build and config files
+    maps to test, docs, ci, build and chore, with ties broken
+    test-first), the scope from the files' common directory, and the
+    description from the per-file actions. The result is deterministic
+    and needs no external service.
     """
     if staged and base is not None:
         raise GitError("staged and base are mutually exclusive.")

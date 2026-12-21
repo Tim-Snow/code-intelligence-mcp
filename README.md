@@ -543,7 +543,6 @@ The actual source tree may contain additional modules.
 
 ### Analysis quality
 
-- Improve `generate_conventional_commit_message` type detection: the heuristic misclassified mostly-behavioural changesets as `docs:`.
 - Complete receiver-aware call-graph attribution: legacy edge rows keep NULL receivers until reindexed, so one-element `call_cycles` entries may be false positives.
 - Data-flow limits: model operators inside composite arguments; resolve dynamic scoping and aliasing (best-effort today).
 - Restructure the tools/server import order so `code_intelligence.tools` can be imported before `code_intelligence.server` (currently circular).

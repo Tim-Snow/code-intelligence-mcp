@@ -432,3 +432,51 @@ def test_commit_message_rename_refactor(repo):
     assert result["files"] == [
         {"action": "rename", "status": "R", "path": "z.py", "old_path": "a.py"}
     ]
+
+
+def test_commit_message_docs_dir_code_is_behavioural(repo):
+    _run(repo, "reset", "-q", "d.py")
+    docs = repo / "docs"
+    docs.mkdir()
+    (docs / "conf.py").write_text("extensions = []\n")
+    _run(repo, "add", "docs")
+    _run(repo, "commit", "-q", "-m", "docs scaffold")
+    (docs / "conf.py").write_text("extensions = ['myst']\n")
+    (docs / "guide.md").write_text("# Guide\n")
+    _run(repo, "add", "docs")
+    result = commit_message(repo)
+    assert result["type"] == "fix"
+    assert {entry["path"] for entry in result["files"]} == {
+        "docs/conf.py",
+        "docs/guide.md",
+    }
+
+
+def test_commit_message_docs_dir_prose_stays_docs(repo):
+    _run(repo, "reset", "-q", "d.py")
+    (repo / "docs").mkdir()
+    (repo / "docs" / "guide.md").write_text("# Guide\n")
+    _run(repo, "add", "docs")
+    result = commit_message(repo)
+    assert result["type"] == "docs"
+    assert result["subject"] == "docs: add docs/guide.md"
+
+
+def test_commit_message_doc_named_module_is_source(repo):
+    _run(repo, "reset", "-q", "d.py")
+    (repo / "authors.py").write_text("AUTHORS = ()\n")
+    _run(repo, "add", "authors.py")
+    result = commit_message(repo)
+    assert result["type"] == "feat"
+
+
+def test_commit_message_majority_category_wins(repo):
+    _run(repo, "reset", "-q", "d.py")
+    workflows = repo / ".github" / "workflows"
+    workflows.mkdir(parents=True)
+    (workflows / "lint.yml").write_text("jobs: {}\n")
+    (workflows / "test.yml").write_text("jobs: {}\n")
+    (repo / "notes.md").write_text("# Notes\n")
+    _run(repo, "add", ".github", "notes.md")
+    result = commit_message(repo)
+    assert result["type"] == "ci"
