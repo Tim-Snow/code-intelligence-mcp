@@ -81,7 +81,7 @@ the dispatch/locking layer, the hybrid retriever, the lexical store and the watc
 | # | Item | Files | Effort | Benefit |
 |---|------|-------|--------|---------|
 | 1 | ✅ Release `state.lock` before blocking work in `_execution_call`, all git handlers, `generate_conventional_commit_message`; mirror `_execution_call_paged`'s pattern | `dispatch.py`, `tools/git.py` | S | Server no longer freezes for the whole test run; watcher event queue stops stalling |
-| 2 | Move `review_changes` into `asyncio.to_thread` | `tools/reports.py` | XS | Event loop no longer blocked by git subprocesses |
+| 2 | ✅ Move `review_changes` into `asyncio.to_thread` | `tools/reports.py` | XS | Event loop no longer blocked by git subprocesses |
 | 3 | Cap subprocess stdout/stderr (`MAX_OUTPUT_CHARS`, set `truncated`) in `_execute` | `execution.py` | S | Bounded MCP payloads on large suites |
 | 4 | Fix `get_coverage` per-file scoping (match the exact file, not its directory) | `execution.py` | XS | Correct coverage scoping |
 

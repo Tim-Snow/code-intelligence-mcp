@@ -176,7 +176,7 @@ def investigate_symbol(
 
 
 @register
-def review_changes(
+async def review_changes(
     base: str,
     ctx: Context[AppContext],
     head: str | None = None,
@@ -212,21 +212,29 @@ def review_changes(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        try:
-            report = change_review.review(
-                runtime.lexical_store,
-                runtime.name,
-                runtime.root,
-                base=base,
-                head=head,
-                max_symbols=max_symbols,
-                max_depth=max_depth,
-                timeout=state.git_timeout,
-            )
-        except GitError as exc:
-            return json_result({"error": str(exc), "project": runtime.name})
+        name = runtime.name
+        root = runtime.root
+        lexical_store = runtime.lexical_store
 
-    return json_result({"project": runtime.name, **report})
+    # Like affected_tests, the git and lexical work runs in a worker thread:
+    # the diff and graph walk can block and must not stall the event loop or
+    # every other tool behind the app lock.
+    try:
+        report = await asyncio.to_thread(
+            change_review.review,
+            lexical_store,
+            name,
+            root,
+            base=base,
+            head=head,
+            max_symbols=max_symbols,
+            max_depth=max_depth,
+            timeout=state.git_timeout,
+        )
+    except GitError as exc:
+        return json_result({"error": str(exc), "project": name})
+
+    return json_result({"project": name, **report})
 
 
 def _run_affected_tests(root, test_files: list[dict], max_runs: int, timeout: int):

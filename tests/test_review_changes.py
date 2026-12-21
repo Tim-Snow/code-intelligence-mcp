@@ -5,6 +5,7 @@ repository is a temp repo built with the git binary, and only the runtime
 wrapper is stubbed.
 """
 
+import asyncio
 import json
 import subprocess
 import threading
@@ -21,6 +22,11 @@ from code_intelligence.storage.lexical import LexicalStore
 review_changes = server.review_changes
 
 PROJECT = "review-project"
+
+
+def _run(coro):
+    """Run a coroutine to completion (review_changes is async)."""
+    return asyncio.run(coro)
 
 
 class EdgeStub:
@@ -119,7 +125,7 @@ def _make_ctx(store, root):
 
 def test_changed_definitions_digest_with_impact_and_callers(store, repo):
     ctx = _make_ctx(store, repo)
-    payload = json.loads(review_changes("HEAD~1", ctx))
+    payload = json.loads(_run(review_changes("HEAD~1", ctx)))
 
     assert payload["project"] == PROJECT
     assert payload["counts"]["candidates"] == 2
@@ -142,7 +148,7 @@ def test_changed_definitions_digest_with_impact_and_callers(store, repo):
 
 def test_deleted_file_listed_without_digest(store, repo):
     ctx = _make_ctx(store, repo)
-    payload = json.loads(review_changes("HEAD~1", ctx))
+    payload = json.loads(_run(review_changes("HEAD~1", ctx)))
 
     statuses = {entry["path"]: entry["status"] for entry in payload["files"]}
     assert statuses["notes.py"] == "D"
@@ -155,7 +161,7 @@ def test_worktree_changes_against_head(store, repo):
         "def helper():\n    return 99\n\ndef run():\n    helper()\n    return helper() + 2\n"
     )
     ctx = _make_ctx(store, repo)
-    payload = json.loads(review_changes("HEAD", ctx))
+    payload = json.loads(_run(review_changes("HEAD", ctx)))
 
     names = {entry["symbol_name"] for entry in payload["changed_symbols"]}
     assert names == {"helper"}
@@ -164,7 +170,7 @@ def test_worktree_changes_against_head(store, repo):
 
 def test_max_symbols_truncation(store, repo):
     ctx = _make_ctx(store, repo)
-    payload = json.loads(review_changes("HEAD~1", ctx, max_symbols=1))
+    payload = json.loads(_run(review_changes("HEAD~1", ctx, max_symbols=1)))
 
     assert payload["truncated"] is True
     assert payload["counts"]["candidates"] == 2
@@ -173,14 +179,14 @@ def test_max_symbols_truncation(store, repo):
 
 def test_unknown_project_error(store, repo):
     ctx = _make_ctx(store, repo)
-    payload = json.loads(review_changes("HEAD~1", ctx, project="nope"))
+    payload = json.loads(_run(review_changes("HEAD~1", ctx, project="nope")))
     assert "error" in payload
     assert payload["available_projects"] == [PROJECT]
 
 
 def test_unknown_base_revision_error(store, repo):
     ctx = _make_ctx(store, repo)
-    payload = json.loads(review_changes("nosuchref", ctx))
+    payload = json.loads(_run(review_changes("nosuchref", ctx)))
     assert "error" in payload
     assert payload["project"] == PROJECT
 
