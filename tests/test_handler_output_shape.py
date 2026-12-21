@@ -813,6 +813,47 @@ def test_list_docs_envelope_past_end():
     assert payload["truncated"] is False
 
 
+def test_list_docs_offset_applied_once():
+    """Regression: SQL must not apply OFFSET while ``paginate`` also slices.
+
+    With 10 indexed doc files and ``offset=5, limit=5``, the caller must
+    receive rows 5..9, not rows 10+ (which a double offset would return).
+    """
+    doc_files = [
+        {"file_path": f"doc{i:02d}.md", "symbol_kind": "guide",
+         "language": "markdown", "chunk_count": 1, "first_line": 1, "last_line": 2}
+        for i in range(10)
+    ]
+    lexical_store = SimpleNamespace(
+        # The handler must request the whole window from row 0; emulate a
+        # store that honours LIMIT (offset is ignored by the fixed SQL).
+        fetchall=lambda _sql, _params: list(doc_files[: _params[-1]]),
+        fetchone=lambda _sql, _params: {"total": 10},
+    )
+    runtime = SimpleNamespace(
+        name="proj",
+        index_lock=threading.RLock(),
+        root="proj",
+        retriever=SimpleNamespace(search=lambda **_: []),
+        lexical_store=lexical_store,
+    )
+    state = AppContext(
+        projects={"proj": runtime},
+        embedder=object(),
+        lock=threading.RLock(),
+        configured_projects={},
+    )
+    ctx = SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
+    payload = _payload(server.list_docs, ctx, "proj", limit=5, offset=5)
+    _assert_envelope_fields(payload)
+    assert payload["count"] == 5
+    assert payload["offset"] == 5
+    assert payload["total_available"] == 10
+    assert payload["truncated"] is False
+    paths = [entry["file_path"] for entry in payload["files"]]
+    assert paths == [f"doc{i:02d}.md" for i in range(5, 10)]
+
+
 # ---------------------------------------------------------------------------
 # get_readme per-section retrieval
 # ---------------------------------------------------------------------------

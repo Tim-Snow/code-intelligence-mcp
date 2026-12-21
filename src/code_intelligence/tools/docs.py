@@ -415,6 +415,9 @@ def list_docs(
         )
         total_available = count_row["total"] if count_row else 0
 
+        # The SQL fetches the whole window from row 0; ``paginate`` applies
+        # the caller's offset once. Passing ``offset`` here too would skip
+        # the offset twice.
         rows = runtime.lexical_store.fetchall(
             f"""
             SELECT
@@ -429,9 +432,8 @@ def list_docs(
             GROUP BY file_path, symbol_kind, language
             ORDER BY file_path ASC
             LIMIT ?
-            OFFSET ?
             """,
-            (*params, fetch_count, offset),
+            (*params, fetch_count),
         )
 
     page = paginate([dict(row) for row in rows], offset, limit)
