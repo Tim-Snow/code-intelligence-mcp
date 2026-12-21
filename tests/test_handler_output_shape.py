@@ -1407,7 +1407,7 @@ def test_every_tool_module_is_registered_on_the_shared_server():
         # flow
         "data_flow", "dataflow_trace",
         # reports
-        "investigate_symbol", "review_changes",
+        "investigate_symbol", "review_changes", "affected_tests",
         # memory
         "memory_add", "memory_list", "memory_search", "memory_remove",
     }

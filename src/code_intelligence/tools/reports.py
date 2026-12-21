@@ -1,11 +1,13 @@
-"""Composite MCP report tools (``investigate_symbol``)."""
+"""Composite MCP report tools (``investigate_symbol``, ``review_changes``, ``affected_tests``)."""
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from mcp.server.mcpserver import Context
 
 from code_intelligence import change_review
+from code_intelligence import execution as execops
 from code_intelligence import navigation as nav
 from code_intelligence.app import (
     AppContext,
@@ -14,6 +16,7 @@ from code_intelligence.app import (
     resolve_project,
 )
 from code_intelligence.chunking.docs import DOC_CHUNK_KINDS
+from code_intelligence.execution import ExecutionError
 from code_intelligence.git import GitError
 from code_intelligence.retrieval.hybrid import is_test_chunk
 from code_intelligence.tools._shared import register
@@ -33,6 +36,10 @@ _INVESTIGATE_DECISION_LIMIT = 5
 # Argument bounds for the review_changes report.
 _REVIEW_SYMBOL_CAP = 100
 _REVIEW_MAX_DEPTH_CAP = 10
+
+# Argument bound for the affected_tests run phase: how many affected test
+# files one call runs.
+_AFFECTED_RUNS_CAP = 50
 
 
 @register
@@ -218,5 +225,119 @@ def review_changes(
             )
         except GitError as exc:
             return json_result({"error": str(exc), "project": runtime.name})
+
+    return json_result({"project": runtime.name, **report})
+
+
+def _run_affected_tests(root, test_files: list[dict], max_runs: int, timeout: int):
+    """Run affected test files sequentially through the detected runner.
+
+    Files that are gone from disk are skipped (reason ``missing``); files
+    beyond ``max_runs`` are skipped with reason ``max_runs``. Returns
+    ``(runs, skipped, runs_truncated)``; each run carries the per-file
+    result of ``execution.run_tests`` (full stdout/stderr, bounded like the
+    standalone tool).
+    """
+    runs: list[dict] = []
+    skipped: list[dict] = []
+    runs_truncated = False
+    for entry in test_files:
+        path = entry["file_path"]
+        if not entry["exists"]:
+            skipped.append({"file_path": path, "reason": "missing"})
+            continue
+        if len(runs) >= max_runs:
+            runs_truncated = True
+            skipped.append({"file_path": path, "reason": "max_runs"})
+            continue
+        result = execops.run_tests(root, file_path=path, timeout=timeout)
+        runs.append({
+            "file_path": path,
+            "runner": result["runner"],
+            "success": result["success"],
+            "exit_code": result["exit_code"],
+            "duration_s": result["duration_s"],
+            "stdout": result["stdout"],
+            "stderr": result["stderr"],
+            "truncated": result["truncated"],
+        })
+    return runs, skipped, runs_truncated
+
+
+@register
+async def affected_tests(
+    base: str,
+    ctx: Context[AppContext],
+    head: str | None = None,
+    max_symbols: int = 20,
+    max_depth: int = 2,
+    run: bool = False,
+    max_runs: int = 10,
+    project: str | None = None,
+) -> str:
+    """Map a changeset to the test files that exercise it, optionally running them.
+
+    Uses the same changed-definition matching as ``review_changes``, then for
+    every touched changed symbol (``max_symbols`` caps the seeds) follows
+    incoming call edges transitively (the name-based, ambiguous-aware walk of
+    ``impact``, bounded by ``max_depth``) plus its direct call and reference
+    sites, and keeps the reached files that match the test-file convention.
+    Changed test files are always included; each entry reports ``changed``,
+    ``exists`` (present on disk, so deleted files are not runnable) and the
+    changed ``symbols`` reaching it. With ``run=true`` the affected test
+    files are run sequentially through the detected runner like ``run_tests``
+    (``max_runs`` (1 to 50, default 10) caps the runs with ``runs_truncated``;
+    files missing from disk are skipped and listed under ``runs_skipped``),
+    and ``all_tests_passed`` aggregates the runs. Complements
+    ``review_changes``: the mapping closes the Understand-Verify loop and is
+    cheap without running anything. Name-based coupling only: import-only
+    reach is not traced.
+    """
+    state = ctx.request_context.lifespan_context
+
+    max_symbols = max(1, min(int(max_symbols), _REVIEW_SYMBOL_CAP))
+    max_depth = max(1, min(int(max_depth), _REVIEW_MAX_DEPTH_CAP))
+    max_runs = max(1, min(int(max_runs), _AFFECTED_RUNS_CAP))
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        # Unlike review_changes, the git and lexical work runs in a worker
+        # thread: the run phase can block for minutes and must not stall the
+        # event loop or every other tool behind the app lock.
+        try:
+            report = await asyncio.to_thread(
+                change_review.affected_tests,
+                runtime.lexical_store,
+                runtime.name,
+                runtime.root,
+                base=base,
+                head=head,
+                max_symbols=max_symbols,
+                max_depth=max_depth,
+                timeout=state.git_timeout,
+            )
+        except GitError as exc:
+            return json_result({"error": str(exc), "project": runtime.name})
+
+    if run:
+        try:
+            runs, skipped, runs_truncated = await asyncio.to_thread(
+                _run_affected_tests,
+                runtime.root,
+                report["test_files"],
+                max_runs,
+                state.execution_timeout,
+            )
+        except ExecutionError as exc:
+            return json_result({"error": str(exc), "project": runtime.name})
+        report["test_runs"] = runs
+        report["runs_skipped"] = skipped
+        report["runs_truncated"] = runs_truncated
+        report["all_tests_passed"] = (
+            all(entry["success"] for entry in runs) if runs else None
+        )
 
     return json_result({"project": runtime.name, **report})

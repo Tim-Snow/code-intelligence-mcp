@@ -4,8 +4,10 @@ Combines the changed-file listing and unified diff of a changeset with the
 lexical index to scope a code review: for every indexed code definition a
 changed line range touches, the module composes a bounded digest of the
 symbol's transitive dependents (impact) and its direct call sites
-(callers). ``git.py`` stays the read-only git query layer and
-``navigation`` stays the lexical query layer; this module only composes
+(callers). The same changeset matching feeds :func:`affected_tests`, which
+maps a changeset to the test files that transitively exercise the changed
+symbols via the edge graph. ``git.py`` stays the read-only git query layer
+and ``navigation`` stays the lexical query layer; this module only composes
 them. Everything is read-only and needs no external service.
 """
 
@@ -16,7 +18,8 @@ from pathlib import Path
 
 from code_intelligence.chunking.docs import DOC_CHUNK_KINDS
 from code_intelligence.git import DEFAULT_TIMEOUT, _git, changed_files
-from code_intelligence.navigation import callers, impact
+from code_intelligence.navigation import callers, impact, references_in
+from code_intelligence.retrieval.hybrid import is_test_chunk
 from code_intelligence.storage.lexical import LexicalStore
 
 #: Ceiling on the file listing carried in the report.
@@ -27,6 +30,10 @@ _SYMBOL_LIMIT = 100
 #: the dedicated impact/callers tools remain available for deeper queries.
 _IMPACT_NODE_LIMIT = 20
 _CALLER_SITE_LIMIT = 50
+#: Bounds for the affected_tests mapping walk: the transitive impact walk per
+#: changed symbol and the direct call/reference site scan feeding it.
+_TEST_IMPACT_LIMIT = 100
+_TEST_DIRECT_LIMIT = 200
 
 _HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
@@ -98,33 +105,26 @@ def _digest(
     }
 
 
-def review(
+def _changed_definitions(
     store: LexicalStore,
     project: str,
     root: Path,
     *,
     base: str,
-    head: str | None = None,
-    max_symbols: int = 20,
-    max_depth: int = 2,
-    timeout: int = DEFAULT_TIMEOUT,
-) -> dict:
-    """Per-changed-symbol review digest for a changeset.
+    head: str | None,
+    timeout: int,
+) -> tuple[dict, list[tuple]]:
+    """Changed files and the indexed definitions their hunks touch.
 
-    Lists the files changed between ``base`` and ``head`` (or the worktree
-    when ``head`` is None), then matches each changed file's new-side diff
-    line ranges against the indexed code definitions of that file. Every
-    definition a changed line range touches is digested with its transitive
-    dependents (``impact``, name-based and ambiguous-aware) and its direct
-    call sites (collapsed to the calling files). Deleted files carry no
-    reviewable new-side definitions and are listed but not digested; files
-    with no indexed definitions are listed only. ``max_symbols`` (1 to 100)
-    caps the digested definitions and sets ``truncated`` when more
-    candidates existed; ``max_depth`` (1 to 10) bounds the impact walk. The
-    file listing is capped at 200 entries with ``files_truncated``.
+    Shared by :func:`review` and :func:`affected_tests`. Lists the files
+    changed between ``base`` and ``head`` (or the worktree when ``head`` is
+    None), runs a ``git diff -U0`` and matches each changed file's new-side
+    line ranges against the indexed code definitions of that file. Returns
+    the changeset listing and the deduplicated, deterministic list of
+    touched definitions ``[(file_path, symbol_name, symbol_kind, start,
+    end)]`` sorted by file and start line. Deleted files carry no
+    new-side definitions and contribute nothing.
     """
-    max_symbols = max(1, min(int(max_symbols), _SYMBOL_LIMIT))
-    max_depth = max(1, min(int(max_depth), 10))
     listing = changed_files(
         root, base=base, head=head, limit=_FILE_LIST_LIMIT, timeout=timeout
     )
@@ -154,7 +154,40 @@ def review(
 
     # Deduplicate (one definition can overlap several hunks) and keep a
     # deterministic order: by file, then by definition start line.
-    unique = sorted(candidates)
+    return listing, sorted(candidates)
+
+
+def review(
+    store: LexicalStore,
+    project: str,
+    root: Path,
+    *,
+    base: str,
+    head: str | None = None,
+    max_symbols: int = 20,
+    max_depth: int = 2,
+    timeout: int = DEFAULT_TIMEOUT,
+) -> dict:
+    """Per-changed-symbol review digest for a changeset.
+
+    Lists the files changed between ``base`` and ``head`` (or the worktree
+    when ``head`` is None), then matches each changed file's new-side diff
+    line ranges against the indexed code definitions of that file. Every
+    definition a changed line range touches is digested with its transitive
+    dependents (``impact``, name-based and ambiguous-aware) and its direct
+    call sites (collapsed to the calling files). Deleted files carry no
+    reviewable new-side definitions and are listed but not digested; files
+    with no indexed definitions are listed only. ``max_symbols`` (1 to 100)
+    caps the digested definitions and sets ``truncated`` when more
+    candidates existed; ``max_depth`` (1 to 10) bounds the impact walk. The
+    file listing is capped at 200 entries with ``files_truncated``.
+    """
+    max_symbols = max(1, min(int(max_symbols), _SYMBOL_LIMIT))
+    max_depth = max(1, min(int(max_depth), 10))
+    listing, unique = _changed_definitions(
+        store, project, root, base=base, head=head, timeout=timeout
+    )
+
     truncated = len(unique) > max_symbols
     digest = [
         _digest(store, project, definition, max_depth)
@@ -180,4 +213,111 @@ def review(
             for entry in files
         ],
         "changed_symbols": digest,
+    }
+
+
+def affected_tests(
+    store: LexicalStore,
+    project: str,
+    root: Path,
+    *,
+    base: str,
+    head: str | None = None,
+    max_symbols: int = 20,
+    max_depth: int = 2,
+    timeout: int = DEFAULT_TIMEOUT,
+) -> dict:
+    """Map a changeset to the test files that exercise its changed symbols.
+
+    Uses the same changed-definition matching as :func:`review`, then, for
+    every touched changed symbol (``max_symbols`` (1 to 100) caps the seeds
+    and sets ``truncated`` when more existed), follows incoming call edges
+    transitively (the same name-based, ambiguous-aware walk as ``impact``,
+    bounded by ``max_depth`` (1 to 10) and the node limit) plus its direct
+    call and reference sites, and keeps every reached file that matches the
+    ``is_test_chunk`` test-file convention. Changed test files are always
+    included, even when their hunks touched no indexed definition or the
+    file is deleted; ``exists`` reflects the file on disk, so deleted test
+    files are listed but not runnable. Coupling is name-based: a test file
+    that only reaches the change through imports, without any call or
+    reference edge naming the symbol, is not reported, and the impact walk
+    needs attributed caller symbols like ``impact``. Returns ``{base, head,
+    counts, truncated, files_truncated, files, test_files}`` with each test
+    file as ``{file_path, changed, exists, symbols}`` (``symbols``: the
+    changed symbol names that reach it). The file listing is capped at 200
+    entries with ``files_truncated``, like :func:`review`.
+    """
+    max_symbols = max(1, min(int(max_symbols), _SYMBOL_LIMIT))
+    max_depth = max(1, min(int(max_depth), 10))
+    listing, unique = _changed_definitions(
+        store, project, root, base=base, head=head, timeout=timeout
+    )
+
+    changed_paths = {entry["path"] for entry in listing["files"]}
+    seeds = sorted({(path, name) for path, name, *_rest in unique})
+    truncated = len(seeds) > max_symbols
+    digested = seeds[:max_symbols]
+
+    mapping: dict[str, set[str]] = {}
+
+    def add_test_file(file_path: str, symbol_name: str) -> None:
+        if not is_test_chunk(file_path):
+            return
+        mapping.setdefault(file_path, set()).add(symbol_name)
+
+    # Changed test files are affected by definition, even when their hunks
+    # touched no indexed definition or the file is deleted.
+    for path in sorted(changed_paths):
+        if is_test_chunk(path):
+            mapping.setdefault(path, set())
+
+    for file_path, name in digested:
+        add_test_file(file_path, name)
+        impact_result = impact(
+            store, project, name, max_depth=max_depth, limit=_TEST_IMPACT_LIMIT
+        )
+        truncated = truncated or impact_result["truncated"]
+        for node in impact_result["nodes"]:
+            for reached_file in node["files"]:
+                add_test_file(reached_file, name)
+        call_rows = callers(store, project, name, limit=_TEST_DIRECT_LIMIT)
+        reference_rows = references_in(store, project, name, limit=_TEST_DIRECT_LIMIT)
+        truncated = (
+            truncated
+            or len(call_rows) >= _TEST_DIRECT_LIMIT
+            or len(reference_rows) >= _TEST_DIRECT_LIMIT
+        )
+        for row in (*call_rows, *reference_rows):
+            add_test_file(row["src_file"], name)
+
+    test_files = [
+        {
+            "file_path": path,
+            "changed": path in changed_paths,
+            "exists": (root / path).is_file(),
+            "symbols": sorted(symbols),
+        }
+        for path, symbols in sorted(mapping.items())
+    ]
+    files = listing["files"][:_FILE_LIST_LIMIT]
+    return {
+        "base": listing["base"],
+        "head": listing["head"],
+        "counts": {
+            "files": listing["total"],
+            "changed_symbols": len(unique),
+            "digested_symbols": len(digested),
+            "test_files": len(test_files),
+        },
+        "truncated": truncated,
+        "files_truncated": listing["total"] > len(files),
+        "files": [
+            {
+                "path": entry["path"],
+                "status": entry["status_code"],
+                "old_path": entry["old_path"],
+            }
+            for entry in files
+        ],
+        "test_files": test_files,
     }
