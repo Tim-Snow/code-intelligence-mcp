@@ -243,7 +243,7 @@ def _run_affected_tests(root, test_files: list[dict], max_runs: int, timeout: in
     Files that are gone from disk are skipped (reason ``missing``); files
     beyond ``max_runs`` are skipped with reason ``max_runs``. Returns
     ``(runs, skipped, runs_truncated)``; each run carries the per-file
-    result of ``execution.run_tests`` (full stdout/stderr, bounded like the
+    result of ``execution.run_tests`` (stdout/stderr bounded like the
     standalone tool).
     """
     runs: list[dict] = []

@@ -440,11 +440,12 @@ async def run_tests(
 
     Detects the runner from the project root (Cargo.toml, go.mod, Python
     project files, package.json, pom.xml or build.gradle) and returns the
-    exit code, pass/fail status, duration and full stdout/stderr. The
-    command runs in the project root and is killed on timeout. ``test_name``
-    is a name-substring filter (pytest ``-k``, cargo filter, go ``-run``,
-    jest ``-t``; wildcard for maven/gradle), selecting tests without
-    naming a test file; it can combine with ``file_path``.
+    exit code, pass/fail status, duration and stdout/stderr, each bounded to
+    ``execution.MAX_OUTPUT_CHARS`` with ``truncated`` set when the cap cut
+    the output. The command runs in the project root and is killed on
+    timeout. ``test_name`` is a name-substring filter (pytest ``-k``, cargo
+    filter, go ``-run``, jest ``-t``; wildcard for maven/gradle), selecting
+    tests without naming a test file; it can combine with ``file_path``.
     """
 
     state = ctx.request_context.lifespan_context

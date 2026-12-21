@@ -4,7 +4,8 @@ Runner commands are selected from a fixed set of templates based on the
 manifests present at the project root (``Cargo.toml``, ``go.mod``, Python
 markers, ``package.json``, ``pom.xml``, ``build.gradle``). Commands run in
 a subprocess constrained to the project root with a hard timeout (the whole
-process group is killed) and full captured output. Only a relative file
+process group is killed) and output bounded per stream (``MAX_OUTPUT_CHARS``;
+``truncated`` is set when the cap cut the output). Only a relative file
 path or test-name fragment can be supplied by the caller, so no shell
 strings or arbitrary arguments can reach the process.
 """
@@ -36,6 +37,10 @@ DEFAULT_TIMEOUT = 600
 
 MAX_FAILURES = 100
 MAX_COVERAGE_FILES = 200
+# Per-stream cap on captured subprocess output, so one large suite cannot
+# return megabytes in a single MCP response. When exceeded, the head and
+# tail are kept with a truncation marker between them.
+MAX_OUTPUT_CHARS = 100_000
 
 
 class ExecutionError(Exception):
@@ -302,6 +307,22 @@ def _build_command(root: Path, runner: Runner) -> list[str]:
     raise ExecutionError("Unknown build runner.")
 
 
+def _cap_output(text: str) -> tuple[str, bool]:
+    """Bound captured output to ``MAX_OUTPUT_CHARS``, keeping head and tail.
+
+    Returns ``(text, truncated)``; when the cap cut the output, a marker
+    noting the dropped character count replaces the middle.
+    """
+    if len(text) <= MAX_OUTPUT_CHARS:
+        return text, False
+    keep = MAX_OUTPUT_CHARS // 2
+    dropped = len(text) - 2 * keep
+    return (
+        text[:keep] + f"\n...[{dropped} chars truncated]...\n" + text[-keep:],
+        True,
+    )
+
+
 def _execute(
     root: Path,
     cmd: list[str],
@@ -312,6 +333,8 @@ def _execute(
     started = time.monotonic()
     returncode, stdout, stderr = _run(root, cmd, timeout=timeout)
     duration = time.monotonic() - started
+    stdout, stdout_truncated = _cap_output(stdout)
+    stderr, stderr_truncated = _cap_output(stderr)
     return {
         "runner": runner.kind,
         "command": cmd,
@@ -320,7 +343,7 @@ def _execute(
         "duration_s": round(duration, 2),
         "stdout": stdout,
         "stderr": stderr,
-        "truncated": False,
+        "truncated": stdout_truncated or stderr_truncated,
     }
 
 
@@ -426,7 +449,7 @@ def get_test_failures(
         "failure_count": failure_count,
         "failures": failures,
         "output": result["stdout"] + "\n" + result["stderr"],
-        "truncated": False,
+        "truncated": result["truncated"],
     }
 
 
@@ -549,5 +572,5 @@ def get_coverage(
             )
             + (json_result["stdout"] + json_result["stderr"])
         ),
-        "truncated": False,
+        "truncated": run_result["truncated"] or json_result["truncated"],
     }

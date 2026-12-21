@@ -400,6 +400,41 @@ def test_build_scope_excludes_test_dirs(tmp_path):
     assert any("pkg" in part for part in cmd)
 
 
+# --- Output bounding ---------------------------------------------------------
+
+
+def test_cap_output_passes_short_text_through():
+    capped, truncated = execops._cap_output("short output")
+    assert capped == "short output"
+    assert truncated is False
+
+
+def test_cap_output_keeps_head_and_tail():
+    text = "x" * (execops.MAX_OUTPUT_CHARS * 2)
+    capped, truncated = execops._cap_output(text)
+    assert truncated is True
+    assert capped.startswith("x")
+    assert capped.endswith("x")
+    assert "chars truncated" in capped
+    assert len(capped) <= execops.MAX_OUTPUT_CHARS + 64
+
+
+@pytest.mark.skipif(not PYTEST_AVAILABLE, reason="no venv pytest")
+def test_run_tests_output_capped(python_project):
+    _link_venv(python_project)
+    # Failing test so pytest emits the captured stdout for it.
+    (python_project / "test_big.py").write_text(
+        "def test_big():\n"
+        "    print('x' * 60000)\n"
+        "    print('y' * 60000)\n"
+        "    assert False\n"
+    )
+    result = execops.run_tests(python_project, file_path="test_big.py")
+    assert result["truncated"] is True
+    assert "chars truncated" in result["stdout"]
+    assert len(result["stdout"]) <= execops.MAX_OUTPUT_CHARS + 64
+
+
 @pytest.mark.skipif(not PYTEST_AVAILABLE, reason="no venv pytest")
 def test_get_test_failures_live(python_project):
     _link_venv(python_project)
