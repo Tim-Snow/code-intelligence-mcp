@@ -273,7 +273,7 @@ class LexicalGraphQueries:
         placeholders = ",".join("?" for _ in DOC_CHUNK_KINDS)
         rows = self.fetchall(
             "SELECT file_path, symbol_id, qualified_name, symbol_kind, "
-            "start_line, end_line FROM code_chunks_fts "
+            "start_line, end_line FROM code_chunks "
             "WHERE project = ? AND symbol_name = ? "
             f"AND symbol_kind NOT IN ({placeholders}) "
             "ORDER BY file_path, start_line",
@@ -329,7 +329,7 @@ class LexicalGraphQueries:
         placeholders = ",".join("?" for _ in DOC_CHUNK_KINDS)
         rows = self.fetchall(
             "SELECT c.file_path, c.symbol_name, c.symbol_kind "
-            "FROM code_chunks_fts c "
+            "FROM code_chunks c "
             "WHERE c.project = ? "
             f"AND c.symbol_kind NOT IN ({placeholders}) "
             "AND c.symbol_name <> '<anonymous-closure>' "
@@ -363,7 +363,7 @@ class LexicalGraphQueries:
         placeholders = ",".join("?" for _ in DOC_CHUNK_KINDS)
         rows = self.fetchall(
             "SELECT c.file_path, c.symbol_name, c.symbol_kind "
-            "FROM code_chunks_fts c "
+            "FROM code_chunks c "
             "WHERE c.project = ? "
             f"AND c.symbol_kind NOT IN ({placeholders}) "
             "AND c.symbol_name <> '<anonymous-closure>' "
@@ -399,7 +399,7 @@ class LexicalGraphQueries:
             "    SUM(CASE WHEN e.edge_type = 'call' THEN 1 ELSE 0 END) AS calls, "
             "    SUM(CASE WHEN e.edge_type = 'reference' THEN 1 ELSE 0 END) AS refs "
             "FROM symbol_edges e "
-            "JOIN (SELECT DISTINCT symbol_name FROM code_chunks_fts WHERE project = ?) d "
+            "JOIN (SELECT DISTINCT symbol_name FROM code_chunks WHERE project = ?) d "
             "    ON d.symbol_name = e.dst_name "
             "WHERE e.project = ? "
             "GROUP BY e.dst_name "
@@ -480,7 +480,7 @@ class LexicalGraphQueries:
         """
         placeholders = ",".join("?" for _ in DOC_CHUNK_KINDS)
         rows = self.fetchall(
-            "SELECT DISTINCT symbol_name, file_path FROM code_chunks_fts "
+            "SELECT DISTINCT symbol_name, file_path FROM code_chunks "
             "WHERE project = ? "
             f"AND symbol_kind NOT IN ({placeholders})",
             (project, *sorted(DOC_CHUNK_KINDS)),
@@ -524,7 +524,7 @@ class LexicalGraphQueries:
         """Symbols defined in one file, in line order."""
         rows = self.fetchall(
             "SELECT symbol_name, qualified_name, symbol_kind, start_line, end_line "
-            "FROM code_chunks_fts WHERE project = ? AND file_path = ? "
+            "FROM code_chunks WHERE project = ? AND file_path = ? "
             "ORDER BY start_line, symbol_name",
             (project, file_path),
         )

@@ -265,7 +265,7 @@ def search_todos(
                     symbol_kind,
                     start_line,
                     source
-                FROM code_chunks_fts
+                FROM code_chunks
                 WHERE project = ?
             """
             params: list[Any] = [runtime.name]

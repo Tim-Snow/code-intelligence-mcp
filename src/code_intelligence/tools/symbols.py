@@ -94,7 +94,7 @@ def find_symbol(
             pattern,
         ])
 
-    count_sql = f"SELECT COUNT(*) AS total FROM code_chunks_fts {where}"
+    count_sql = f"SELECT COUNT(*) AS total FROM code_chunks {where}"
 
     sql = f"""
         SELECT
@@ -106,7 +106,7 @@ def find_symbol(
             file_path,
             start_line,
             end_line
-        FROM code_chunks_fts
+        FROM code_chunks
         {where}
         ORDER BY
             CASE
@@ -366,7 +366,7 @@ def get_file_structure(
             count_row = runtime.lexical_store.fetchone(
                 """
                 SELECT COUNT(*) AS total
-                FROM code_chunks_fts
+                FROM code_chunks
                 WHERE project = ? AND file_path = ?
                 """,
                 (runtime.name, relative_path),
@@ -387,7 +387,7 @@ def get_file_structure(
                     language,
                     start_line,
                     end_line
-                FROM code_chunks_fts
+                FROM code_chunks
                 WHERE project = ? AND file_path = ?
                 ORDER BY start_line ASC, end_line DESC
                 LIMIT ?
@@ -452,7 +452,7 @@ def get_symbol(
                 start_line,
                 end_line,
                 source
-            FROM code_chunks_fts
+            FROM code_chunks
             WHERE project = ? AND symbol_id = ?
             LIMIT 1
             """,

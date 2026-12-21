@@ -309,7 +309,7 @@ def impact(
     seed_file = None
     if symbol_id:
         row = store.fetchone(
-            "SELECT symbol_name, file_path FROM code_chunks_fts "
+            "SELECT symbol_name, file_path FROM code_chunks "
             "WHERE project = ? AND symbol_id = ? LIMIT 1",
             (project, symbol_id),
         )
@@ -322,7 +322,7 @@ def impact(
     definition_files = [
         row[0]
         for row in store.fetchall(
-            "SELECT DISTINCT file_path FROM code_chunks_fts "
+            "SELECT DISTINCT file_path FROM code_chunks "
             "WHERE project = ? AND symbol_name = ? "
             f"AND symbol_kind NOT IN ({placeholders})",
             (project, symbol_name, *sorted(DOC_CHUNK_KINDS)),
@@ -354,7 +354,7 @@ def impact(
                 truncated = True
                 break
             rows = store.fetchall(
-                "SELECT DISTINCT file_path FROM code_chunks_fts "
+                "SELECT DISTINCT file_path FROM code_chunks "
                 "WHERE project = ? AND symbol_name = ?",
                 (project, name),
             )
@@ -468,7 +468,7 @@ def hotspots(store: LexicalStore, project: str, limit: int = 20) -> dict:
     limit = max(1, min(limit, 1000))
     has_definitions = bool(
         store.fetchall(
-            "SELECT 1 FROM code_chunks_fts WHERE project = ? LIMIT 1", (project,)
+            "SELECT 1 FROM code_chunks WHERE project = ? LIMIT 1", (project,)
         )
     )
     if has_definitions:
@@ -742,7 +742,7 @@ def graph_summary(
             frontier = set()
 
     node_rows = store.fetchall(
-        "SELECT DISTINCT symbol_name, file_path, symbol_kind FROM code_chunks_fts "
+        "SELECT DISTINCT symbol_name, file_path, symbol_kind FROM code_chunks "
         "WHERE project = ? AND symbol_name IN ({})".format(
             ", ".join("?" for _ in nodes)
         ),

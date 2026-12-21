@@ -332,7 +332,7 @@ def adr_record_rows(
                 SELECT
                     symbol_name,
                     source
-                FROM code_chunks_fts
+                FROM code_chunks
                 WHERE project = ? AND file_path = ? AND symbol_kind = 'adr'
                 ORDER BY start_line ASC
                 """,

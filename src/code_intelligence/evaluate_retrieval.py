@@ -103,7 +103,7 @@ def symbol_hashes(store: LexicalStore, project: str) -> dict[tuple[str, str], st
     """
     sources: dict[tuple[str, str], list[str]] = {}
     for path, symbol, source in store.fetchall(
-        "SELECT file_path, symbol_name, source FROM code_chunks_fts "
+        "SELECT file_path, symbol_name, source FROM code_chunks "
         "WHERE project = ?",
         (project,),
     ):
@@ -145,7 +145,7 @@ def name_cases(store: LexicalStore, project: str, count: int = NAME_CASES) -> li
     """Lookups by exact symbol name, for names defined in only one file."""
     files: dict[str, set[str]] = {}
     for name, path in store.fetchall(
-        "SELECT symbol_name, file_path FROM code_chunks_fts "
+        "SELECT symbol_name, file_path FROM code_chunks "
         "WHERE project = ? AND symbol_name NOT LIKE '<%'",
         (project,),
     ):

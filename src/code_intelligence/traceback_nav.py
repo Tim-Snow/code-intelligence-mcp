@@ -121,7 +121,7 @@ def _relative_path(file: str, root: Path | str | None) -> str:
 
 def _file_is_indexed(store: LexicalStore, project: str, file_path: str) -> bool:
     row = store.fetchone(
-        "SELECT 1 FROM code_chunks_fts WHERE project = ? AND file_path = ? LIMIT 1",
+        "SELECT 1 FROM code_chunks WHERE project = ? AND file_path = ? LIMIT 1",
         (project, file_path),
     )
     return row is not None
@@ -134,7 +134,7 @@ def _enclosing_definition(
     placeholders = ", ".join("?" for _ in DOC_CHUNK_KINDS)
     row = store.fetchone(
         "SELECT symbol_id, symbol_name, qualified_name, symbol_kind, "
-        "start_line, end_line FROM code_chunks_fts "
+        "start_line, end_line FROM code_chunks "
         f"WHERE project = ? AND file_path = ? AND symbol_kind NOT IN ({placeholders}) "
         "AND start_line IS NOT NULL AND end_line IS NOT NULL "
         "AND start_line <= ? AND end_line >= ? "

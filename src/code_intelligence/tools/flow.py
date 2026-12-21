@@ -54,7 +54,7 @@ def data_flow(
         row = runtime.lexical_store.fetchone(
             """
             SELECT symbol_id, symbol_name, file_path, language, start_line, end_line
-            FROM code_chunks_fts
+            FROM code_chunks
             WHERE project = ? AND symbol_id = ?
             LIMIT 1
             """,

@@ -197,7 +197,7 @@ def get_readme(
                 start_line,
                 end_line,
                 source
-            FROM code_chunks_fts
+            FROM code_chunks
             WHERE project = ? AND symbol_kind = 'readme'
             ORDER BY file_path ASC, start_line ASC
             """,
@@ -385,7 +385,7 @@ def get_doc_config(
                 start_line,
                 end_line,
                 source
-            FROM code_chunks_fts
+            FROM code_chunks
             WHERE project = ?
                 AND language IN ('yaml', 'json')
                 AND symbol_kind <> 'api-spec'
@@ -504,7 +504,7 @@ def list_docs(
             f"""
             SELECT COUNT(*) AS total FROM (
                 SELECT file_path
-                FROM code_chunks_fts
+                FROM code_chunks
                 {where}
                 GROUP BY file_path, symbol_kind, language
             )
@@ -525,7 +525,7 @@ def list_docs(
                 COUNT(*) AS chunk_count,
                 MIN(start_line) AS first_line,
                 MAX(end_line) AS last_line
-            FROM code_chunks_fts
+            FROM code_chunks
             {where}
             GROUP BY file_path, symbol_kind, language
             ORDER BY file_path ASC
@@ -575,7 +575,7 @@ def explain_architecture(
                 symbol_kind,
                 COUNT(*) AS chunk_count,
                 COUNT(DISTINCT file_path) AS file_count
-            FROM code_chunks_fts
+            FROM code_chunks
             WHERE project = ? AND symbol_kind IN ({placeholders})
             GROUP BY symbol_kind
             """,
@@ -590,7 +590,7 @@ def explain_architecture(
                     symbol_name,
                     start_line,
                     end_line
-                FROM code_chunks_fts
+                FROM code_chunks
                 WHERE project = ? AND symbol_kind = ?
                 ORDER BY file_path ASC, start_line ASC
                 LIMIT ?

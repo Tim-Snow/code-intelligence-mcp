@@ -49,7 +49,7 @@ def _symbol_by_id(
 ) -> dict | None:
     row = store.fetchone(
         "SELECT symbol_id, symbol_name, file_path, language, start_line, end_line "
-        "FROM code_chunks_fts WHERE project = ? AND symbol_id = ? LIMIT 1",
+        "FROM code_chunks WHERE project = ? AND symbol_id = ? LIMIT 1",
         (project, symbol_id),
     )
     return dict(row) if row is not None else None
@@ -148,7 +148,7 @@ def trace_data_flow(
     def resolve_callee(callee_name: str, caller_file: str) -> tuple[dict | None, list[dict]]:
         rows = store.fetchall(
             "SELECT symbol_id, symbol_name, file_path, language, start_line, end_line "
-            "FROM code_chunks_fts WHERE project = ? AND symbol_name = ?",
+            "FROM code_chunks WHERE project = ? AND symbol_name = ?",
             (project, callee_name),
         )
         if not rows:

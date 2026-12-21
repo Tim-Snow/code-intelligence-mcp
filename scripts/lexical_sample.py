@@ -54,7 +54,7 @@ def main():
                 symbol_name,
                 normalized_symbol,
                 normalized_qualified
-            FROM code_chunks_fts
+            FROM code_chunks
             WHERE symbol_name IN ('getDayData', 'get_day_data', 'GetDayData')
         """).fetchall()
 

@@ -61,6 +61,56 @@ class LexicalStore(LexicalGraphQueries):
         self._initialize()
 
     def _initialize(self):
+        # Chunk content lives in a plain, indexed table; the FTS5 table is
+        # external-content over it, so lookups filtered by project, file or
+        # symbol use indexes instead of scanning the FTS index. Rowids are
+        # kept in sync explicitly by the write methods below.
+        self.connection.execute("""
+            CREATE TABLE IF NOT EXISTS code_chunks (
+                symbol_id TEXT NOT NULL,
+                project TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                language TEXT NOT NULL,
+                symbol_name TEXT NOT NULL,
+                qualified_name TEXT NOT NULL,
+                symbol_kind TEXT NOT NULL,
+                start_line INTEGER NOT NULL,
+                end_line INTEGER NOT NULL,
+                normalized_symbol TEXT NOT NULL,
+                normalized_qualified TEXT NOT NULL,
+                source TEXT NOT NULL,
+                normalized_text TEXT NOT NULL
+            )
+        """)
+        self.connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_code_chunks_project_file
+            ON code_chunks (project, file_path)
+        """)
+        self.connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_code_chunks_project_symbol_id
+            ON code_chunks (project, symbol_id)
+        """)
+        self.connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_code_chunks_project_symbol_name
+            ON code_chunks (project, symbol_name)
+        """)
+
+        row = self.fetchone(
+            "SELECT sql FROM sqlite_master WHERE name = 'code_chunks_fts'"
+        )
+        legacy = row is not None and "content=" not in row[0].lower()
+        if legacy:
+            # Migration: databases created before the external-content
+            # layout carry their content inside the FTS table. Copy the
+            # rows (keeping rowids) into the plain table, recreate the
+            # FTS table as external-content and rebuild its index.
+            columns = ", ".join(self.CHUNK_COLUMNS)
+            self.connection.execute(
+                f"INSERT INTO code_chunks (rowid, {columns}) "
+                f"SELECT rowid, {columns} FROM code_chunks_fts"
+            )
+            self.connection.execute("DROP TABLE code_chunks_fts")
+
         self.connection.execute("""
             CREATE VIRTUAL TABLE IF NOT EXISTS code_chunks_fts
             USING fts5(
@@ -76,9 +126,15 @@ class LexicalStore(LexicalGraphQueries):
                 normalized_symbol UNINDEXED,
                 normalized_qualified UNINDEXED,
                 source,
-                normalized_text
+                normalized_text,
+                content='code_chunks',
+                content_rowid='rowid'
             )
         """)
+        if legacy:
+            self.connection.execute(
+                "INSERT INTO code_chunks_fts (code_chunks_fts) VALUES ('rebuild')"
+            )
 
         # Content hash of each indexed file. An empty hash marks an update
         # that has not finished writing both stores.
@@ -182,6 +238,60 @@ class LexicalStore(LexicalGraphQueries):
 
         self.connection.commit()
 
+    CHUNK_COLUMNS = (
+        "symbol_id",
+        "project",
+        "file_path",
+        "language",
+        "symbol_name",
+        "qualified_name",
+        "symbol_kind",
+        "start_line",
+        "end_line",
+        "normalized_symbol",
+        "normalized_qualified",
+        "source",
+        "normalized_text",
+    )
+
+    def _insert_chunks(self, rows: list[tuple]):
+        """Insert chunk rows into both tables with synced rowids.
+
+        ``rows`` carry the thirteen content columns in ``CHUNK_COLUMNS``
+        order. Callers hold ``self._lock`` and run inside one transaction;
+        rowids continue from the current maximum so the external-content
+        FTS table stays aligned with ``code_chunks``.
+        """
+        base = self.connection.execute(
+            "SELECT COALESCE(MAX(rowid), 0) FROM code_chunks"
+        ).fetchone()[0]
+        columns = "rowid, " + ", ".join(self.CHUNK_COLUMNS)
+        placeholders = ", ".join("?" for _ in range(len(self.CHUNK_COLUMNS) + 1))
+        payload = [(base + 1 + i, *row) for i, row in enumerate(rows)]
+        self.connection.executemany(
+            f"INSERT INTO code_chunks ({columns}) VALUES ({placeholders})", payload
+        )
+        self.connection.executemany(
+            f"INSERT INTO code_chunks_fts ({columns}) VALUES ({placeholders})",
+            payload,
+        )
+
+    def _delete_chunks(self, where: str, parameters: tuple):
+        """Remove chunk rows (and their FTS entries) matching ``where``.
+
+        Callers hold ``self._lock`` and run inside one transaction. The FTS
+        rows are deleted first while ``code_chunks`` still carries their
+        content.
+        """
+        self.connection.execute(
+            f"DELETE FROM code_chunks_fts WHERE rowid IN ("
+            f"SELECT rowid FROM code_chunks WHERE {where})",
+            parameters,
+        )
+        self.connection.execute(
+            f"DELETE FROM code_chunks WHERE {where}", parameters
+        )
+
     def _set_states(self, project: str, states: dict[str, str]):
         self.connection.executemany(
             "INSERT OR REPLACE INTO file_state VALUES (?, ?, ?)",
@@ -232,7 +342,7 @@ class LexicalStore(LexicalGraphQueries):
         return [
             tuple(row)
             for row in self.fetchall(
-                "SELECT file_path, symbol_id, source FROM code_chunks_fts "
+                "SELECT file_path, symbol_id, source FROM code_chunks "
                 "WHERE project = ?",
                 (project,),
             )
@@ -242,6 +352,7 @@ class LexicalStore(LexicalGraphQueries):
         with self._lock:
             with self.connection:
                 self.connection.execute("DELETE FROM code_chunks_fts")
+                self.connection.execute("DELETE FROM code_chunks")
                 self.connection.execute("DELETE FROM file_state")
                 self.connection.execute("DELETE FROM symbol_edges")
                 self.connection.execute("DELETE FROM symbol_imports")
@@ -271,24 +382,13 @@ class LexicalStore(LexicalGraphQueries):
                         normalize_identifiers(searchable),
                     ))
 
-                self.connection.executemany("""
-                    INSERT INTO code_chunks_fts (
-                        symbol_id, project, file_path, language,
-                        symbol_name, qualified_name, symbol_kind,
-                        start_line, end_line, normalized_symbol,
-                        normalized_qualified, source, normalized_text
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, rows)
+                self._insert_chunks(rows)
 
     def delete_file(self, project: str, file_path: str):
         with self._lock:
             with self.connection:
-                self.connection.execute(
-                    """
-                    DELETE FROM code_chunks_fts
-                    WHERE project = ? AND file_path = ?
-                    """,
-                    (project, file_path),
+                self._delete_chunks(
+                    "project = ? AND file_path = ?", (project, file_path)
                 )
                 self.connection.execute(
                     "DELETE FROM file_state "
@@ -313,10 +413,7 @@ class LexicalStore(LexicalGraphQueries):
     def delete_project(self, project: str):
         with self._lock:
             with self.connection:
-                self.connection.execute(
-                    "DELETE FROM code_chunks_fts WHERE project = ?",
-                    (project,),
-                )
+                self._delete_chunks("project = ?", (project,))
                 self.connection.execute(
                     "DELETE FROM file_state WHERE project = ?",
                     (project,),
@@ -370,26 +467,10 @@ class LexicalStore(LexicalGraphQueries):
 
         with self._lock:
             with self.connection:
-                self.connection.execute(
-                    """
-                    DELETE FROM code_chunks_fts
-                    WHERE project = ? AND file_path = ?
-                    """,
-                    (project, file_path),
+                self._delete_chunks(
+                    "project = ? AND file_path = ?", (project, file_path)
                 )
-
-                self.connection.executemany(
-                    """
-                    INSERT INTO code_chunks_fts (
-                        symbol_id, project, file_path, language,
-                        symbol_name, qualified_name, symbol_kind,
-                        start_line, end_line, normalized_symbol,
-                        normalized_qualified, source, normalized_text
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    rows,
-                )
+                self._insert_chunks(rows)
 
                 if content_hash is not None:
                     self._set_states(project, {file_path: content_hash})
@@ -436,8 +517,9 @@ class LexicalStore(LexicalGraphQueries):
         # For multi-term queries, require at least two matching terms.
         minimum_matches = 1 if len(terms) == 1 else 2
 
+        columns = ", ".join(self.CHUNK_COLUMNS)
         sql = f"""
-            SELECT *,
+            SELECT {columns},
                 bm25(code_chunks_fts) AS rank
             FROM code_chunks_fts
             WHERE code_chunks_fts MATCH ?
@@ -492,7 +574,7 @@ class LexicalStore(LexicalGraphQueries):
     def count(self, project: str) -> int:
         with self._lock:
             return self.connection.execute(
-                "SELECT COUNT(*) FROM code_chunks_fts WHERE project = ?",
+                "SELECT COUNT(*) FROM code_chunks WHERE project = ?",
                 (project,),
             ).fetchone()[0]
 

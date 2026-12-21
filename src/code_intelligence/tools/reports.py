@@ -82,7 +82,7 @@ def investigate_symbol(
         placeholders = ", ".join("?" for _ in DOC_CHUNK_KINDS)
         definition_rows = runtime.lexical_store.fetchall(
             "SELECT symbol_id, symbol_kind, language, file_path, start_line, end_line "
-            "FROM code_chunks_fts "
+            "FROM code_chunks "
             "WHERE project = ? AND symbol_name = ? "
             f"AND symbol_kind NOT IN ({placeholders}) "
             "ORDER BY file_path, start_line "

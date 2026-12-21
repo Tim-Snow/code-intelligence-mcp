@@ -268,6 +268,7 @@ def test_manifest_is_ignored_when_both_stores_are_empty(env):
     reconcile(env)
     env.vector.reset()
     env.lexical.connection.execute("DELETE FROM code_chunks_fts")
+    env.lexical.connection.execute("DELETE FROM code_chunks")
     env.lexical.connection.execute("DELETE FROM file_state")
     env.lexical.connection.commit()
 

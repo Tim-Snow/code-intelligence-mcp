@@ -88,7 +88,7 @@ def sample_symbols(store: LexicalStore, project: str, seed: int = 0) -> list[dic
     rows = store.fetchall(
         f"""
         SELECT file_path, symbol_name, symbol_kind, source
-        FROM code_chunks_fts
+        FROM code_chunks
         WHERE project = ? AND symbol_kind IN ({marks})
             AND end_line - start_line + 1 >= ?
             AND symbol_name NOT LIKE '<%'
