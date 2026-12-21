@@ -1,5 +1,7 @@
 
 import re
+import threading
+import time
 
 from code_intelligence.embedding import OllamaEmbedder
 from code_intelligence.storage.lexical import (
@@ -11,6 +13,13 @@ from code_intelligence.storage.qdrant import CodeVectorStore
 # Fixed demotion factor applied to test chunks during fusion so that an
 # implementation ranks above a test of similar relevance for the same query.
 TEST_DEMOTION = 0.5
+
+# Short-window cache for identical hybrid queries: agents frequently re-run
+# the same query with a different limit, and re-embedding it only wastes
+# Ollama time. Entries expire after QUERY_EMBED_CACHE_TTL seconds and the
+# cache is bounded so distinct queries cannot grow it without limit.
+QUERY_EMBED_CACHE_TTL = 60.0
+QUERY_EMBED_CACHE_SIZE = 64
 
 # Test-file conventions: tests/ directories, test_*.py, *.test.ts, *_test.go,
 # Test*.java / *Tests.java, conftest.py.
@@ -50,6 +59,33 @@ class HybridRetriever:
         self.vector_store = vector_store
         self.lexical_store = lexical_store
         self.rrf_k = rrf_k
+        # query text -> (monotonic timestamp, vector), guarded by _cache_lock.
+        self._query_cache: dict[str, tuple[float, list[float]]] = {}
+        self._cache_lock = threading.Lock()
+
+    def _embed_query(self, query: str) -> list[float]:
+        """Embed the query, reusing a recent embedding for an identical query."""
+        now = time.monotonic()
+
+        with self._cache_lock:
+            cached = self._query_cache.get(query)
+            if cached is not None:
+                timestamp, vector = cached
+                if now - timestamp <= QUERY_EMBED_CACHE_TTL:
+                    return vector
+                del self._query_cache[query]
+
+        vector = self.embedder.embed_texts([query])[0]
+
+        with self._cache_lock:
+            # Evict the oldest entries (dict preserves insertion order) so a
+            # stream of distinct queries cannot grow the cache unboundedly.
+            if len(self._query_cache) >= QUERY_EMBED_CACHE_SIZE:
+                for stale in list(self._query_cache)[: QUERY_EMBED_CACHE_SIZE // 2]:
+                    del self._query_cache[stale]
+            self._query_cache[query] = (now, vector)
+
+        return vector
 
     def search(
         self,
@@ -62,8 +98,9 @@ class HybridRetriever:
         exclude_tests: bool = False,
     ) -> list[dict]:
 
-        # Generate the query embedding.
-        vector = self.embedder.embed_texts([query])[0]
+        # Generate the query embedding (reused for identical queries within
+        # the short cache window).
+        vector = self._embed_query(query)
 
         # Retrieve candidates independently.
         semantic_results = self.vector_store.search(

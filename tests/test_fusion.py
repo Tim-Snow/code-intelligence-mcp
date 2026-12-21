@@ -64,6 +64,55 @@ class _FakeEmbedder:
         return [[0.0]]
 
 
+class _CountingEmbedder:
+    def __init__(self):
+        self.calls = 0
+
+    def embed_texts(self, texts):
+        self.calls += 1
+        return [[float(self.calls)]]
+
+
+def test_identical_queries_reuse_cached_embeddings(monkeypatch):
+    import code_intelligence.retrieval.hybrid as hybrid_module
+
+    embedder = _CountingEmbedder()
+    retriever = HybridRetriever(
+        embedder=embedder,
+        vector_store=_StubVectorStore([]),
+        lexical_store=_StubLexicalStore([]),
+    )
+
+    # The same query at different limits must not re-embed.
+    retriever.search("lock scope", limit=5)
+    retriever.search("lock scope", limit=10)
+    assert embedder.calls == 1
+
+    # A distinct query embeds separately.
+    retriever.search("other query")
+    assert embedder.calls == 2
+
+    # An expired cache entry forces a fresh embedding.
+    monkeypatch.setattr(hybrid_module, "QUERY_EMBED_CACHE_TTL", 0.0)
+    retriever.search("lock scope")
+    assert embedder.calls == 3
+
+
+def test_query_cache_stays_bounded(monkeypatch):
+    import code_intelligence.retrieval.hybrid as hybrid_module
+
+    monkeypatch.setattr(hybrid_module, "QUERY_EMBED_CACHE_SIZE", 4)
+    retriever = HybridRetriever(
+        embedder=_FakeEmbedder(),
+        vector_store=_StubVectorStore([]),
+        lexical_store=_StubLexicalStore([]),
+    )
+
+    for index in range(20):
+        retriever.search(f"distinct query {index}")
+        assert len(retriever._query_cache) <= hybrid_module.QUERY_EMBED_CACHE_SIZE
+
+
 class _StubVectorStore:
     def __init__(self, results):
         self.results = results
