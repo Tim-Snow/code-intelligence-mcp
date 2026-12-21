@@ -85,6 +85,7 @@ from code_intelligence.tools.symbols import (  # noqa: F401
     query_symbol_edges,
     get_file_structure,
     get_symbol,
+    rename_symbol,
 )
 
 from code_intelligence.tools.filesystem import (  # noqa: F401

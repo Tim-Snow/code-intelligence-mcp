@@ -1,11 +1,13 @@
-"""Symbol inspection MCP tool handlers.
+"""Symbol inspection and rename MCP tool handlers.
 
-Symbol lookup and file-structure tools over the chunk index: find symbols
-by name, query their edges, list a file's symbols and fetch a symbol's
-complete source.
+Symbol lookup, file-structure and rename tools over the chunk index: find
+symbols by name, query their edges, list a file's symbols, fetch a symbol's
+complete source and rename a symbol across the index with preview.
 """
 from __future__ import annotations
 
+import asyncio
+import re
 from pathlib import Path
 from typing import Any
 
@@ -17,10 +19,13 @@ from code_intelligence.app import (
     _project_error_payload,
     _selected_runtimes,
     json_result,
+    resolve_project,
 )
+from code_intelligence.discovery import MAX_FILE_SIZE
 from code_intelligence.pagination import clamp, envelope, paginate
 from code_intelligence.storage.lexical import normalize_identifiers
-from code_intelligence.tools._shared import register
+from code_intelligence.tools._shared import local_annotations, register
+from code_intelligence.tools.filesystem import _index_written_file
 
 
 @register
@@ -553,3 +558,207 @@ def get_symbol(
         })
 
     return json_result(matches[0])
+
+
+# --- rename_symbol: ambiguity-aware rename across the index --------
+
+_MAX_RENAME_EDGES = 1000  # edge scan cap; reported through ``edges.capped``
+_MAX_REPORTED_FILES = 200  # reported file list cap (edits still cover all)
+_IDENTIFIER = re.compile(r"[^\W\d]\w*")
+
+
+def _execute_rename(
+    state,
+    runtime: ProjectRuntime,
+    project: str,
+    targets: list[str],
+    symbol_name: str,
+    new_name: str,
+    *,
+    apply: bool,
+    wait: bool,
+    timeout: float,
+):
+    """Scan the rename targets and, in apply mode, edit and reindex them.
+
+    Runs in a worker thread (disk reads, writes and the bounded project-lock
+    wait must not block the event loop). Returns ``(files, skipped, indexed)``
+    where ``files`` entries are ``{file_path, replacements}`` plus ``changed``,
+    ``reindexed`` and ``index_note`` in apply mode, ``skipped`` entries are
+    ``{file_path, reason}`` and ``indexed`` lists ``(relative_path, chunks)``
+    for the ``on_indexed`` callback.
+    """
+    pattern = re.compile(rf"\b{re.escape(symbol_name)}\b")
+    files: list[dict] = []
+    skipped: list[dict] = []
+    indexed: list[tuple[str, int]] = []
+
+    for relative in targets:
+        path = runtime.root / relative
+        if not path.is_file():
+            skipped.append({"file_path": relative, "reason": "missing on disk"})
+            continue
+        try:
+            if path.stat().st_size > MAX_FILE_SIZE:
+                skipped.append({
+                    "file_path": relative,
+                    "reason": "exceeds the maximum file size",
+                })
+                continue
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            skipped.append({
+                "file_path": relative,
+                "reason": "not readable as UTF-8 text",
+            })
+            continue
+
+        count = len(pattern.findall(text))
+        entry: dict[str, Any] = {"file_path": relative, "replacements": count}
+        if apply and count > 0:
+            new_text, count = pattern.subn(new_name, text)
+            path.write_text(new_text, encoding="utf-8")
+            entry["replacements"] = count
+            entry["changed"] = True
+            _source, chunks, index_note = _index_written_file(
+                state, runtime, project, relative, wait=wait, timeout=timeout
+            )
+            entry["reindexed"] = chunks is not None
+            if index_note:
+                entry["index_note"] = index_note
+            if chunks:
+                indexed.append((relative, chunks))
+        files.append(entry)
+
+    return files, skipped, indexed
+
+
+@register(
+    annotations=local_annotations(
+        destructive=True, idempotent=True
+    )
+)
+async def rename_symbol(
+    symbol_name: str,
+    new_name: str,
+    ctx: Context[AppContext],
+    project: str | None = None,
+    apply: bool = False,
+    wait: bool = True,
+    timeout: float = 30.0,
+) -> str:
+    """Ambiguity-aware rename of a symbol across the project index.
+
+    Defaults to preview (``apply=False``): collects every code definition of
+    ``symbol_name`` (with an ``ambiguous`` flag when more than one definition
+    shares the name), the call/reference/import edges that point at it, and
+    the word-boundary replacement count per affected source file — without
+    touching disk. With ``apply=True`` every whole-word occurrence of the old
+    name in the affected files is replaced with ``new_name`` and each changed
+    file is reindexed through both stores under the shared project lock; when
+    a whole-project writer holds the exclusive project lock the handler waits
+    up to ``timeout`` seconds (default 30, ignored when ``wait=False``), and a
+    per-file ``index_note`` reports the deferral. Re-running the same rename
+    is a no-op (idempotent).
+
+    Ambiguity note: when ``ambiguous`` is true, several files define the same
+    name; the rename replaces the name in every affected file, so review the
+    preview before applying. The rename is name-based (definitions, call
+    sites, references and import bindings) and operates on one project at a
+    time; there is no ``all_projects`` aggregation.
+    """
+    state = ctx.request_context.lifespan_context
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        name = runtime.name
+
+        if not symbol_name.strip() or not new_name.strip():
+            return json_result({
+                "error": "symbol_name and new_name must not be empty.",
+                "project": name,
+            })
+        if (
+            not _IDENTIFIER.fullmatch(symbol_name)
+            or not _IDENTIFIER.fullmatch(new_name)
+        ):
+            return json_result({
+                "error": (
+                    "symbol_name and new_name must be identifier-like: a "
+                    "letter or underscore first, then letters, digits or "
+                    "underscores."
+                ),
+                "project": name,
+            })
+        if symbol_name == new_name:
+            return json_result({
+                "error": "new_name must differ from symbol_name.",
+                "project": name,
+            })
+
+        definitions = runtime.lexical_store.definitions_for_name(
+            name, symbol_name
+        )
+        edge_rows = runtime.lexical_store.edges_for_name(
+            name, symbol_name, limit=_MAX_RENAME_EDGES
+        )
+
+    edges_capped = len(edge_rows) >= _MAX_RENAME_EDGES
+    if not definitions and not edge_rows:
+        return json_result({
+            "error": f"Symbol '{symbol_name}' has no definitions or edges in the index.",
+            "project": name,
+        })
+
+    counts = {"call": 0, "reference": 0, "import": 0}
+    for row in edge_rows:
+        counts[row["edge_type"]] = counts.get(row["edge_type"], 0) + 1
+
+    targets = sorted(
+        {d["file_path"] for d in definitions}
+        | {r["src_file"] for r in edge_rows}
+    )
+    files, skipped, indexed = await asyncio.to_thread(
+        _execute_rename,
+        state,
+        runtime,
+        name,
+        targets,
+        symbol_name,
+        new_name,
+        apply=apply,
+        wait=wait,
+        timeout=timeout,
+    )
+
+    if apply:
+        on_indexed = getattr(runtime, "on_indexed", None)
+        if on_indexed is not None:
+            for relative, chunk_count in indexed:
+                on_indexed(relative, chunk_count)
+
+    payload: dict[str, Any] = {
+        "project": name,
+        "symbol_name": symbol_name,
+        "new_name": new_name,
+        "apply": bool(apply),
+        "ambiguous": len(definitions) > 1,
+        "definitions": definitions,
+        "edges": {
+            "total": len(edge_rows),
+            "counts": counts,
+            "capped": edges_capped,
+        },
+        "files": files[:_MAX_REPORTED_FILES],
+        "skipped_files": skipped,
+        "total_replacements": sum(f["replacements"] for f in files),
+    }
+    if len(files) > _MAX_REPORTED_FILES:
+        payload["files_truncated"] = True
+    if apply:
+        payload["changed_files"] = sum(1 for f in files if f.get("changed"))
+        payload["reindexed"] = sum(1 for f in files if f.get("reindexed"))
+    return json_result(payload)

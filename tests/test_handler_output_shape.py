@@ -1551,6 +1551,7 @@ def test_every_tool_module_is_registered_on_the_shared_server():
         "search_adrs", "find_related_decisions", "lint_adr", "get_adr",
         # symbols
         "find_symbol", "query_symbol_edges", "get_file_structure", "get_symbol",
+        "rename_symbol",
         # filesystem
         "list_directory", "read_file", "read_files", "get_file_info",
         "find_files", "search_text", "get_directory_tree", "file_exists",

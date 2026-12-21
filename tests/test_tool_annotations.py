@@ -15,6 +15,8 @@ _EXPECTED = {
                    "idempotentHint": False, "openWorldHint": False},
     "delete_file": {"readOnlyHint": False, "destructiveHint": True,
                     "idempotentHint": True, "openWorldHint": False},
+    "rename_symbol": {"readOnlyHint": False, "destructiveHint": True,
+                      "idempotentHint": True, "openWorldHint": False},
     "append_file": {"readOnlyHint": False, "destructiveHint": False,
                     "idempotentHint": False, "openWorldHint": False},
     "git_stage": {"readOnlyHint": False, "destructiveHint": False,
