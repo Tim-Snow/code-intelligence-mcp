@@ -90,7 +90,7 @@ the dispatch/locking layer, the hybrid retriever, the lexical store and the watc
 | # | Item | Files | Effort | Benefit |
 |---|------|-------|--------|---------|
 | 5 | ✅ Add an indexed metadata table (or FTS5 external-content + side index) for `project`/`file_path`/`symbol_id` lookups; migrate via existing reconcile path | `storage/lexical.py`, `reconcile.py` | M | Removes O(N) scans from per-file watcher updates and all symbol/file lookups at scale |
-| 6 | Move `search_todos`, `index_status`, `navigate_traceback`, `call_cycles`/`hotspots`/`dead_code` work off `state.lock` (per-runtime locks only) | `tools/search.py`, `tools/diagnostics.py`, `tools/graph.py` | S–M | Concurrent tools stop serialising behind scans |
+| 6 | ✅ Move `search_todos`, `index_status`, `navigate_traceback`, `call_cycles`/`hotspots`/`dead_code` work off `state.lock` (per-runtime locks only) | `tools/search.py`, `tools/diagnostics.py`, `tools/graph.py` | S–M | Concurrent tools stop serialising behind scans |
 | 7 | Run `data_flow`/`dataflow_trace`/`lint_adr`/`get_adr` file+parse work in worker threads | `tools/flow.py`, `tools/adr.py` | S | Event loop stays responsive |
 
 ### P2 — Medium benefit

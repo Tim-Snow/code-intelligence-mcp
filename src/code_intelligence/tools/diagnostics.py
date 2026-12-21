@@ -55,65 +55,69 @@ def index_status(
         else:
             selected = list(state.projects.values())
 
-        for runtime in selected:
-            with runtime.index_lock:
-                metadata = load_index_metadata(runtime.index_path)
-                vector_count = runtime.vector_store.count()
-                lexical_count = runtime.lexical_store.count(runtime.name)
-                edge_count = runtime.lexical_store.edge_count(runtime.name)
-                unsynced_files = sum(
-                    1
-                    for digest in runtime.lexical_store.file_states(
-                        runtime.name
-                    ).values()
-                    if not digest
-                )
-            with runtime.metrics_lock:
-                metrics = {
-                    "last_indexed_at": runtime.last_indexed_at,
-                    "last_error": runtime.last_error,
-                    "indexed_files_total": runtime.indexed_files_total,
-                    "indexed_chunks_total": runtime.indexed_chunks_total,
-                    "failed_files_total": runtime.failed_files_total,
-                    "state": runtime.index_state,
-                    "done": runtime.index_done,
-                    "total": runtime.index_total,
-                    "error": runtime.index_error,
-                }
-            watcher_status = (
-                state.watcher.status(runtime.name) if state.watcher else None
+    # Per-project counts, file-state reads and metadata loads run outside
+    # ``state.lock``: this is per-runtime work guarded by
+    # ``runtime.index_lock``/``runtime.metrics_lock``; unrelated tools must
+    # not stall behind the app lock.
+    for runtime in selected:
+        with runtime.index_lock:
+            metadata = load_index_metadata(runtime.index_path)
+            vector_count = runtime.vector_store.count()
+            lexical_count = runtime.lexical_store.count(runtime.name)
+            edge_count = runtime.lexical_store.edge_count(runtime.name)
+            unsynced_files = sum(
+                1
+                for digest in runtime.lexical_store.file_states(
+                    runtime.name
+                ).values()
+                if not digest
             )
-            metadata_chunk_count = (
-                metadata.get("chunk_count") if metadata else None
-            )
-            metadata_matches = (
-                metadata_chunk_count is None
-                or metadata_chunk_count == vector_count
-            )
-            counts_match = vector_count == lexical_count and metadata_matches
-            degraded = (
-                not counts_match
-                or unsynced_files > 0
-                or metrics["state"] == "error"
-                or metrics["last_error"] is not None
-                or bool(watcher_status and watcher_status["retrying_files"])
-            )
+        with runtime.metrics_lock:
+            metrics = {
+                "last_indexed_at": runtime.last_indexed_at,
+                "last_error": runtime.last_error,
+                "indexed_files_total": runtime.indexed_files_total,
+                "indexed_chunks_total": runtime.indexed_chunks_total,
+                "failed_files_total": runtime.failed_files_total,
+                "state": runtime.index_state,
+                "done": runtime.index_done,
+                "total": runtime.index_total,
+                "error": runtime.index_error,
+            }
+        watcher_status = (
+            state.watcher.status(runtime.name) if state.watcher else None
+        )
+        metadata_chunk_count = (
+            metadata.get("chunk_count") if metadata else None
+        )
+        metadata_matches = (
+            metadata_chunk_count is None
+            or metadata_chunk_count == vector_count
+        )
+        counts_match = vector_count == lexical_count and metadata_matches
+        degraded = (
+            not counts_match
+            or unsynced_files > 0
+            or metrics["state"] == "error"
+            or metrics["last_error"] is not None
+            or bool(watcher_status and watcher_status["retrying_files"])
+        )
 
-            output.append({
-                "project": runtime.name,
-                "root": str(runtime.root),
-                "index_path": str(runtime.index_path),
-                "vector_count": vector_count,
-                "lexical_count": lexical_count,
-                "edge_count": edge_count,
-                "counts_match": counts_match,
-                "metadata_matches": metadata_matches,
-                "unsynced_files": unsynced_files,
-                "health": "degraded" if degraded else "healthy",
-                "metadata": metadata,
-                "indexing": metrics,
-                "watcher": watcher_status,
-            })
+        output.append({
+            "project": runtime.name,
+            "root": str(runtime.root),
+            "index_path": str(runtime.index_path),
+            "vector_count": vector_count,
+            "lexical_count": lexical_count,
+            "edge_count": edge_count,
+            "counts_match": counts_match,
+            "metadata_matches": metadata_matches,
+            "unsynced_files": unsynced_files,
+            "health": "degraded" if degraded else "healthy",
+            "metadata": metadata,
+            "indexing": metrics,
+            "watcher": watcher_status,
+        })
 
     return json_result({
         "project_count": len(output),

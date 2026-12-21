@@ -253,10 +253,15 @@ def search_todos(
                 })
             source_file = relative.as_posix()
 
-        for runtime in selected:
-            if first_runtime is None:
-                first_runtime = runtime
+    # The chunk scan runs outside ``state.lock``: regex matching over every
+    # chunk is heavy on large indexes, and unrelated tools must not stall
+    # behind the app lock. ``runtime.index_lock`` still serializes each scan
+    # against that project's indexing (same convention as ``search_code``).
+    for runtime in selected:
+        if first_runtime is None:
+            first_runtime = runtime
 
+        with runtime.index_lock:
             sql = """
                 SELECT
                     file_path,

@@ -172,9 +172,13 @@ def entry_points(
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
 
-        for runtime in selected:
-            if first_runtime is None:
-                first_runtime = runtime
+    # Graph analysis runs outside ``state.lock``: the edge walks are
+    # per-runtime work guarded by ``runtime.index_lock``; unrelated tools
+    # must not stall behind the app lock.
+    for runtime in selected:
+        if first_runtime is None:
+            first_runtime = runtime
+        with runtime.index_lock:
             result = nav.entry_points(runtime.lexical_store, runtime.name, fetch_count)
             truncated = truncated or result["truncated"]
             if granularity is None:
@@ -239,9 +243,13 @@ def dead_code(
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
 
-        for runtime in selected:
-            if first_runtime is None:
-                first_runtime = runtime
+    # Graph analysis runs outside ``state.lock``: the edge walks are
+    # per-runtime work guarded by ``runtime.index_lock``; unrelated tools
+    # must not stall behind the app lock.
+    for runtime in selected:
+        if first_runtime is None:
+            first_runtime = runtime
+        with runtime.index_lock:
             result = nav.dead_code(runtime.lexical_store, runtime.name, fetch_count)
             truncated = truncated or result["truncated"]
             for entry in result["dead_code"]:
@@ -303,9 +311,13 @@ def hotspots(
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
 
-        for runtime in selected:
-            if first_runtime is None:
-                first_runtime = runtime
+    # Graph analysis runs outside ``state.lock``: the edge walks are
+    # per-runtime work guarded by ``runtime.index_lock``; unrelated tools
+    # must not stall behind the app lock.
+    for runtime in selected:
+        if first_runtime is None:
+            first_runtime = runtime
+        with runtime.index_lock:
             result = nav.hotspots(runtime.lexical_store, runtime.name, fetch_count)
             if granularity is None:
                 granularity = result["granularity"]
@@ -380,9 +392,13 @@ def call_cycles(
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
 
-        for runtime in selected:
-            if first_runtime is None:
-                first_runtime = runtime
+    # Graph analysis runs outside ``state.lock``: the edge walks are
+    # per-runtime work guarded by ``runtime.index_lock``; unrelated tools
+    # must not stall behind the app lock.
+    for runtime in selected:
+        if first_runtime is None:
+            first_runtime = runtime
+        with runtime.index_lock:
             result = nav.call_cycles(runtime.lexical_store, runtime.name, fetch_count)
             truncated = truncated or result["truncated"]
             if granularity is None:
@@ -992,7 +1008,10 @@ async def navigate_traceback(
         texts.extend(failure.get("details") or failure.get("message") or "" for failure in failures)
 
     entries: list[dict[str, Any]] = []
-    with state.lock:
+    # Frame resolution and caller traces run outside ``state.lock``: this is
+    # per-runtime work guarded by ``runtime.index_lock``; unrelated tools
+    # must not stall behind the app lock.
+    with runtime.index_lock:
         for test_name, text in zip(tests, texts):
             result = tnav.navigate(
                 runtime.lexical_store,
