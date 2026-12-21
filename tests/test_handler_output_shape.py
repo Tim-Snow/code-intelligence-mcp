@@ -848,6 +848,82 @@ def test_get_doc_config_list_envelope_past_end():
     assert payload["truncated"] is False
 
 
+def test_get_doc_config_name_mode_returns_full_file_content():
+    """Regression: a file path match must return every chunk, not just the first."""
+    rows = [
+        {"file_path": "config/app.yaml", "symbol_name": "server",
+         "symbol_kind": "note", "start_line": 1, "end_line": 3,
+         "source": "server:\n  port: 8080"},
+        {"file_path": "config/app.yaml", "symbol_name": "logging",
+         "symbol_kind": "note", "start_line": 4, "end_line": 6,
+         "source": "logging:\n  level: info"},
+        {"file_path": "config/other.yaml", "symbol_name": "server",
+         "symbol_kind": "note", "start_line": 1, "end_line": 2,
+         "source": "server:\n  port: 9090"},
+    ]
+    ctx = _make_config_ctx(rows)
+    payload = _payload(server.get_doc_config, ctx, "proj", name="config/app.yaml")
+    assert "error" not in payload
+    assert payload["file_path"] == "config/app.yaml"
+    assert payload["keys"] == ["logging", "server"]
+    assert payload["start_line"] == 1
+    assert payload["end_line"] == 6
+    assert payload["content"] == "server:\n  port: 8080\n\nlogging:\n  level: info"
+    assert payload["truncated"] is False
+
+
+def test_get_doc_config_name_mode_key_match_returns_key_chunk():
+    rows = [
+        {"file_path": "config/app.yaml", "symbol_name": "logging",
+         "symbol_kind": "note", "start_line": 4, "end_line": 6,
+         "source": "logging:\n  level: info"},
+    ]
+    ctx = _make_config_ctx(rows)
+    payload = _payload(server.get_doc_config, ctx, "proj", name="logging")
+    assert payload["content"] == "logging:\n  level: info"
+    assert payload["keys"] == ["logging"]
+
+
+def test_get_doc_config_name_mode_lists_candidates_for_ambiguous_name():
+    """Regression: a substring fallback matching several files must not
+    silently return the first one; the candidates are listed instead."""
+    rows = [
+        {"file_path": "config/app.yaml", "symbol_name": "server",
+         "symbol_kind": "note", "start_line": 1, "end_line": 3,
+         "source": "server:\n  port: 8080"},
+        {"file_path": "config/app-staging.yaml", "symbol_name": "server",
+         "symbol_kind": "note", "start_line": 1, "end_line": 3,
+         "source": "server:\n  port: 9090"},
+    ]
+    ctx = _make_config_ctx(rows)
+    payload = _payload(server.get_doc_config, ctx, "proj", name="app")
+    assert "multiple configuration files" in payload["error"]
+    assert payload["files"] == ["config/app-staging.yaml", "config/app.yaml"]
+    assert "content" not in payload
+
+
+def _make_config_ctx(rows: list) -> SimpleNamespace:
+    """Fake MCP ``ctx`` whose lexical store returns fixed doc-config chunks."""
+    lexical_store = SimpleNamespace(
+        fetchall=lambda _sql, _params: list(rows),
+        fetchone=lambda _sql, _params: {"total": len({r["file_path"] for r in rows})},
+    )
+    runtime = SimpleNamespace(
+        name="proj",
+        index_lock=threading.RLock(),
+        root="proj",
+        retriever=SimpleNamespace(search=lambda **_: []),
+        lexical_store=lexical_store,
+    )
+    state = AppContext(
+        projects={"proj": runtime},
+        embedder=object(),
+        lock=threading.RLock(),
+        configured_projects={},
+    )
+    return SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
+
+
 def test_list_docs_envelope_offset_zero():
     ctx = _make_ctx()
     payload = _payload(server.list_docs, ctx, "proj", limit=10, offset=0)

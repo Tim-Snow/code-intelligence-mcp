@@ -278,8 +278,11 @@ def get_doc_config(
     the server's live project configuration (see ``get_config``).
 
     Omit ``name`` to list indexed configuration files with their
-    top-level keys. Provide ``name`` (a file path or key) to return
-    its full content.
+    top-level keys. Provide ``name`` to return full content: an exact
+    file path returns every chunk of that file; a top-level key returns
+    that key's chunk(s). When the name resolves to more than one file
+    (an ambiguous key or a substring path match), the candidate files
+    are listed instead of one being chosen silently.
 
     In list mode the file listing is paginated: ``limit``/``offset``
     select the page and the result carries ``count``, ``offset``,
@@ -323,7 +326,8 @@ def get_doc_config(
     if name:
         matched = [
             row for row in rows
-            if row["file_path"] == name or row["symbol_name"].lower() == name.lower()
+            if row["file_path"] == name
+            or str(row["symbol_name"]).lower() == name.lower()
         ]
 
         if not matched:
@@ -335,11 +339,28 @@ def get_doc_config(
                 "error": f"Configuration file or key '{name}' not found.",
             })
 
+        # Configuration files are chunked per top-level key, so a match can
+        # span several chunks and several files. Group by file: one file
+        # yields the full joined content, more than one is ambiguous.
+        file_paths = sorted({row["file_path"] for row in matched})
+        if len(file_paths) > 1:
+            return json_result({
+                "project": runtime.name,
+                "error": f"Name '{name}' matches multiple configuration files.",
+                "files": file_paths,
+                "hint": "Pass the exact file_path to read a single file.",
+            })
+
+        file_rows = [row for row in matched if row["file_path"] == file_paths[0]]
+        content = "\n\n".join(str(row["source"]) for row in file_rows)
         return json_result({
             "project": runtime.name,
-            "file_path": matched[0]["file_path"],
-            "key": matched[0]["symbol_name"],
-            "content": matched[0]["source"][:50_000],
+            "file_path": file_paths[0],
+            "keys": sorted({str(row["symbol_name"]) for row in file_rows}),
+            "start_line": file_rows[0]["start_line"],
+            "end_line": file_rows[-1]["end_line"],
+            "content": content[:50_000],
+            "truncated": len(content) > 50_000,
         })
 
     files: dict[str, dict] = {}
