@@ -170,6 +170,35 @@ class MemoryStore:
             ).fetchall()
         return [self._as_dict(row) for row in rows], total
 
+    def update(self, note_id: int, content: str) -> dict:
+        """Replace one note's content in place and return the updated note.
+
+        The note keeps its ``id`` and position in the scratchpad; only
+        ``content`` changes and ``updated_at`` is stamped. Raises
+        ``MemoryError`` when the content is invalid or no note carries
+        ``note_id``.
+        """
+        content = str(content).strip()
+        if not content:
+            raise MemoryError("content must not be empty")
+        if len(content) > self._max_content_chars:
+            raise MemoryError(f"content exceeds {self._max_content_chars} characters")
+
+        with self._lock:
+            cursor = self.connection.execute(
+                "UPDATE memory_notes SET content = ?, updated_at = ? WHERE id = ?",
+                (content, _now(), note_id),
+            )
+            if cursor.rowcount == 0:
+                raise MemoryError(f"no note with id {note_id}")
+            self.connection.commit()
+            row = self.connection.execute(
+                "SELECT id, kind, content, created_at, updated_at "
+                "FROM memory_notes WHERE id = ?",
+                (note_id,),
+            ).fetchone()
+        return self._as_dict(row)
+
     def remove(self, note_id: int) -> bool:
         """Delete one note by ``id``; return whether it existed."""
         with self._lock:

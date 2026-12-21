@@ -173,6 +173,7 @@ from code_intelligence.tools.reports import (  # noqa: F401
 
 from code_intelligence.tools.memory import (  # noqa: F401
     memory_add,
+    memory_update,
     memory_list,
     memory_search,
     memory_remove,

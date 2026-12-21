@@ -334,11 +334,11 @@ After a successful write, the handler reindexes the file through the shared `ind
 
 ## Agent memory
 
-`memory_add`, `memory_list`, `memory_search` and `memory_remove` (handlers in `tools/memory.py`, store in `storage/memory.py`) give each project a small scratchpad of facts and progress notes so multi-session work can resume state without a separate harness store.
+`memory_add`, `memory_update`, `memory_list`, `memory_search` and `memory_remove` (handlers in `tools/memory.py`, store in `storage/memory.py`) give each project a small scratchpad of facts and progress notes so multi-session work can resume state without a separate harness store.
 
 Notes live in `memory.db` inside the project's index directory, opened during project initialization and closed with the runtime. They are separate from the lexical index: never parsed, embedded or reconciled with Qdrant, so memory writes do not take `project_lock` and never affect retrieval. The store serializes access with its own re-entrant lock; concurrent writers from other processes rely on SQLite's file locking with a 30-second busy timeout, as in the lexical store.
 
-Kinds are `fact`, `progress`, `decision` and `note` (the default). Content is capped at 8000 characters, and after each insert the oldest notes beyond 1000 per project are pruned in the same transaction, so the scratchpad stays small. Listing and search are paged with the standard envelope and exact `total_available`; search is a case-insensitive literal substring match with LIKE wildcards escaped.
+Kinds are `fact`, `progress`, `decision` and `note` (the default). Content is capped at 8000 characters, and after each insert the oldest notes beyond 1000 per project are pruned in the same transaction, so the scratchpad stays small. Listing and search are paged with the standard envelope and exact `total_available`; search is a case-insensitive literal substring match with LIKE wildcards escaped. `memory_update` replaces one note's content in place (same validation as insert, `updated_at` refreshed), keeping its `id` and position so correcting a note never churns ids or order; it errors when no note carries the given `id`.
 
 Because a rename is treated as removal of the old project name plus addition of the new one, `_reset_generated_index` also removes the `memory.db` artifacts, so a rename starts the scratchpad fresh. Disabling or removing a project retains the notes with its other index files; removing a project deletes only the Qdrant collection.
 

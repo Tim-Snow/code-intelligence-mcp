@@ -54,6 +54,40 @@ async def memory_add(
 
 
 @register(
+    annotations=local_annotations(destructive=True, idempotent=True)
+)
+async def memory_update(
+    ctx: Context[AppContext],
+    note_id: int,
+    content: str,
+    project: str | None = None,
+) -> str:
+    """Replace one agent memory note's ``content`` in place (see ``memory_list``).
+
+    The note keeps its ``id`` and position; correcting a note this way avoids
+    the add+remove round-trip. Content is bounded and non-empty, like
+    ``memory_add``. Errors when no note carries ``note_id``. Returns the
+    updated note with refreshed ``updated_at``.
+    """
+
+    state = ctx.request_context.lifespan_context
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        try:
+            note = await asyncio.to_thread(
+                runtime.memory_store.update, note_id, content
+            )
+        except MemoryError as exc:
+            return json_result({"error": str(exc), "project": runtime.name})
+
+    return json_result({"project": runtime.name, "note": note})
+
+
+@register(
     annotations=local_annotations(
         read_only=True, destructive=False, idempotent=True
     )

@@ -1409,7 +1409,8 @@ def test_every_tool_module_is_registered_on_the_shared_server():
         # reports
         "investigate_symbol", "review_changes", "affected_tests",
         # memory
-        "memory_add", "memory_list", "memory_search", "memory_remove",
+        "memory_add", "memory_update", "memory_list", "memory_search",
+        "memory_remove",
     }
     assert names == expected
 

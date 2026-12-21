@@ -22,6 +22,7 @@ from code_intelligence.tools.memory import (
     memory_list as server_memory_list,
     memory_remove as server_memory_remove,
     memory_search as server_memory_search,
+    memory_update as server_memory_update,
 )
 
 
@@ -114,6 +115,38 @@ def test_remove_reports_existence(store):
     note = store.add("note", "temporary")
     assert store.remove(note["id"]) is True
     assert store.remove(note["id"]) is False
+
+
+def test_update_replaces_content_in_place_keeping_id_and_order(store):
+    first = store.add("fact", "old first fact")
+    second = store.add("progress", "in progress")
+    updated = store.update(first["id"], "  corrected first fact  ")
+    assert updated["id"] == first["id"]
+    assert updated["kind"] == "fact"
+    assert updated["content"] == "corrected first fact"
+    assert updated["created_at"] == first["created_at"]
+    assert updated["updated_at"] >= first["updated_at"]
+    rows, total = store.list_notes(limit=10)
+    assert total == 2  # update did not add or prune
+    assert [row["id"] for row in rows] == [second["id"], first["id"]]
+
+
+def test_update_rejects_unknown_id_and_bad_content(store):
+    note = store.add("note", "keep me")
+    with pytest.raises(MemoryError, match="no note with id 999"):
+        store.update(999, "x")
+    with pytest.raises(MemoryError, match="must not be empty"):
+        store.update(note["id"], "   ")
+
+
+def test_update_rejects_oversized_content(tmp_path):
+    scratch = MemoryStore(tmp_path / "memory.db", max_content_chars=20)
+    try:
+        note = scratch.add("note", "short")
+        with pytest.raises(MemoryError, match="exceeds 20 characters"):
+            scratch.update(note["id"], "x" * 21)
+    finally:
+        scratch.close()
 # ─── Handlers ────────────────────────────────────────────────────────────────
 
 
@@ -197,6 +230,25 @@ def test_handler_remove(tmp_path):
     assert payload["deleted"] is True
     payload = _call(server_memory_remove, state, note_id=note["id"])
     assert payload["deleted"] is False
+
+
+def test_handler_update_keeps_id_and_reports_error(tmp_path):
+    state, store = _make_state(tmp_path)
+    first = store.add("fact", "wrong port")
+    store.add("note", "unrelated")
+
+    payload = _call(server_memory_update, state, note_id=first["id"],
+                    content=" port 8080 ")
+    assert payload["note"]["id"] == first["id"]
+    assert payload["note"]["content"] == "port 8080"
+
+    payload = _call(server_memory_update, state, note_id=first["id"],
+                    content="x", project="nope")
+    assert "Unknown project" in payload["error"]
+
+    payload = _call(server_memory_update, state, note_id=42, content="x")
+    assert "no note with id 42" in payload["error"]
+    assert payload["project"] == "proj"
 
 
 def test_handler_unknown_project(tmp_path):

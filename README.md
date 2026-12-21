@@ -16,7 +16,7 @@ Designed for local development with Ollama, Qdrant and SQLite. No cloud embeddin
 - **Persistent indexes** — stores vector and lexical indexes locally.
 - **Test and build execution** — runs the project's own tests and builds, with structured failure entries and per-file coverage.
 - **Runtime diagnostics** — service status, bounded in-memory log search (including per-call tool dispatch metrics), an error digest and process/system resource introspection.
-- **Agent memory** — a small per-project scratchpad of facts and progress notes (`memory_add`/`memory_list`/`memory_search`/`memory_remove`), so multi-session work can resume state without a separate harness store.
+- **Agent memory** — a small per-project scratchpad of facts and progress notes (`memory_add`/`memory_update`/`memory_list`/`memory_search`/`memory_remove`), so multi-session work can resume state without a separate harness store.
 - **MCP integration** — exposes code intelligence tools to compatible coding agents, including Cline.
 - **Bounded, paged results** — list-returning tools page their output with `limit`/`offset` and report `count`, `offset` and `total_available`, so callers can page inside the tool instead of the harness spilling a large result.
 
@@ -378,6 +378,7 @@ A small per-project scratchpad of facts and progress notes, so multi-session wor
 | Tool | Purpose |
 | --- | --- |
 | `memory_add` | Record one note; `kind` is one of `fact`, `progress`, `decision`, `note` (default `note`). Content is bounded (8000 chars). |
+| `memory_update` | Replace one note's `content` in place, keeping its `id` and position; errors when no note carries that `id`. |
 | `memory_list` | List notes, newest first, optionally filtered by `kind`, paged with `limit`/`offset`. |
 | `memory_search` | Case-insensitive literal substring search over note content, paged. |
 | `memory_remove` | Delete one note by `id`. |

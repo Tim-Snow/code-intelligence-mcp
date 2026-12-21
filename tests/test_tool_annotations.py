@@ -29,6 +29,8 @@ _EXPECTED = {
                         "idempotentHint": True, "openWorldHint": False},
     "memory_add": {"readOnlyHint": False, "destructiveHint": False,
                    "idempotentHint": False, "openWorldHint": False},
+    "memory_update": {"readOnlyHint": False, "destructiveHint": True,
+                      "idempotentHint": True, "openWorldHint": False},
     "memory_list": {"readOnlyHint": True, "destructiveHint": False,
                     "idempotentHint": True, "openWorldHint": False},
     "memory_search": {"readOnlyHint": True, "destructiveHint": False,
