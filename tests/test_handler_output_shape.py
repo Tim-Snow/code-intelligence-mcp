@@ -1005,6 +1005,50 @@ def test_list_docs_offset_applied_once():
     assert paths == [f"doc{i:02d}.md" for i in range(5, 10)]
 
 
+def test_list_docs_envelope_intermediate_offset():
+    """Regression: a mid-set page must echo ``offset``, slice once and
+    report ``truncated`` from the exact total, not the ``count == limit``
+    heuristic.
+
+    With 12 indexed doc files and ``offset=4, limit=4``, the caller must
+    receive rows 4..7 with ``truncated`` True (rows remain after the page)
+    and the exact ``total_available`` of 12.
+    """
+    doc_files = [
+        {"file_path": f"doc{i:02d}.md", "symbol_kind": "guide",
+         "language": "markdown", "chunk_count": 1, "first_line": 1, "last_line": 2}
+        for i in range(12)
+    ]
+    lexical_store = SimpleNamespace(
+        # The handler fetches the window from row 0; emulate a store that
+        # honours LIMIT (offset is ignored by the fixed SQL).
+        fetchall=lambda _sql, _params: list(doc_files[: _params[-1]]),
+        fetchone=lambda _sql, _params: {"total": 12},
+    )
+    runtime = SimpleNamespace(
+        name="proj",
+        index_lock=threading.RLock(),
+        root="proj",
+        retriever=SimpleNamespace(search=lambda **_: []),
+        lexical_store=lexical_store,
+    )
+    state = AppContext(
+        projects={"proj": runtime},
+        embedder=object(),
+        lock=threading.RLock(),
+        configured_projects={},
+    )
+    ctx = SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
+    payload = _payload(server.list_docs, ctx, "proj", limit=4, offset=4)
+    _assert_envelope_fields(payload)
+    assert payload["count"] == 4
+    assert payload["offset"] == 4
+    assert payload["total_available"] == 12
+    assert payload["truncated"] is True
+    paths = [entry["file_path"] for entry in payload["files"]]
+    assert paths == [f"doc{i:02d}.md" for i in range(4, 8)]
+
+
 # ---------------------------------------------------------------------------
 # get_readme per-section retrieval
 # ---------------------------------------------------------------------------
