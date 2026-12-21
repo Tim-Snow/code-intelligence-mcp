@@ -51,12 +51,6 @@ def graph_summary(
     """
     state = ctx.request_context.lifespan_context
 
-    if edge_type not in ("all", "call", "reference"):
-        return json_result({
-            "error": "edge_type must be 'all', 'call' or 'reference'.",
-            "symbol_name": symbol_name,
-        })
-
     limit, offset = clamp(limit, offset)
     fetch_count = offset + limit
 
@@ -65,6 +59,12 @@ def graph_summary(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
+        if edge_type not in ("all", "call", "reference"):
+            return json_result({
+                "error": "edge_type must be 'all', 'call' or 'reference'.",
+                "project": runtime.name,
+                "symbol_name": symbol_name,
+            })
         result = nav.graph_summary(
             runtime.lexical_store,
             runtime.name,
@@ -107,10 +107,6 @@ def explain_module(
     state = ctx.request_context.lifespan_context
 
     relative = Path(file_path.replace("\\", "/"))
-    if relative.is_absolute() or ".." in relative.parts:
-        return json_result({
-            "error": "File path must be relative to the project root."
-        })
     relative_path = relative.as_posix()
 
     with state.lock:
@@ -118,6 +114,11 @@ def explain_module(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
+        if relative.is_absolute() or ".." in relative.parts:
+            return json_result({
+                "error": "File path must be relative to the project root.",
+                "project": runtime.name,
+            })
         result = nav.explain_module(
             runtime.lexical_store, runtime.name, relative_path, limit
         )
@@ -382,9 +383,6 @@ def impact(
     """
     state = ctx.request_context.lifespan_context
 
-    if max_depth < 1:
-        return json_result({"error": "max_depth must be at least 1."})
-
     limit, offset = clamp(limit, offset)
     fetch_count = offset + limit
 
@@ -400,6 +398,12 @@ def impact(
             selected = _selected_runtimes(state, project, all_projects)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
+
+        if max_depth < 1:
+            return json_result({
+                "error": "max_depth must be at least 1.",
+                "project": None if all_projects else selected[0].name,
+            })
 
         for runtime in selected:
             if first_runtime is None:
@@ -417,7 +421,6 @@ def impact(
                 # project must not hide another project's error.
                 resolution_errors.append({
                     **result,
-                    **({} if all_projects else {}),
                     **({"project": runtime.name} if all_projects else {}),
                 })
                 continue
@@ -494,9 +497,6 @@ def trace_symbol(
     """
     state = ctx.request_context.lifespan_context
 
-    if max_depth < 1:
-        return json_result({"error": "max_depth must be at least 1."})
-
     limit, offset = clamp(limit, offset)
     fetch_count = offset + limit
 
@@ -505,6 +505,11 @@ def trace_symbol(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
+        if max_depth < 1:
+            return json_result({
+                "error": "max_depth must be at least 1.",
+                "project": runtime.name,
+            })
         result = nav.trace_symbol(
             runtime.lexical_store,
             runtime.name,
@@ -584,10 +589,6 @@ def callees(
     fetch_count = offset + limit
 
     relative = Path(file_path.replace("\\", "/"))
-    if relative.is_absolute() or ".." in relative.parts:
-        return json_result({
-            "error": "File path must be relative to the project root."
-        })
     relative_path = relative.as_posix()
 
     with state.lock:
@@ -595,6 +596,11 @@ def callees(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
+        if relative.is_absolute() or ".." in relative.parts:
+            return json_result({
+                "error": "File path must be relative to the project root.",
+                "project": runtime.name,
+            })
         rows = nav.callees(
             runtime.lexical_store, runtime.name, relative_path, fetch_count
         )
@@ -673,10 +679,6 @@ def references_out(
     fetch_count = offset + limit
 
     relative = Path(file_path.replace("\\", "/"))
-    if relative.is_absolute() or ".." in relative.parts:
-        return json_result({
-            "error": "File path must be relative to the project root."
-        })
     relative_path = relative.as_posix()
 
     with state.lock:
@@ -684,6 +686,11 @@ def references_out(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
+        if relative.is_absolute() or ".." in relative.parts:
+            return json_result({
+                "error": "File path must be relative to the project root.",
+                "project": runtime.name,
+            })
         rows = nav.references_out(
             runtime.lexical_store, runtime.name, relative_path, fetch_count
         )
@@ -721,10 +728,6 @@ def importees(
     fetch_count = offset + limit
 
     relative = Path(file_path.replace("\\", "/"))
-    if relative.is_absolute() or ".." in relative.parts:
-        return json_result({
-            "error": "File path must be relative to the project root."
-        })
     relative_path = relative.as_posix()
 
     with state.lock:
@@ -732,6 +735,11 @@ def importees(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
+        if relative.is_absolute() or ".." in relative.parts:
+            return json_result({
+                "error": "File path must be relative to the project root.",
+                "project": runtime.name,
+            })
         rows = nav.importees(
             runtime.lexical_store, runtime.name, relative_path, fetch_count
         )
@@ -819,11 +827,6 @@ async def navigate_traceback(
     """
     state = ctx.request_context.lifespan_context
 
-    if not traceback and not test_file:
-        return json_result({
-            "error": "Provide traceback text or test_file to run the tests and navigate their failures.",
-        })
-
     limit, offset = clamp(limit, offset)
 
     with state.lock:
@@ -831,6 +834,11 @@ async def navigate_traceback(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
+        if not traceback and not test_file:
+            return json_result({
+                "error": "Provide traceback text or test_file to run the tests and navigate their failures.",
+                "project": runtime.name,
+            })
 
     tests: list[str | None] = []
     texts: list[str] = []

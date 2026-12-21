@@ -574,6 +574,27 @@ def test_graph_summary_rejects_invalid_edge_type(monkeypatch):
     monkeypatch.setattr(navigation, "graph_summary", fake_nav)
     payload = _payload(server.graph_summary, "main", _make_ctx(), edge_type="import")
     assert "error" in payload
+    assert payload["project"] == "proj"
+    assert called["nav"] is False
+
+
+def test_explain_module_rejects_absolute_path(monkeypatch):
+    called = {"nav": False}
+
+    def fake_nav(*args, **kwargs):
+        called["nav"] = True
+        return {
+            "symbols": [],
+            "imports": [],
+            "importers": [],
+            "callees": [],
+            "truncated": False,
+        }
+
+    monkeypatch.setattr(navigation, "explain_module", fake_nav)
+    payload = _payload(server.explain_module, "/abs/path.py", _make_ctx())
+    assert "error" in payload
+    assert payload["project"] == "proj"
     assert called["nav"] is False
 
 

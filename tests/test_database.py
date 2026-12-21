@@ -325,6 +325,14 @@ def test_handler_db_query_error_payload(project):
     assert payload["project"] == "proj"
 
 
+def test_handler_db_query_rejects_non_positive_max_rows(project):
+    payload = _call(
+        server_db_query, _state(project), sql="SELECT id FROM users", max_rows=0
+    )
+    assert "max_rows must be at least 1" in payload["error"]
+    assert payload["project"] == "proj"
+
+
 def test_handler_db_search_sql_paged(project):
     payload = _call(
         server_db_search_sql, _state(project), query="select", limit=1, offset=0

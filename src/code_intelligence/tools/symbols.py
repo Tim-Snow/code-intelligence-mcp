@@ -227,20 +227,7 @@ def query_symbol_edges(
     """
     state = ctx.request_context.lifespan_context
 
-    if edge_type is not None and edge_type not in ("call", "reference", "import"):
-        return json_result({
-            "error": "edge_type must be 'call', 'reference' or 'import'"
-        })
-
     source_file = None
-    if file_path is not None:
-        relative = Path(file_path.replace("\\", "/"))
-        if relative.is_absolute() or ".." in relative.parts:
-            return json_result({
-                "error": "File path must be relative to the project root."
-            })
-        source_file = relative.as_posix()
-
     limit, offset = clamp(limit, offset)
     fetch_count = offset + limit
 
@@ -254,6 +241,25 @@ def query_symbol_edges(
             selected = _selected_runtimes(state, project, all_projects)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
+
+        # Validation errors carry ``project`` like every other failure; in
+        # aggregated mode the error is not tied to one runtime, so it is None.
+        error_project = None if all_projects else selected[0].name
+
+        if edge_type is not None and edge_type not in ("call", "reference", "import"):
+            return json_result({
+                "error": "edge_type must be 'call', 'reference' or 'import'",
+                "project": error_project,
+            })
+
+        if file_path is not None:
+            relative = Path(file_path.replace("\\", "/"))
+            if relative.is_absolute() or ".." in relative.parts:
+                return json_result({
+                    "error": "File path must be relative to the project root.",
+                    "project": error_project,
+                })
+            source_file = relative.as_posix()
 
         for runtime in selected:
             if first_runtime is None:

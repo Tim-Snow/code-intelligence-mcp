@@ -251,20 +251,26 @@ async def db_query(
 
     The statement must be a single SELECT/WITH/PRAGMA/EXPLAIN statement; the
     connection itself is read-only (``mode=ro``), so writes are refused by
-    SQLite as well. ``max_rows`` defaults to the configured
-    ``database.max_query_rows`` (capped at 1000); ``truncated`` is true when
-    more rows existed. Runs under the ``database.timeout`` deadline.
+    SQLite as well. ``max_rows`` must be at least 1 and defaults to the
+    configured ``database.max_query_rows`` (capped at 1000); ``truncated`` is
+    true when more rows existed. Runs under the ``database.timeout`` deadline.
     """
 
     state = ctx.request_context.lifespan_context
-
-    rows_cap = min(max(1, int(max_rows or state.db_max_query_rows)), 1000)
 
     with state.lock:
         try:
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
+        if max_rows is not None and max_rows < 1:
+            return json_result({
+                "error": "max_rows must be at least 1.",
+                "project": runtime.name,
+            })
+        rows_cap = min(
+            max(1, state.db_max_query_rows if max_rows is None else max_rows), 1000
+        )
         try:
             result = await asyncio.to_thread(
                 databaseops.run_query,
