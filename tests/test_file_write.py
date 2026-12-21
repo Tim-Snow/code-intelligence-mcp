@@ -184,14 +184,73 @@ def test_handler_write_non_indexable_extension(tmp_path):
     assert (root / "data.dat").read_text() == "raw"
 
 
+def _hold_project_lock(state, *, held: threading.Event, release: threading.Event):
+    """Hold the exclusive project lock from a thread until released."""
+    lock_path = state.projects["proj"].index_path / "index.lock"
+
+    def hold():
+        with lock_path.open("a") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            held.set()
+            release.wait(10)
+
+    thread = threading.Thread(target=hold, daemon=True)
+    thread.start()
+    assert held.wait(5), "lock holder thread did not acquire the lock"
+    return thread
+
+
 def test_handler_write_defers_when_project_lock_held(tmp_path):
     state, _, root = _make_state(tmp_path)
     lock_path = state.projects["proj"].index_path / "index.lock"
     with lock_path.open("a") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        payload = _call(server_write_file, state, path="added.py", content="x = 1\n")
+        payload = _call(
+            server_write_file, state, path="added.py", content="x = 1\n", wait=False
+        )
     assert payload["reindexed"] is False
     assert "deferred" in payload["index_note"]
+    assert (root / "added.py").exists()
+
+
+def test_handler_write_waits_for_project_lock(tmp_path):
+    """A write blocks until a whole-project writer releases and is indexed."""
+    state, recorded, root = _make_state(tmp_path)
+    held, release = threading.Event(), threading.Event()
+    holder = _hold_project_lock(state, held=held, release=release)
+    releaser = threading.Timer(0.3, release.set)
+    releaser.start()
+    try:
+        payload = _call(server_write_file, state, path="added.py", content="def new():\n    return 2\n")
+    finally:
+        release.set()
+        holder.join(10)
+        releaser.join(10)
+    assert payload["reindexed"] is True
+    assert payload["chunks"] > 0
+    assert (root / "added.py").exists()
+    assert ("proj", "added.py") in recorded["pending"]
+
+
+def test_handler_write_wait_timeout_defers(tmp_path):
+    """The bounded wait expires and the deferral note reports it."""
+    state, _, root = _make_state(tmp_path)
+    held, release = threading.Event(), threading.Event()
+    holder = _hold_project_lock(state, held=held, release=release)
+    try:
+        payload = _call(
+            server_write_file,
+            state,
+            path="added.py",
+            content="x = 1\n",
+            timeout=0.2,
+        )
+    finally:
+        release.set()
+        holder.join(10)
+    assert payload["reindexed"] is False
+    assert "deferred" in payload["index_note"]
+    assert "waiting 0.2s" in payload["index_note"]
     assert (root / "added.py").exists()
 
 
@@ -220,10 +279,29 @@ def test_handler_delete_defers_when_project_lock_held(tmp_path):
     lock_path = state.projects["proj"].index_path / "index.lock"
     with lock_path.open("a") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        payload = _call(server_delete_file, state, path="mod.py")
+        payload = _call(server_delete_file, state, path="mod.py", wait=False)
     assert payload["deindexed"] is False
     assert "deferred" in payload["index_note"]
     assert not (root / "mod.py").exists()
+
+
+def test_handler_delete_waits_for_project_lock(tmp_path):
+    """A delete blocks until a whole-project writer releases and removes."""
+    state, recorded, root = _make_state(tmp_path)
+    held, release = threading.Event(), threading.Event()
+    holder = _hold_project_lock(state, held=held, release=release)
+    releaser = threading.Timer(0.3, release.set)
+    releaser.start()
+    try:
+        payload = _call(server_delete_file, state, path="mod.py")
+    finally:
+        release.set()
+        holder.join(10)
+        releaser.join(10)
+    assert payload["deindexed"] is True
+    assert not (root / "mod.py").exists()
+    assert ("vector", "mod.py") in recorded["removed"]
+    assert ("lexical", "mod.py") in recorded["removed"]
 
 
 def test_handler_unknown_project(tmp_path):

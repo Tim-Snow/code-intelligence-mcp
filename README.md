@@ -358,9 +358,9 @@ Inspection of the project source tree, constrained to the project root (paths th
 | `get_directory_tree` | Bounded nested directory tree. |
 | `file_exists` | Check whether a path exists (paths outside the root report `exists: false`). |
 | `get_project_roots` | Configured projects, their source roots, index paths and load state. |
-| `write_file` | Create or replace a text file (`overwrite` defaults to false); parent directories are created and the file is reindexed afterwards when indexable. |
-| `delete_file` | Delete one file or symlink and remove its records from both indexes (idempotent no-op if never indexed). |
-| `append_file` | Append text to an existing file; an optional `anchor` must match the current end of the file (trailing newlines ignored), and the file is reindexed afterwards when indexable. |
+| `write_file` | Create or replace a text file (`overwrite` defaults to false); parent directories are created and the file is reindexed afterwards when indexable, waiting up to `timeout` seconds (default 30) for a whole-project writer to release the project lock. |
+| `delete_file` | Delete one file or symlink and remove its records from both indexes (idempotent no-op if never indexed), with the same bounded project-lock wait. |
+| `append_file` | Append text to an existing file; an optional `anchor` must match the current end of the file (trailing newlines ignored), and the file is reindexed afterwards when indexable, with the same bounded project-lock wait. |
 
 Paths are relative to the project root (an optional `project` argument selects it when several are loaded). Indexer-excluded directories (`.git`, `node_modules`, `venv`, …) are skipped, binary files are rejected, and every output is bounded with an explicit `truncated` flag. In `find_files`, patterns that already contain `**` are used as written. In `read_file`/`read_files`, `truncated` is true only when the requested `end_line` was clamped to the end of the file, and `more_after` is true when the file has content beyond the returned range. In `search_text`, at most `filesystem.max_scan_files` files are opened per search (default 2000); `scan_truncated` is true when that cap was reached.
 
@@ -559,9 +559,6 @@ The actual source tree may contain additional modules.
 
 ### Tooling (agent workflow gaps found in the MCP tool audit)
 
-- **Per-file index wait** — block until a written file is indexed (currently only
-  `reindex_project` waits at whole-project granularity; single writes can report
-  `reindexed: false` and leave timing to the watcher).
 - **Agent memory** — a small task/decision scratchpad per project (facts and progress
   notes) so multi-session work can resume state without a separate harness store.
 

@@ -178,10 +178,38 @@ def test_handler_defers_when_project_lock_held(tmp_path):
     lock_path = state.projects["proj"].index_path / "index.lock"
     with lock_path.open("a") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        payload = _call(state, path="mod.py", content="\nx = 3\n")
+        payload = _call(state, path="mod.py", content="\nx = 3\n", wait=False)
     assert payload["reindexed"] is False
     assert "deferred" in payload["index_note"]
     assert "x = 3" in (root / "mod.py").read_text()
+
+
+def test_handler_waits_for_project_lock(tmp_path):
+    """An append blocks until a whole-project writer releases and indexes."""
+    state, recorded, root = _make_state(tmp_path)
+    lock_path = state.projects["proj"].index_path / "index.lock"
+    held, release = threading.Event(), threading.Event()
+
+    def hold():
+        with lock_path.open("a") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            held.set()
+            release.wait(10)
+
+    holder = threading.Thread(target=hold, daemon=True)
+    holder.start()
+    assert held.wait(5), "lock holder thread did not acquire the lock"
+    releaser = threading.Timer(0.3, release.set)
+    releaser.start()
+    try:
+        payload = _call(state, path="mod.py", content="\nx = 3\n")
+    finally:
+        release.set()
+        holder.join(10)
+        releaser.join(10)
+    assert payload["reindexed"] is True
+    assert payload["chunks"] > 0
+    assert ("proj", "mod.py") in recorded["pending"]
 
 
 def test_handler_unknown_project(tmp_path):

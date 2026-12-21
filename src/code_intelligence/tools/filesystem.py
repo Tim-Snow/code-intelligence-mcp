@@ -35,6 +35,83 @@ def _adr_lint_warnings(source) -> list:
     return lint_adr_document(source.relative_path, source.language, text)
 
 
+def _deferral_note(wait: bool, timeout: float) -> str:
+    """Index note reported when a whole-project writer holds the lock."""
+    if wait:
+        return (
+            "deferred: a whole-project writer holds the project lock "
+            f"(still locked after waiting {timeout:g}s)"
+        )
+    return "deferred: a whole-project writer holds the project lock"
+
+
+def _index_written_file(
+    state, runtime, name: str, relative_path: str, *, wait: bool, timeout: float
+):
+    """Index one freshly written file under the shared project lock.
+
+    With ``wait`` the exclusive lock held by a whole-project writer is
+    awaited up to ``timeout`` seconds so the write is indexed before the
+    tool responds. Returns ``(source, chunks, index_note)``; ``chunks`` is
+    ``None`` when the file was not indexed immediately (not indexable, or
+    the lock stayed held past the wait). Runs in a worker thread so the
+    bounded wait does not block the event loop.
+    """
+    source = discover_file(
+        runtime.root, runtime.root / relative_path, runtime.excluded_dirs
+    )
+    if source is None:
+        return source, None, "file is not indexable (extension, size, exclusions or git ignore)"
+    try:
+        with project_lock(
+            runtime.index_path,
+            exclusive=False,
+            blocking=wait,
+            timeout=timeout if wait else None,
+        ):
+            chunks = index_file(
+                project=name,
+                file_path=source.path,
+                relative_path=source.relative_path,
+                language=source.language,
+                embedder=state.embedder,
+                vector_store=runtime.vector_store,
+                lexical_store=runtime.lexical_store,
+                commit_lock=runtime.index_lock,
+            )
+        return source, chunks, None
+    except IndexBusy:
+        return source, None, _deferral_note(wait, timeout)
+
+
+def _deindex_deleted_file(
+    runtime, name: str, relative_path: str, *, wait: bool, timeout: float
+):
+    """Remove one deleted file's records under the shared project lock.
+
+    Returns an index note when a whole-project writer holds the lock and
+    the bounded wait (when requested) expired; ``None`` when removed. Runs
+    in a worker thread so the bounded wait does not block the event loop.
+    """
+    try:
+        with project_lock(
+            runtime.index_path,
+            exclusive=False,
+            blocking=wait,
+            timeout=timeout if wait else None,
+        ):
+            remove_file(
+                project=name,
+                relative_path=relative_path,
+                vector_store=runtime.vector_store,
+                lexical_store=runtime.lexical_store,
+                commit_lock=runtime.index_lock,
+            )
+        return None
+    except IndexBusy:
+        return _deferral_note(wait, timeout)
+
+
 @register
 async def list_directory(
     ctx: Context[AppContext],
@@ -394,6 +471,8 @@ async def append_file(
     anchor: str | None = None,
     newline: bool = True,
     project: str | None = None,
+    wait: bool = True,
+    timeout: float = 30.0,
 ) -> str:
     """Append text to the end of an existing file inside the project root.
 
@@ -403,10 +482,14 @@ async def append_file(
     writes a newline before the content when the file does not already end
     with one, so the appended text starts on its own line. After a successful
     append the file is reindexed through the shared indexing pipeline when it
-    is indexable; ``reindexed`` reports whether that happened and
-    ``index_note`` explains when a whole-project writer deferred it. When the
-    written file is an indexed ADR record, ``adr_warnings`` lists MADR
-    template issues (missing or empty sections, unrecognized Status).
+    is indexable; ``reindexed`` reports whether that happened. When a
+    whole-project writer holds the exclusive project lock, the handler waits
+    up to ``timeout`` seconds (default 30, ignored when ``wait=False``) for
+    it to release so the append is indexed before the tool responds; a
+    timeout reports ``reindexed: false`` with an ``index_note`` explaining
+    the deferral. When the written file is an indexed ADR record,
+    ``adr_warnings`` lists MADR template issues (missing or empty sections,
+    unrecognized Status).
     """
 
     state = ctx.request_context.lifespan_context
@@ -424,32 +507,16 @@ async def append_file(
     except fstools.FilesystemError as exc:
         return json_result({"error": str(exc), "project": name})
 
-    reindexed = False
-    chunks = None
-    index_note = None
-    source = discover_file(
-        runtime.root, runtime.root / result["path"], runtime.excluded_dirs
+    source, chunks, index_note = await asyncio.to_thread(
+        _index_written_file,
+        state,
+        runtime,
+        name,
+        result["path"],
+        wait=wait,
+        timeout=timeout,
     )
-    if source is None:
-        index_note = "file is not indexable (extension, size, exclusions or git ignore)"
-    else:
-        try:
-            with project_lock(runtime.index_path, exclusive=False, blocking=False):
-                chunks = index_file(
-                    project=name,
-                    file_path=source.path,
-                    relative_path=source.relative_path,
-                    language=source.language,
-                    embedder=state.embedder,
-                    vector_store=runtime.vector_store,
-                    lexical_store=runtime.lexical_store,
-                    commit_lock=runtime.index_lock,
-                )
-            reindexed = True
-        except IndexBusy:
-            # A whole-project writer holds the exclusive lock; reconciliation
-            # will index the appended content on its next pass.
-            index_note = "deferred: a whole-project writer holds the project lock"
+    reindexed = chunks is not None
 
     on_indexed = getattr(runtime, "on_indexed", None)
     if on_indexed is not None and chunks:
@@ -477,6 +544,8 @@ async def write_file(
     content: str,
     overwrite: bool = False,
     project: str | None = None,
+    wait: bool = True,
+    timeout: float = 30.0,
 ) -> str:
     """Create or replace a text file inside the project root.
 
@@ -484,10 +553,14 @@ async def write_file(
     an accidental replacement is not silent. Parent directories are created;
     an empty ``content`` truncates the file. After a successful write the
     file is reindexed through the shared indexing pipeline when it is
-    indexable; ``reindexed`` reports whether that happened and ``index_note``
-    explains when a whole-project writer deferred it. When the written file
-    is an indexed ADR record, ``adr_warnings`` lists MADR template issues
-    (missing or empty sections, unrecognized Status).
+    indexable; ``reindexed`` reports whether that happened. When a
+    whole-project writer holds the exclusive project lock, the handler waits
+    up to ``timeout`` seconds (default 30, ignored when ``wait=False``) for
+    it to release so the write is indexed before the tool responds; a
+    timeout reports ``reindexed: false`` with an ``index_note`` explaining
+    the deferral. When the written file is an indexed ADR record,
+    ``adr_warnings`` lists MADR template issues (missing or empty sections,
+    unrecognized Status).
     """
 
     state = ctx.request_context.lifespan_context
@@ -505,32 +578,16 @@ async def write_file(
     except fstools.FilesystemError as exc:
         return json_result({"error": str(exc), "project": name})
 
-    reindexed = False
-    chunks = None
-    index_note = None
-    source = discover_file(
-        runtime.root, runtime.root / result["path"], runtime.excluded_dirs
+    source, chunks, index_note = await asyncio.to_thread(
+        _index_written_file,
+        state,
+        runtime,
+        name,
+        result["path"],
+        wait=wait,
+        timeout=timeout,
     )
-    if source is None:
-        index_note = "file is not indexable (extension, size, exclusions or git ignore)"
-    else:
-        try:
-            with project_lock(runtime.index_path, exclusive=False, blocking=False):
-                chunks = index_file(
-                    project=name,
-                    file_path=source.path,
-                    relative_path=source.relative_path,
-                    language=source.language,
-                    embedder=state.embedder,
-                    vector_store=runtime.vector_store,
-                    lexical_store=runtime.lexical_store,
-                    commit_lock=runtime.index_lock,
-                )
-            reindexed = True
-        except IndexBusy:
-            # A whole-project writer holds the exclusive lock; reconciliation
-            # will index the written content on its next pass.
-            index_note = "deferred: a whole-project writer holds the project lock"
+    reindexed = chunks is not None
 
     on_indexed = getattr(runtime, "on_indexed", None)
     if on_indexed is not None and chunks:
@@ -556,14 +613,20 @@ async def delete_file(
     ctx: Context[AppContext],
     path: str,
     project: str | None = None,
+    wait: bool = True,
+    timeout: float = 30.0,
 ) -> str:
     """Delete one file or symlink inside the project root.
 
     Directories are refused. After a successful delete the file's records
     are removed from both indexes (vector and lexical); ``deindexed``
-    reports whether that happened immediately and ``index_note`` explains
-    when a whole-project writer deferred it. Removal is idempotent, so a
-    file that was never indexed is still a safe no-op.
+    reports whether that happened. When a whole-project writer holds the
+    exclusive project lock, the handler waits up to ``timeout`` seconds
+    (default 30, ignored when ``wait=False``) for it to release so the
+    removal happens before the tool responds; a timeout reports
+    ``deindexed: false`` with an ``index_note`` explaining the deferral.
+    Removal is idempotent, so a file that was never indexed is still a safe
+    no-op.
     """
 
     state = ctx.request_context.lifespan_context
@@ -579,22 +642,15 @@ async def delete_file(
     except fstools.FilesystemError as exc:
         return json_result({"error": str(exc), "project": name})
 
-    deindexed = False
-    index_note = None
-    try:
-        with project_lock(runtime.index_path, exclusive=False, blocking=False):
-            remove_file(
-                project=name,
-                relative_path=result["path"],
-                vector_store=runtime.vector_store,
-                lexical_store=runtime.lexical_store,
-                commit_lock=runtime.index_lock,
-            )
-        deindexed = True
-    except IndexBusy:
-        # A whole-project writer holds the exclusive lock; reconciliation
-        # removes the records on its next pass.
-        index_note = "deferred: a whole-project writer holds the project lock"
+    index_note = await asyncio.to_thread(
+        _deindex_deleted_file,
+        runtime,
+        name,
+        result["path"],
+        wait=wait,
+        timeout=timeout,
+    )
+    deindexed = index_note is None
 
     return json_result(
         {
