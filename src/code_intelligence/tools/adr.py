@@ -5,6 +5,8 @@ record-grouping helper shared with ``investigate_symbol``.
 """
 from __future__ import annotations
 
+import asyncio
+from pathlib import Path
 from typing import Any
 
 from mcp.server.mcpserver import Context
@@ -27,6 +29,26 @@ from code_intelligence.chunking.docs import (
 from code_intelligence.discovery import DOC_LANGUAGES
 from code_intelligence.pagination import clamp, envelope, paginate
 from code_intelligence.tools._shared import register
+
+
+def _read_document(resolved: Path) -> str:
+    """Read a document off the event loop (blocking file I/O)."""
+    return resolved.read_bytes().decode("utf-8", errors="replace")
+
+
+def _read_adr_record(
+    resolved: Path, relative_path: str, language: str, project: str
+) -> tuple[bytes, str, list]:
+    """Read and section-split an ADR record in a worker thread.
+
+    Uses the indexer's own chunker (``extract_doc_chunks``): one section per
+    heading, bounded by the documentation chunk budget, so line numbers
+    match the indexed chunks.
+    """
+    source = resolved.read_bytes()
+    text = source.decode("utf-8", errors="replace")
+    chunks = extract_doc_chunks(resolved, relative_path, language, source, project)
+    return source, text, chunks
 
 
 @register
@@ -143,7 +165,7 @@ def search_adrs(
 
 
 @register
-def lint_adr(
+async def lint_adr(
     file_path: str,
     ctx: Context[AppContext],
     project: str | None = None,
@@ -185,7 +207,9 @@ def lint_adr(
             "project": runtime.name,
         })
 
-    text = resolved.read_bytes().decode("utf-8", errors="replace")
+    # The file read runs in a worker thread so disk I/O does not stall the
+    # event loop; linting is in-memory over the small record text.
+    text = await asyncio.to_thread(_read_document, resolved)
     result = lint_adr_record(text)
 
     return json_result({
@@ -202,7 +226,7 @@ def lint_adr(
 
 
 @register
-def get_adr(
+async def get_adr(
     file_path: str,
     ctx: Context[AppContext],
     project: str | None = None,
@@ -247,15 +271,13 @@ def get_adr(
             "project": runtime.name,
         })
 
-    source = resolved.read_bytes()
-    text = source.decode("utf-8", errors="replace")
+    # The read and section split run in a worker thread: file I/O and the
+    # chunker must not stall the event loop.
+    source, text, chunks = await asyncio.to_thread(
+        _read_adr_record, resolved, relative_path, language, runtime.name
+    )
     lint = lint_adr_record(text)
 
-    # The indexer's own chunker: one section per heading, bounded by the
-    # documentation chunk budget, so line numbers match indexed chunks.
-    chunks = extract_doc_chunks(
-        resolved, relative_path, language, source, runtime.name
-    )
     sections = [
         {
             "heading": chunk.symbol_name,

@@ -14,6 +14,7 @@ import asyncio
 import threading
 from types import SimpleNamespace
 
+from code_intelligence import dataflow
 from code_intelligence import server
 from code_intelligence.app import AppContext
 
@@ -262,3 +263,75 @@ def test_navigate_traceback_releases_app_lock_during_walks(monkeypatch):
     )
     assert probes, "navigation did not run"
     assert all(probes), "state.lock was held during traceback navigation"
+
+
+# ---------------------------------------------------------------------------
+# Data-flow tools: file reads and tree-sitter parses run in worker threads.
+# ---------------------------------------------------------------------------
+
+
+def test_dataflow_trace_releases_app_lock_during_trace(monkeypatch):
+    app_lock = threading.RLock()
+    ctx, _store = _make_probing_ctx(app_lock)
+    probes: list[bool] = []
+
+    def fake_trace(store, project, root, symbol_id, variable, max_depth, limit):
+        probes.append(_probe_lock(app_lock))
+        return {
+            "symbol_id": symbol_id,
+            "symbol_name": "main",
+            "file_path": "a.py",
+            "language": "python",
+            "start_line": 1,
+            "end_line": 5,
+            "variable": variable,
+            "max_depth": max_depth,
+            "count": 0,
+            "truncated": False,
+            "steps": [],
+        }
+
+    monkeypatch.setattr(dataflow, "trace_data_flow", fake_trace)
+    asyncio.run(server.dataflow_trace("sym", ctx))
+    assert probes, "trace did not run"
+    assert all(probes), "state.lock was held during the data-flow trace"
+
+
+def test_data_flow_releases_app_lock_during_parse(monkeypatch, tmp_path):
+    from code_intelligence.tools import flow as flow_tools
+
+    app_lock = threading.RLock()
+    root = tmp_path / "proj"
+    root.mkdir()
+    (root / "a.py").write_text("def main():\n    return 1\n")
+    probes: list[bool] = []
+
+    def fake_flows(language, source, variable, limit):
+        probes.append(_probe_lock(app_lock))
+        return [], False
+
+    monkeypatch.setattr(flow_tools, "function_flows", fake_flows)
+    row = {
+        "symbol_id": "a.py::main",
+        "symbol_name": "main",
+        "file_path": "a.py",
+        "language": "python",
+        "start_line": 1,
+        "end_line": 2,
+    }
+    runtime = SimpleNamespace(
+        name="proj",
+        root=root,
+        index_lock=threading.RLock(),
+        lexical_store=SimpleNamespace(fetchone=lambda _sql, _params: row),
+    )
+    state = AppContext(
+        projects={"proj": runtime},
+        embedder=object(),
+        lock=app_lock,
+        configured_projects={},
+    )
+    ctx = SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
+    asyncio.run(server.data_flow("a.py::main", ctx))
+    assert probes, "parse did not run"
+    assert all(probes), "state.lock was held during the data-flow parse"

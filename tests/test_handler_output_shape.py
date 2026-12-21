@@ -495,7 +495,11 @@ def test_dataflow_trace_envelope(monkeypatch):
         "steps": steps,
     }
     monkeypatch.setattr(dataflow, "trace_data_flow", lambda *a, **k: result)
-    payload = _payload(server.dataflow_trace, "a.py:1:1", _make_ctx(), limit=2, offset=0)
+    payload = json.loads(
+        asyncio.run(
+            server.dataflow_trace("a.py:1:1", _make_ctx(), limit=2, offset=0)
+        )
+    )
     _assert_envelope_fields(payload)
     assert payload["count"] == 2
     assert payload["total_available"] == 5
@@ -803,7 +807,11 @@ def test_data_flow_envelope(tmp_path, monkeypatch):
     )
     ctx = SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
 
-    payload = _payload(server.data_flow, "a.py:1:1", ctx, limit=2, offset=0)
+    payload = json.loads(
+        asyncio.run(
+            server.data_flow("a.py:1:1", ctx, limit=2, offset=0)
+        )
+    )
     _assert_envelope_fields(payload)
     assert payload["count"] == 2
     assert payload["total_available"] == 4

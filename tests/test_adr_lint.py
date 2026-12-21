@@ -115,11 +115,6 @@ def _make_lint_state(tmp_path, files):
     return state
 
 
-def _call(handler, state, **kwargs):
-    ctx = SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
-    return json.loads(handler(ctx=ctx, **kwargs))
-
-
 def _call_async(handler, state, **kwargs):
     ctx = SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
     return json.loads(asyncio.run(handler(ctx=ctx, **kwargs)))
@@ -127,7 +122,7 @@ def _call_async(handler, state, **kwargs):
 
 def test_tool_lints_valid_record(tmp_path):
     state = _make_lint_state(tmp_path, {"docs/adr/0007-use-madr.md": VALID_ADR})
-    payload = _call(server_lint_adr, state, file_path="docs/adr/0007-use-madr.md")
+    payload = _call_async(server_lint_adr, state, file_path="docs/adr/0007-use-madr.md")
     assert payload["valid"] is True
     assert payload["is_adr"] is True
     assert payload["issues"] == []
@@ -138,7 +133,9 @@ def test_tool_reports_missing_sections(tmp_path):
     state = _make_lint_state(
         tmp_path, {"docs/adr/0008-draft.md": "# 0008 - Draft\n\n## Status\n\nProposed\n"}
     )
-    payload = _call(server_lint_adr, state, file_path="docs/adr/0008-draft.md")
+    payload = _call_async(
+        server_lint_adr, state, file_path="docs/adr/0008-draft.md"
+    )
     assert payload["valid"] is False
     assert payload["missing_sections"] == ["context", "decision", "consequences"]
     assert "missing required section: context" in payload["issues"]
@@ -146,26 +143,30 @@ def test_tool_reports_missing_sections(tmp_path):
 
 def test_tool_marks_non_adr_paths(tmp_path):
     state = _make_lint_state(tmp_path, {"README.md": VALID_ADR})
-    payload = _call(server_lint_adr, state, file_path="README.md")
+    payload = _call_async(server_lint_adr, state, file_path="README.md")
     assert payload["is_adr"] is False
     assert payload["valid"] is True
 
 
 def test_tool_rejects_non_markdown(tmp_path):
     state = _make_lint_state(tmp_path, {"notes.txt": "hello"})
-    payload = _call(server_lint_adr, state, file_path="notes.txt")
+    payload = _call_async(server_lint_adr, state, file_path="notes.txt")
     assert "Markdown" in payload["error"]
 
 
 def test_tool_rejects_path_escape(tmp_path):
     state = _make_lint_state(tmp_path, {"docs/adr/0007.md": VALID_ADR})
-    payload = _call(server_lint_adr, state, file_path="../outside.md")
+    payload = _call_async(
+        server_lint_adr, state, file_path="../outside.md"
+    )
     assert "escapes the project root" in payload["error"]
 
 
 def test_tool_unknown_project(tmp_path):
     state = _make_lint_state(tmp_path, {"docs/adr/0007.md": VALID_ADR})
-    payload = _call(server_lint_adr, state, project="nope", file_path="docs/adr/0007.md")
+    payload = _call_async(
+        server_lint_adr, state, project="nope", file_path="docs/adr/0007.md"
+    )
     assert "Unknown project" in payload["error"]
     assert payload["available_projects"] == ["proj"]
 

@@ -258,7 +258,7 @@ def test_search_code_single_project_explicit_no_hint():
 
 def test_dataflow_trace_ambiguity_uses_hint():
     ctx = _make_ctx(["alpha", "beta"], {})
-    payload = _payload(server.dataflow_trace, "sym", ctx)
+    payload = asyncio.run(_async_payload(server.dataflow_trace, "sym", ctx))
     assert "error" in payload
     assert sorted(payload["available_projects"]) == ["alpha", "beta"]
 
@@ -270,7 +270,9 @@ def test_dataflow_trace_inner_error_stays_plain(monkeypatch):
         raise ValueError("bad symbol id")
 
     monkeypatch.setattr(dataflow, "trace_data_flow", _raise)
-    payload = _payload(server.dataflow_trace, "sym", ctx, project="alpha")
+    payload = asyncio.run(
+        _async_payload(server.dataflow_trace, "sym", ctx, project="alpha")
+    )
     assert "error" in payload
     assert payload["project"] == "alpha"
     assert payload["symbol_id"] == "sym"

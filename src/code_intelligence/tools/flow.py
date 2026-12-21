@@ -1,6 +1,7 @@
 """Data-flow MCP tool handlers (``data_flow``, ``dataflow_trace``)."""
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 from mcp.server.mcpserver import Context
@@ -17,8 +18,17 @@ from code_intelligence.pagination import clamp, envelope, paginate
 from code_intelligence.tools._shared import register
 
 
+def _analyze_flows(row, file_abs: Path, variable: str | None, fetch_count: int):
+    """Read the symbol's source and compute its flows in a worker thread."""
+    lines = file_abs.read_text(encoding="utf-8", errors="replace").splitlines()
+    start = int(row["start_line"]) - 1
+    end = int(row["end_line"])
+    source = "\n".join(lines[start:end])
+    return function_flows(row["language"], source, variable, max(1, min(fetch_count, 500)))
+
+
 @register
-def data_flow(
+async def data_flow(
     symbol_id: str,
     ctx: Context[AppContext],
     project: str | None = None,
@@ -84,22 +94,18 @@ def data_flow(
             "file_path": file_rel.as_posix(),
         })
 
+    # The file read and tree-sitter parse run in a worker thread: they must
+    # not stall the event loop or every other tool behind it.
     try:
-        lines = file_abs.read_text(encoding="utf-8", errors="replace").splitlines()
+        flows, truncated = await asyncio.to_thread(
+            _analyze_flows, row, file_abs, variable, fetch_count
+        )
     except OSError as exc:
         return json_result({
             "error": f"Cannot read source file: {exc}",
             "symbol_id": symbol_id,
             "file_path": file_rel.as_posix(),
         })
-    start = int(row["start_line"]) - 1
-    end = int(row["end_line"])
-    source = "\n".join(lines[start:end])
-
-    try:
-        flows, truncated = function_flows(
-            row["language"], source, variable, max(1, min(fetch_count, 500))
-        )
     except KeyError:
         return json_result({
             "error": f"Data flow is not supported for language: {row['language']}",
@@ -131,7 +137,7 @@ def data_flow(
 
 
 @register
-def dataflow_trace(
+async def dataflow_trace(
     symbol_id: str,
     ctx: Context[AppContext],
     variable: str | None = None,
@@ -172,8 +178,14 @@ def dataflow_trace(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        try:
-            result = dataflow.trace_data_flow(
+
+    # The trace runs in a worker thread under ``runtime.index_lock``: its
+    # lexical lookups, file reads and tree-sitter parses per hop must not
+    # stall the event loop or every other tool behind the app lock.
+    try:
+        with runtime.index_lock:
+            result = await asyncio.to_thread(
+                dataflow.trace_data_flow,
                 runtime.lexical_store,
                 runtime.name,
                 runtime.root,
@@ -182,15 +194,15 @@ def dataflow_trace(
                 max_depth,
                 fetch_count,
             )
-        except ValueError as exc:
-            return json_result(
-                {
-                    "project": runtime.name,
-                    "symbol_id": symbol_id,
-                    "variable": variable,
-                    "error": str(exc),
-                }
-            )
+    except ValueError as exc:
+        return json_result(
+            {
+                "project": runtime.name,
+                "symbol_id": symbol_id,
+                "variable": variable,
+                "error": str(exc),
+            }
+        )
 
     steps = result["steps"]
     page = paginate(steps, offset, limit)

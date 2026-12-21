@@ -5,6 +5,7 @@ Runs without Qdrant/Ollama: the handler reads from disk like ``lint_adr``,
 so tests stub the runtime with a bare project root.
 """
 
+import asyncio
 import json
 import threading
 from types import SimpleNamespace
@@ -35,7 +36,7 @@ def _make_state(tmp_path, files):
 
 def _call(handler, state, **kwargs):
     ctx = SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
-    return json.loads(handler(ctx=ctx, **kwargs))
+    return json.loads(asyncio.run(handler(ctx=ctx, **kwargs)))
 
 
 def test_full_record_returns_all_sections(tmp_path):
