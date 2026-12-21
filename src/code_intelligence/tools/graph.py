@@ -393,7 +393,7 @@ def impact(
     ambiguous = False
     resolution: dict[str, Any] = {}
     first_runtime: ProjectRuntime | None = None
-    resolution_error: dict[str, Any] | None = None
+    resolution_errors: list[dict[str, Any]] = []
 
     with state.lock:
         try:
@@ -413,9 +413,14 @@ def impact(
                 symbol_id=symbol_id,
             )
             if "error" in result:
-                resolution_error = result
+                # Keep every project's resolution failure; a success on one
+                # project must not hide another project's error.
+                resolution_errors.append({
+                    **result,
+                    **({} if all_projects else {}),
+                    **({"project": runtime.name} if all_projects else {}),
+                })
                 continue
-            resolution_error = None
             truncated = truncated or result["truncated"]
             ambiguous = ambiguous or result["ambiguous"]
             if symbol_id and not resolution:
@@ -428,11 +433,16 @@ def impact(
                     node = {**node, "project": runtime.name}
                 nodes.append(node)
 
-    if resolution_error is not None and not nodes:
+    if resolution_errors and not nodes:
+        if len(resolution_errors) == 1:
+            return json_result({
+                "project": first_runtime.name if not all_projects else None,
+                "symbol_name": symbol_name,
+                **resolution_errors[0],
+            })
         return json_result({
-            "project": first_runtime.name if not all_projects else None,
             "symbol_name": symbol_name,
-            **resolution_error,
+            "errors": resolution_errors,
         })
 
     page = paginate(nodes, offset, limit)
@@ -443,6 +453,10 @@ def impact(
         "ambiguous": ambiguous,
         **resolution,
     }
+    if resolution_errors:
+        # Some projects resolved but others failed and produced no nodes;
+        # surface the failures alongside the merged result.
+        payload["errors"] = resolution_errors
     if all_projects:
         return json_result({
             "all_projects": True,

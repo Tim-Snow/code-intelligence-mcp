@@ -304,3 +304,64 @@ def test_get_directory_tree_all_projects_merges(project_roots):
     names = {entry["project"] for entry in payload["projects"]}
     assert names == {"alpha", "beta"}
     assert all("tree" in entry for entry in payload["projects"])
+
+
+# --- impact: per-project resolution errors must not be dropped -----------
+
+
+def test_impact_all_projects_keeps_each_projects_error(monkeypatch):
+    # alpha resolves, beta fails. The failure on beta must still surface
+    # alongside alpha's nodes instead of being reset by the success.
+    from code_intelligence import navigation
+
+    def fake_impact(store, project, name, **kwargs):
+        if project == "beta":
+            return {"error": f"Symbol not found: {name}", "symbol_name": name}
+        return {
+            "nodes": [{"symbol_name": name, "depth": 1, "definition": []}],
+            "truncated": False,
+            "ambiguous": False,
+        }
+
+    monkeypatch.setattr(navigation, "impact", fake_impact)
+    ctx = _make_ctx(["alpha", "beta"], {})
+    payload = _payload(server.impact, "main", ctx, all_projects=True)
+    assert payload["all_projects"] is True
+    assert payload["count"] == 1
+    assert payload["errors"][0]["project"] == "beta"
+    assert "Symbol not found" in payload["errors"][0]["error"]
+
+
+def test_impact_all_projects_all_errors_lists_every_failure(monkeypatch):
+    from code_intelligence import navigation
+
+    monkeypatch.setattr(
+        navigation,
+        "impact",
+        lambda store, project, name, **kwargs: {
+            "error": f"Symbol not found: {name}",
+            "symbol_name": name,
+        },
+    )
+    ctx = _make_ctx(["alpha", "beta"], {})
+    payload = _payload(server.impact, "main", ctx, all_projects=True)
+    assert "nodes" not in payload
+    assert {entry["project"] for entry in payload["errors"]} == {"alpha", "beta"}
+
+
+def test_impact_single_project_error_payload_unchanged(monkeypatch):
+    from code_intelligence import navigation
+
+    monkeypatch.setattr(
+        navigation,
+        "impact",
+        lambda store, project, name, **kwargs: {
+            "error": f"Symbol not found: {name}",
+            "symbol_name": name,
+        },
+    )
+    ctx = _make_ctx(["alpha"], {})
+    payload = _payload(server.impact, "main", ctx, project="alpha")
+    assert payload["error"] == "Symbol not found: main"
+    assert payload["project"] == "alpha"
+    assert "nodes" not in payload
