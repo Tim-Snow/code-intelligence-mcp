@@ -409,6 +409,26 @@ def test_entry_points_envelope(monkeypatch):
     assert payload["entries"] == entries[1:3]
 
 
+def test_dead_code_envelope(monkeypatch):
+    dead = [{"symbol_name": f"d{i}", "definition": []} for i in range(5)]
+    monkeypatch.setattr(
+        navigation,
+        "dead_code",
+        lambda *a, **k: {
+            "dead_code": dead,
+            "truncated": False,
+            "granularity": "symbol",
+        },
+    )
+    payload = _payload(server.dead_code, _make_ctx(), limit=2, offset=1)
+    _assert_envelope_fields(payload)
+    assert payload["offset"] == 1
+    assert payload["count"] == 2
+    assert payload["total_available"] == 5
+    assert payload["truncated"] is True
+    assert payload["dead_code"] == dead[1:3]
+
+
 def test_hotspots_envelope_exact_total(monkeypatch):
     hot = [{"symbol_name": f"h{i}", "fan_in": i + 1} for i in range(5)]
     monkeypatch.setattr(
@@ -968,7 +988,8 @@ def test_every_tool_module_is_registered_on_the_shared_server():
         "inspect_process", "get_system_resources", "run_tests",
         "run_test_for_file", "run_build", "get_test_failures", "get_coverage",
         # graph
-        "graph_summary", "explain_module", "entry_points", "hotspots",
+        "graph_summary", "explain_module", "entry_points", "dead_code",
+        "hotspots",
         "call_cycles", "impact", "trace_symbol", "callers", "callees",
         "references_in", "references_out", "importees", "importers",
         # flow

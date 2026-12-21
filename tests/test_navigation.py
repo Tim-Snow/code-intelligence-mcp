@@ -416,6 +416,124 @@ def test_entry_points_excludes_documentation_chunks(tmp_path):
     db.close()
 
 
+def test_dead_code_flags_unreferenced_definitions(tmp_path):
+    # runner.py calls entry and nothing else; entry.py's entry calls used.
+    # unused and _priv (dead.py) have no incoming edges; runner itself is
+    # unreferenced too. main and __init__ are excluded by their entry-point
+    # role; entry and used are called, so they are not candidates.
+    db = LexicalStore(tmp_path / "lexical.db")
+    db.replace_file_edges(
+        PROJECT, "runner.py",
+        [EdgeStub("runner.py", 1, "entry", "call", "runner")],
+        [],
+    )
+    db.replace_file(PROJECT, "runner.py", [_chunk("runner.py", "runner", "function", 1, 3)])
+    db.replace_file_edges(
+        PROJECT, "entry.py",
+        [
+            EdgeStub("entry.py", 2, "used", "call", "entry"),
+        ],
+        [],
+    )
+    db.replace_file(PROJECT, "entry.py", [
+        _chunk("entry.py", "entry", "function", 1, 3),
+        _chunk("entry.py", "main", "function", 4, 6),
+        _chunk("entry.py", "__init__", "function", 7, 9),
+    ])
+    db.replace_file_edges(PROJECT, "dead.py", [], [])
+    db.replace_file(PROJECT, "dead.py", [
+        _chunk("dead.py", "unused", "function", 1, 3),
+        _chunk("dead.py", "_priv", "function", 4, 6),
+        _chunk("dead.py", "used", "function", 7, 9),
+    ])
+    result = nav.dead_code(db, PROJECT)
+    assert result["granularity"] == "symbol"
+    assert [(d["file_path"], d["symbol_name"]) for d in result["dead_code"]] == [
+        ("dead.py", "_priv"),
+        ("dead.py", "unused"),
+        ("runner.py", "runner"),
+    ]
+    assert all(d["symbol_kind"] == "function" for d in result["dead_code"])
+    db.close()
+
+
+def test_dead_code_counts_reference_edges_and_import_bindings(tmp_path):
+    # touched has an incoming reference edge, imported is bound by a
+    # from-import; both are used. orphan has nothing pointing at it.
+    db = LexicalStore(tmp_path / "lexical.db")
+    db.replace_file_edges(
+        PROJECT, "runner.py",
+        [
+            EdgeStub("runner.py", 1, "run", "call", "runner"),
+            EdgeStub("runner.py", 2, "consume", "call", "runner"),
+        ],
+        [],
+    )
+    db.replace_file(PROJECT, "runner.py", [_chunk("runner.py", "runner", "function", 1, 3)])
+    db.replace_file_edges(
+        PROJECT, "entry.py", [EdgeStub("entry.py", 2, "run", "call", "drive")], []
+    )
+    db.replace_file(PROJECT, "entry.py", [
+        _chunk("entry.py", "drive", "function", 1, 3),
+        _chunk("entry.py", "run", "function", 4, 6),
+    ])
+    db.replace_file_edges(
+        PROJECT, "consumer.py",
+        [EdgeStub("consumer.py", 2, "touched", "reference", "consume")],
+        [ImportStub("consumer.py", "defs", "imported", "python")],
+    )
+    db.replace_file(PROJECT, "consumer.py", [_chunk("consumer.py", "consume", "function", 1, 3)])
+    db.replace_file(PROJECT, "defs.py", [
+        _chunk("defs.py", "touched", "function", 1, 3),
+        _chunk("defs.py", "imported", "function", 4, 6),
+        _chunk("defs.py", "orphan", "function", 7, 9),
+    ])
+    result = nav.dead_code(db, PROJECT)
+    names = {d["symbol_name"] for d in result["dead_code"]}
+    assert "orphan" in names
+    # Referenced by an edge or bound by an import: not candidates.
+    assert "touched" not in names
+    assert "imported" not in names
+    db.close()
+
+
+def test_dead_code_excludes_test_files_and_doc_chunks(tmp_path):
+    # The test runner collects test-file definitions and doc sections are
+    # never call targets, so neither belongs in the dead-code list. Only the
+    # never-called run (src/app.py) is flagged.
+    db = LexicalStore(tmp_path / "lexical.db")
+    db.replace_file_edges(
+        PROJECT, "src/app.py",
+        [EdgeStub("src/app.py", 1, "worker", "call", "run")],
+        [],
+    )
+    db.replace_file(PROJECT, "src/app.py", [_chunk("src/app.py", "run", "function", 1, 3)])
+    db.replace_file_edges(PROJECT, "tests/test_app.py", [], [])
+    db.replace_file(PROJECT, "tests/test_app.py", [
+        _chunk("tests/test_app.py", "test_worker", "function", 1, 3),
+        _chunk("tests/test_app.py", "helper", "function", 4, 6),
+    ])
+    docs = [
+        CodeChunk(
+            project=PROJECT,
+            file_path="docs/notes.md",
+            language="markdown",
+            symbol_name="Overview",
+            symbol_kind="note",
+            parent_context=None,
+            start_line=1,
+            end_line=5,
+            source="section",
+            symbol_id="docs/notes.md:1:5::Overview",
+            qualified_name="Overview",
+        )
+    ]
+    db.replace_file(PROJECT, "docs/notes.md", docs)
+    result = nav.dead_code(db, PROJECT)
+    assert [d["symbol_name"] for d in result["dead_code"]] == ["run"]
+    db.close()
+
+
 def test_hotspots_ranks_by_incoming_calls(graph_store):
     result = nav.hotspots(graph_store, PROJECT)
     assert result["granularity"] == "symbol"

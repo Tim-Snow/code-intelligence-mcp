@@ -196,6 +196,71 @@ def entry_points(
 
 
 @register
+def dead_code(
+    ctx: Context[AppContext],
+    project: str | None = None,
+    limit: int = 20,
+    offset: int = 0,
+    all_projects: bool = False,
+) -> str:
+    """List dead-code cleanup candidates in the project.
+
+    Defined code symbols that nothing in the project uses: no incoming call
+    or reference edges and no import binding that names them. Symbols with an
+    implicit role name-based edges cannot see are excluded -- dunder methods,
+    ``main``, definitions in test files, documentation sections and anonymous
+    closures. Underscore-prefixed private helpers are included on purpose, but
+    attribution is name-based: dispatch tables and dynamic access can hide
+    incoming edges, so results are candidates to verify, not proof of death.
+
+    ``dead_code`` is paged with ``limit``/``offset`` and the response carries
+    ``count``, ``offset``, ``total_available`` and ``truncated``.
+
+    When ``all_projects=True`` the list is merged across every loaded project
+    and each entry carries a ``project`` field.
+    """
+    state = ctx.request_context.lifespan_context
+
+    limit, offset = clamp(limit, offset)
+    fetch_count = offset + limit
+
+    entries: list[dict[str, Any]] = []
+    truncated = False
+    first_runtime: ProjectRuntime | None = None
+
+    with state.lock:
+        try:
+            selected = _selected_runtimes(state, project, all_projects)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+
+        for runtime in selected:
+            if first_runtime is None:
+                first_runtime = runtime
+            result = nav.dead_code(runtime.lexical_store, runtime.name, fetch_count)
+            truncated = truncated or result["truncated"]
+            for entry in result["dead_code"]:
+                if all_projects:
+                    entry = {**entry, "project": runtime.name}
+                entries.append(entry)
+
+    page = paginate(entries, offset, limit)
+    total_available = None if truncated else len(entries)
+
+    if all_projects:
+        return json_result({
+            "all_projects": True,
+            **envelope(page, total_available, dead_code=list(page.items)),
+        })
+
+    return json_result({
+        "project": first_runtime.name,
+        "granularity": "symbol",
+        **envelope(page, total_available, dead_code=list(page.items)),
+    })
+
+
+@register
 def hotspots(
     ctx: Context[AppContext],
     project: str | None = None,

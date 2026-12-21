@@ -145,6 +145,7 @@ from code_intelligence.tools.graph import (  # noqa: F401
     graph_summary,
     explain_module,
     entry_points,
+    dead_code,
     hotspots,
     call_cycles,
     impact,

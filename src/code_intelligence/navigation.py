@@ -1,7 +1,7 @@
 """Read-only navigation queries over the precomputed symbol-edge index.
 
 This is a thin query layer on top of :class:`~code_intelligence.storage.lexical.LexicalStore`.
-It answers twelve navigation questions using the edge and import records
+It answers fourteen navigation questions using the edge and import records
 that indexing writes (see :mod:`code_intelligence.chunking.edges`):
 
 * :func:`callers` -- which files and lines call a symbol (by name).
@@ -14,6 +14,7 @@ that indexing writes (see :mod:`code_intelligence.chunking.edges`):
 * :func:`explain_module` -- a bounded summary of one module.
 * :func:`impact` -- the transitive dependents below a symbol (change impact).
 * :func:`entry_points` -- call-graph entry points (nothing calls them).
+* :func:`dead_code` -- defined symbols nothing calls, references or imports.
 * :func:`hotspots` -- the most-referenced symbols or files.
 * :func:`call_cycles` -- strongly connected symbol sets (mutual recursion).
 * :func:`graph_summary` -- a bounded call/reference subgraph around a symbol.
@@ -427,6 +428,31 @@ def entry_points(store: LexicalStore, project: str, limit: int = 50) -> dict:
         "count": min(len(files), limit),
         "truncated": len(files) > limit,
         "entries": [{"file_path": path} for path in files[:limit]],
+    }
+
+
+def dead_code(store: LexicalStore, project: str, limit: int = 50) -> dict:
+    """Defined code symbols that nothing in the project uses.
+
+    Dead-code cleanup candidates: code symbols with no incoming call or
+    reference edges and no import binding that names them. Symbols with an
+    implicit role name-based edges cannot see are excluded -- dunder methods,
+    ``main``, documentation sections, anonymous closures and definitions in
+    test files. Underscore-prefixed private helpers are included on purpose:
+    they are the prime cleanup suspects. Attribution is name-based, so
+    dispatch tables and dynamic access can hide incoming edges; the result is
+    a candidate list to verify, not proof of death. Symbol-level only:
+    without definitions there is nothing to flag. Returns
+    ``{"granularity", "count", "truncated", "dead_code"}``.
+    """
+
+    limit = max(1, min(limit, 1000))
+    symbols = store.dead_code_symbols(project, limit=limit)
+    return {
+        "granularity": "symbol",
+        "count": len(symbols),
+        "truncated": len(symbols) >= limit,
+        "dead_code": symbols,
     }
 
 

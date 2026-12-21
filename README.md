@@ -268,6 +268,7 @@ Read-only navigation over the precomputed symbol-edge index (best-effort; treat 
 | `impact` | Transitive dependents of a symbol: what code could break if it changes. Optional `symbol_id` anchors one definition; results flag ambiguous same-name collisions. |
 | `investigate_symbol` | Bounded one-call investigation report for a symbol: definitions, call sites, transitive dependents, matching test chunks and related ADRs, with per-section truncation flags. `include_callers`, `include_impact`, `include_tests` and `include_decisions` omit sections. |
 | `entry_points` | Code symbols or files with no incoming calls: graph entry points (CLI, `main`, tests). Doc sections excluded. |
+| `dead_code` | Dead-code candidates: defined symbols with no incoming call, reference or import edges and no entry-point role (dunder, `main`, test files). Name-based, so verify before deleting. |
 | `hotspots` | Most-referenced symbols by incoming call and reference edges. |
 | `call_cycles` | Groups of symbols that call each other (mutual recursion). |
 | `graph_summary` | Bounded call/reference subgraph around a symbol, in both directions: the reached symbols and the edges between them. `edge_type` restricts the walk to `call` or `reference` edges; `edge_limit` caps the returned edge count during the walk. |
@@ -555,8 +556,6 @@ The actual source tree may contain additional modules.
 
 ### Tooling (agent workflow gaps found in the MCP tool audit)
 
-- **Dead-code detection** — symbols with no incoming call/reference edges and no
-  entry-point role, complementing `hotspots` and `entry_points` for cleanup passes.
 - **Change-impact review** — a per-changed-symbol digest combining `git_changed_files`
   with `impact`/`callers` for the modified definitions, to scope a review after an edit.
 - **Stack-trace navigation** — map an exception traceback (frames + line numbers) onto

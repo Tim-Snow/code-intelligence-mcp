@@ -312,6 +312,47 @@ class LexicalGraphQueries:
         )
         return [dict(row) for row in rows][:limit]
 
+    def dead_code_symbols(self, project: str, limit: int = 50) -> list[dict]:
+        """Defined code symbols that nothing in the project uses.
+
+        Dead-code cleanup candidates: code chunks with no incoming call or
+        reference edges and no import binding that names them. Symbols with an
+        implicit role that name-based edges cannot see are excluded: dunder
+        methods (the runtime invokes them), ``main``, and definitions in test
+        files (the test runner collects them). Documentation chunks and
+        anonymous closures are excluded like entry points. Underscore-prefixed
+        private helpers are included on purpose -- they are the prime cleanup
+        suspects -- but attribution is name-based, so dispatch-table or dynamic
+        access can hide incoming edges; the result is a candidate list, not
+        proof of death.
+        """
+        limit = max(1, min(limit, 1000))
+        placeholders = ",".join("?" for _ in DOC_CHUNK_KINDS)
+        rows = self.fetchall(
+            "SELECT c.file_path, c.symbol_name, c.symbol_kind "
+            "FROM code_chunks_fts c "
+            "WHERE c.project = ? "
+            f"AND c.symbol_kind NOT IN ({placeholders}) "
+            "AND c.symbol_name <> '<anonymous-closure>' "
+            "AND c.symbol_name NOT GLOB '__*__' "
+            "AND c.symbol_name <> 'main' "
+            "AND c.file_path NOT LIKE 'test/%' AND c.file_path NOT LIKE '%/test/%' "
+            "AND c.file_path NOT LIKE 'test\\_%' ESCAPE '\\' "
+            "AND c.file_path NOT LIKE '%/test\\_%' ESCAPE '\\' "
+            "AND c.file_path NOT LIKE '%\\_test.%' ESCAPE '\\' "
+            "AND NOT EXISTS ("
+            "    SELECT 1 FROM symbol_edges e "
+            "    WHERE e.project = c.project AND e.dst_name = c.symbol_name"
+            ") "
+            "AND NOT EXISTS ("
+            "    SELECT 1 FROM symbol_imports si "
+            "    WHERE si.project = c.project AND si.import_name = c.symbol_name"
+            ") "
+            "ORDER BY c.file_path, c.symbol_name",
+            (project, *sorted(DOC_CHUNK_KINDS)),
+        )
+        return [dict(row) for row in rows][:limit]
+
     def symbol_fan_in(self, project: str, limit: int = 20) -> list[dict]:
         """Symbols with the most incoming call/reference edges.
 
