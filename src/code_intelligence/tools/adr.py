@@ -34,6 +34,9 @@ def search_adrs(
     Each result returns the useful location fields: ``symbol_name``,
     ``file_path``, ``start_line``, ``end_line`` and ``preview``. Pass
     ``verbose=True`` to also include ``symbol_id``.
+
+    ``results`` is paged with ``limit``/``offset`` and the response carries
+    ``count``, ``offset``, ``total_available`` and ``truncated``.
     """
 
     state = ctx.request_context.lifespan_context
@@ -190,6 +193,9 @@ def find_related_decisions(
     section, its ``status``. ``related_docs`` adds the top non-ADR
     documentation sections matching the same query (guides, notes, README,
     API specs). Pass ``verbose=True`` to include ``symbol_id``.
+
+    ``decisions`` is paged with ``limit``/``offset`` and the response carries
+    ``count``, ``offset``, ``total_available`` and ``truncated``.
     """
 
     state = ctx.request_context.lifespan_context

@@ -32,7 +32,15 @@ def index_status(
     ctx: Context[AppContext],
     project: str | None = None,
 ) -> str:
-    """Report enabled projects, vector counts, lexical counts and index metadata."""
+    """Report enabled projects, vector counts, lexical counts and index metadata.
+
+    Per project: ``vector_count``/``lexical_count``/``edge_count``, whether
+    the stores agree with each other and with the persisted metadata
+    ``chunk_count`` (``counts_match``/``metadata_matches``), files whose
+    cross-store update is still pending (``unsynced_files``), a ``health``
+    verdict (``healthy``/``degraded``), indexing metrics and watcher queue
+    state. Omit ``project`` to report every loaded project.
+    """
 
     state = ctx.request_context.lifespan_context
 
@@ -197,7 +205,12 @@ def get_service_status(
     ctx: Context[AppContext],
     include_dependencies: bool = True,
 ) -> str:
-    """Report service identity and uptime, per-project index state, and reachability of Ollama and Qdrant."""
+    """Report service identity and uptime, per-project index state, and reachability of Ollama and Qdrant.
+
+    ``include_dependencies`` (default true) adds bounded HTTP probes of the
+    configured Ollama and Qdrant endpoints under ``dependencies``. Takes no
+    ``project`` argument: it reports the whole service.
+    """
 
     state = ctx.request_context.lifespan_context
 
@@ -295,7 +308,13 @@ def search_logs(
     limit: int = 100,
     offset: int = 0,
 ) -> str:
-    """Search captured server log messages, paged from the start of the matches."""
+    """Search captured server log messages, paged from the start of the matches.
+
+    ``query`` is a substring (case-insensitive unless ``case_sensitive=True``)
+    or, with ``regex=True``, a validated regular expression. ``level`` and
+    ``limit``/``offset`` filter and page as in ``get_recent_logs``;
+    ``total_available`` is the exact number of matched entries.
+    """
 
     state = ctx.request_context.lifespan_context
     buffer = state.log_buffer
@@ -413,7 +432,11 @@ async def run_test_for_file(
     file_path: str,
     project: str | None = None,
 ) -> str:
-    """Run only the tests for one test file (path relative to the project root)."""
+    """Run only the tests for one test file (path relative to the project root).
+
+    Same detection, runner commands and output as ``run_tests``, scoped to a
+    single test file; the file must exist in the project.
+    """
 
     state = ctx.request_context.lifespan_context
     return await _execution_call(

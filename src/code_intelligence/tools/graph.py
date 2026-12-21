@@ -41,6 +41,9 @@ def graph_summary(
     their definition files and kind when indexed, plus a ``defined`` flag:
     names with ``defined=False`` are builtin or library targets with no local
     definition and can be filtered out to reduce noise.
+
+    ``nodes`` is paged with ``limit``/``offset`` and the response carries
+    ``count``, ``offset``, ``total_available`` and ``truncated``.
     """
     state = ctx.request_context.lifespan_context
 
@@ -142,6 +145,9 @@ def entry_points(
     (readme, api-spec, adr, guide, note), anonymous closures and
     underscore-prefixed private helpers are excluded.
 
+    ``entries`` is paged with ``limit``/``offset`` and the response carries
+    ``count``, ``offset``, ``total_available`` and ``truncated``.
+
     When ``all_projects=True`` the list is merged across every loaded project
     and each entry carries a ``project`` field.
     """
@@ -202,6 +208,9 @@ def hotspots(
     the names the codebase leans on most. Builtins and library targets with no
     local definition are excluded. Falls back to file-level edge involvement
     when the index carries no symbol attribution.
+
+    ``hotspots`` is paged with ``limit``/``offset``; ``total_available`` is
+    ``None`` when the fetch cap cut the ranking short.
     """
     state = ctx.request_context.lifespan_context
 
@@ -245,6 +254,9 @@ def call_cycles(
     library-method collision and dropped, while bare calls and self/this/cls
     receivers count as recursion. Falls back to file-level cycles when the
     index carries no symbol attribution.
+
+    ``cycles`` is paged with ``limit``/``offset`` and the response carries
+    ``count``, ``offset``, ``total_available`` and ``truncated``.
     """
     state = ctx.request_context.lifespan_context
 
@@ -292,6 +304,9 @@ def impact(
     :func:`find_symbol` or :func:`search_code`) to anchor the query to one
     indexed definition: the name is resolved from the id and the result
     carries ``symbol_id`` and the definition's ``file_path``.
+
+    ``nodes`` is paged with ``limit``/``offset`` and the response carries
+    ``count``, ``offset``, ``total_available`` and ``truncated``.
 
     When ``all_projects=True`` the trace runs against every loaded project
     and ``nodes`` is the merged list (each node carries a ``project`` field).
@@ -390,6 +405,9 @@ def trace_symbol(
     produce duplicate rows). The trace stops early on cycles or when a symbol
     has no callers, so a non-truncated result is the complete caller chain up
     to ``max_depth``.
+
+    ``hops`` is paged with ``limit``/``offset`` and the response carries
+    ``count``, ``offset``, ``total_available`` and ``truncated``.
     """
     state = ctx.request_context.lifespan_context
 
@@ -434,6 +452,9 @@ def callers(
 
     A focused "who calls this" query over the precomputed call edge index.
     Each result row carries the calling file, line and callee name.
+
+    ``results`` is paged with ``limit``/``offset``; ``total_available`` is
+    ``None`` when the fetch cap cut the edge list short.
     """
     state = ctx.request_context.lifespan_context
 
@@ -470,6 +491,9 @@ def callees(
 
     ``file_path`` must be relative to the project root. Each result row
     carries the callee name and the line in the file where it is called.
+
+    ``results`` is paged with ``limit``/``offset``; ``total_available`` is
+    ``None`` when the fetch cap cut the edge list short.
     """
     state = ctx.request_context.lifespan_context
 
@@ -515,6 +539,9 @@ def references_in(
 
     A focused "where is this symbol used" query over the reference edge index.
     Each result row carries the referencing file, line and symbol name.
+
+    ``results`` is paged with ``limit``/``offset``; ``total_available`` is
+    ``None`` when the fetch cap cut the edge list short.
     """
     state = ctx.request_context.lifespan_context
 
@@ -553,6 +580,9 @@ def references_out(
 
     ``file_path`` must be relative to the project root. Each result row
     carries the referenced symbol name and the line in the file.
+
+    ``results`` is paged with ``limit``/``offset``; ``total_available`` is
+    ``None`` when the fetch cap cut the edge list short.
     """
     state = ctx.request_context.lifespan_context
 
@@ -598,6 +628,9 @@ def importees(
 
     ``file_path`` must be relative to the project root. Each result row
     carries the imported module path, imported name and source language.
+
+    ``results`` is paged with ``limit``/``offset``; ``total_available`` is
+    ``None`` when the fetch cap cut the edge list short.
     """
     state = ctx.request_context.lifespan_context
 
@@ -646,6 +679,9 @@ def importers(
     <name>`` bindings that bind the module's own name, so importers of a
     parent package are not over-reported. Each result row carries the
     importing file plus the import path and name as recorded.
+
+    ``results`` is paged with ``limit``/``offset``; ``total_available`` is
+    ``None`` when the fetch cap cut the edge list short.
     """
     state = ctx.request_context.lifespan_context
 

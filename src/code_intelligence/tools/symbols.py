@@ -42,6 +42,9 @@ def find_symbol(
     ``start_line`` and ``end_line``. Pass ``verbose=True`` to also
     include the ``symbol_id``.
 
+    ``results`` is paged with ``limit``/``offset`` and the response carries
+    ``count``, ``offset``, ``total_available`` and ``truncated``.
+
     When ``all_projects=True`` the lookup runs against every loaded project
     and ``results`` is the merged list (each row carries a ``project``
     field).
@@ -197,7 +200,9 @@ def query_symbol_edges(
 
     Answers "where is this symbol used": call sites, identifier references
     and imports across the project. ``edge_type`` optionally filters to
-    ``call``, ``reference`` or ``import``.
+    ``call``, ``reference`` or ``import``. ``results`` is paged with
+    ``limit``/``offset``; ``total_available`` is ``None`` when the fetch cap
+    cut the edge list short.
     """
     state = ctx.request_context.lifespan_context
 
@@ -242,6 +247,10 @@ def get_file_structure(
     all_projects: bool = False,
 ) -> str:
     """List indexed symbols and their line ranges in a source file.
+
+    ``symbols`` is paged with ``limit``/``offset``; ``total_available`` is the
+    exact symbol count for the file, or ``None`` when the fetch cap cut the
+    listing short.
 
     When ``all_projects=True`` the lookup runs against every loaded project
     and ``symbols`` is the merged list (each symbol carries a ``project``

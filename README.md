@@ -553,6 +553,25 @@ The actual source tree may contain additional modules.
 - scala
 - c#
 
+### Tooling (agent workflow gaps found in the MCP tool audit)
+
+- **Dead-code detection** — symbols with no incoming call/reference edges and no
+  entry-point role, complementing `hotspots` and `entry_points` for cleanup passes.
+- **Change-impact review** — a per-changed-symbol digest combining `git_changed_files`
+  with `impact`/`callers` for the modified definitions, to scope a review after an edit.
+- **Stack-trace navigation** — map an exception traceback (frames + line numbers) onto
+  indexed symbols and their call chains, chaining with `run_tests`/`get_test_failures`.
+- **Per-file index wait** — block until a written file is indexed (currently only
+  `reindex_project` waits at whole-project granularity; single writes can report
+  `reindexed: false` and leave timing to the watcher).
+- **Rename assistance** — list every definition, reference and edge touching a symbol
+  name across projects to prepare a safe rename, extending `query_symbol_edges` with
+  same-name disambiguation by file.
+- **ADR lint** — validate a record against the MADR template (`docs/adr/template.md`)
+  and report missing sections before indexing.
+- **Agent memory** — a small task/decision scratchpad per project (facts and progress
+  notes) so multi-session work can resume state without a separate harness store.
+
 ### ComfyUI MCP
 
 - Generate assets

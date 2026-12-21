@@ -74,7 +74,14 @@ async def git_diff(
     base: str | None = None,
     project: str | None = None,
 ) -> str:
-    """Show a unified diff of the worktree, the index, or against a revision."""
+    """Show a unified diff of the worktree, the index, or against a revision.
+
+    Default (no arguments) shows the unstaged worktree diff. ``staged=True``
+    shows the diff of the index (staged changes). ``base`` compares against
+    a revision (mutually exclusive with ``staged``); an optional ``file_path``
+    (relative to the project root) scopes the diff to one file. Refs and paths
+    are validated and the invocation runs under the configured git timeout.
+    """
 
     state = ctx.request_context.lifespan_context
 

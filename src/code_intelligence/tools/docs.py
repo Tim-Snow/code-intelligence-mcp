@@ -38,6 +38,9 @@ def search_docs(
     ``symbol_kind``, ``language``, ``file_path``, ``start_line``,
     ``end_line`` and ``preview``. Pass ``verbose=True`` to also include
     ``symbol_id``.
+
+    ``results`` is paged with ``limit``/``offset`` and the response carries
+    ``count``, ``offset``, ``total_available`` and ``truncated``.
     """
 
     state = ctx.request_context.lifespan_context

@@ -37,6 +37,9 @@ def data_flow(
     arguments carry the combining ``composite_operator``. Line numbers are
     absolute (relative to the file start). The symbol must come from
     :func:`get_file_structure` or :func:`find_symbol`.
+
+    ``flows`` is paged with ``limit``/``offset`` and the response carries
+    ``count``, ``offset``, ``total_available`` and ``truncated``.
     """
     state = ctx.request_context.lifespan_context
 
@@ -157,7 +160,9 @@ def dataflow_trace(
     copies (``b = a``) are followed as aliases of the traced variable, and a
     name not defined in a function body is traced as a best-effort
     dynamic-scope read. The result carries a ``truncated`` flag when a bound
-    cut off the trace.
+    cut off the trace; ``steps`` is paged with ``limit``/``offset`` and the
+    response carries ``count``, ``offset``, ``total_available`` and
+    ``truncated``.
     """
     state = ctx.request_context.lifespan_context
     limit, offset = clamp(limit, offset, 500)

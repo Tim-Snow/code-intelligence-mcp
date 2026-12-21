@@ -34,7 +34,9 @@ async def list_directory(
 ) -> str:
     """List directory contents, optionally recursive with a depth bound.
 
-    ``entries`` is paged with ``limit``/``offset``.
+    ``entries`` is paged with ``limit``/``offset``; ``total_available`` is the
+    exact entry count when the listing completed, or ``None`` when the depth
+    or result cap cut it short.
     """
 
     state = ctx.request_context.lifespan_context
@@ -107,7 +109,12 @@ async def get_file_info(
     path: str,
     project: str | None = None,
 ) -> str:
-    """Size, type, timestamps and word/line/character counts for a file."""
+    """Size, type, timestamps and word/line/character counts for a file.
+
+    ``wc`` (line/word/character counts) is ``null`` for binary files, files
+    over the maximum size or unreadable ones. Paths that escape the project
+    root are rejected.
+    """
 
     state = ctx.request_context.lifespan_context
     return await _filesystem_call(state, project, fstools.get_file_info, path=path)
@@ -131,7 +138,9 @@ async def find_files(
     are used as written. ``expanded_pattern`` reports the pattern actually
     globbed.
 
-    ``files`` is paged with ``limit``/``offset``. When ``all_projects=True``
+    ``files`` is paged with ``limit``/``offset``; ``total_available`` is
+    the number of matching files, or ``None`` when the fetch cap cut the
+    match list short (the true total is then unknown). When ``all_projects=True``
     the search runs against every loaded project and ``files`` is the merged
     list (each entry carries a ``project`` field).
     """
@@ -331,7 +340,13 @@ async def file_exists(
     path: str,
     project: str | None = None,
 ) -> str:
-    """Check whether a path exists inside the project root."""
+    """Check whether a path exists inside the project root.
+
+    Returns ``exists`` (plus ``type`` and, for files, ``size``) when it does.
+    Paths that escape the root — including symlinks pointing outside — are
+    reported as ``exists: false`` rather than rejected, so this cannot probe
+    outside the root.
+    """
 
     state = ctx.request_context.lifespan_context
     return await _filesystem_call(state, project, fstools.file_exists, path=path)
@@ -341,7 +356,10 @@ async def file_exists(
 async def get_project_roots(
     ctx: Context[AppContext],
 ) -> str:
-    """List configured projects with their source roots and load state."""
+    """List configured projects with their source roots, index paths, enabled
+    state and whether each is currently loaded. Service-level tool: takes no
+    ``project`` argument.
+    """
 
     state = ctx.request_context.lifespan_context
 
