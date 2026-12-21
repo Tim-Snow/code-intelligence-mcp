@@ -1,20 +1,22 @@
 """Shared registration decorator for the tools package.
 
 ``register`` is the drop-in replacement for ``@mcp.tool(structured_output=False)``
-used by the tool modules that moved out of ``server.py``. It imports ``mcp``
-from ``code_intelligence.server`` lazily (inside the call) so this module can
-be imported while ``server`` is still initialising without a circular-import
-problem. The wrapper preserves ``__name__``/signature (which mcp uses as the
-tool name) and logs any exception a tool raises with its traceback before
-re-raising, because the SDK replaces unexpected tool failures with a generic
-``Error executing tool <name>`` result and the original cause would otherwise
-never reach the logs.
+used by the tool modules that moved out of ``server.py``. It imports the shared
+``mcp`` instance from ``code_intelligence.mcp_server``, a module that depends on
+neither ``server`` nor ``tools``, so tool modules can be imported before or after
+``code_intelligence.server`` without a circular-import problem. The wrapper
+preserves ``__name__``/signature (which mcp uses as the tool name) and logs any
+exception a tool raises with its traceback before re-raising, because the SDK
+replaces unexpected tool failures with a generic ``Error executing tool <name>``
+result and the original cause would otherwise never reach the logs.
 """
 from __future__ import annotations
 
 import functools
 import inspect
 import logging
+
+from code_intelligence.mcp_server import mcp
 
 logger = logging.getLogger("code-intelligence")
 
@@ -31,8 +33,6 @@ def _log_failure(name: str, exc: BaseException) -> None:
 
 def register(func):
     """Register ``func`` as an MCP tool (structured output disabled)."""
-    from code_intelligence.server import mcp
-
     name = getattr(func, "__name__", "?")
 
     if inspect.iscoroutinefunction(func):

@@ -131,10 +131,6 @@ def test_result_bytes_serialization() -> None:
 def test_register_wrapper_logs_sync_tool_failure(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # Import server first: register() lazily imports code_intelligence.server,
-    # and importing the tools package before the server module would otherwise
-    # hit a partially-initialized-module circular import.
-    import code_intelligence.server  # noqa: F401
     from code_intelligence.tools import _shared
 
     def boom():

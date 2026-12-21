@@ -1,11 +1,14 @@
 """MCP server entrypoint: wiring and tool registration only.
 
 Application state lives in :mod:`code_intelligence.app`, project
-registration and reconciliation in :mod:`code_intelligence.registry`, and
+registration and reconciliation in :mod:`code_intelligence.registry`, the
+shared ``MCPServer`` instance in :mod:`code_intelligence.mcp_server`, and
 the tool handlers in :mod:`code_intelligence.tools` (one module per domain).
-This module creates the ``MCPServer``, binds the lifespan and middleware and
-re-exports the tool handlers so ``server.<name>` references and test patches
-keep working.
+This module re-exports the ``MCPServer`` and the tool handlers so
+``server.<name>`` references and test patches keep working. Because the
+shared ``mcp`` object lives in its own module, ``code_intelligence.tools``
+can be imported before or after ``code_intelligence.server`` without a
+circular-import problem.
 """
 from __future__ import annotations
 
@@ -19,14 +22,12 @@ if __name__ == "__main__":
 import yaml
 from mcp.server.transport_security import TransportSecuritySettings
 
+from code_intelligence.constants import BASE_DIR
+from code_intelligence.mcp_server import mcp  # noqa: F401
 from code_intelligence.registry import (  # noqa: F401
     app_lifespan,
     reconcile_project_config,
 )
-from code_intelligence.constants import BASE_DIR
-
-from code_intelligence.tool_logging import ToolDispatchLogger
-from mcp.server import MCPServer
 
 
 SERVER_CONFIG_PATH = BASE_DIR / "config" / "indexing.yaml"
@@ -58,27 +59,13 @@ def load_server_settings(path: Path = SERVER_CONFIG_PATH) -> dict:
     }
 
 
-mcp = MCPServer(
-    "local-code-intelligence",
-    instructions=(
-        "Local code intelligence server. Use search_code to discover "
-        "relevant code, find_symbol to locate declarations, get_symbol "
-        "to retrieve complete source, get_file_structure to inspect "
-        "files, and index_status to inspect available projects. "
-        "Search results identify source locations; the original source "
-        "files remain the source of truth."
-    ),
-    lifespan=app_lifespan,
-    middleware=[ToolDispatchLogger()],
-)
-
 # Re-export the tool handlers (they live in code_intelligence.tools) so
 # existing `server.<name>` references and test patches keep working.
-from code_intelligence.tools.search import (  # noqa: E402,F401
+from code_intelligence.tools.search import (  # noqa: F401
     search_code,
 )
 
-from code_intelligence.tools.docs import (  # noqa: E402,F401
+from code_intelligence.tools.docs import (  # noqa: F401
     search_docs,
     get_readme,
     get_config,
@@ -87,19 +74,19 @@ from code_intelligence.tools.docs import (  # noqa: E402,F401
     explain_architecture,
 )
 
-from code_intelligence.tools.adr import (  # noqa: E402,F401
+from code_intelligence.tools.adr import (  # noqa: F401
     search_adrs,
     find_related_decisions,
 )
 
-from code_intelligence.tools.symbols import (  # noqa: E402,F401
+from code_intelligence.tools.symbols import (  # noqa: F401
     find_symbol,
     query_symbol_edges,
     get_file_structure,
     get_symbol,
 )
 
-from code_intelligence.tools.filesystem import (  # noqa: E402,F401
+from code_intelligence.tools.filesystem import (  # noqa: F401
     list_directory,
     read_file,
     read_files,
@@ -112,7 +99,7 @@ from code_intelligence.tools.filesystem import (  # noqa: E402,F401
     append_file,
 )
 
-from code_intelligence.tools.git import (  # noqa: E402,F401
+from code_intelligence.tools.git import (  # noqa: F401
     git_status,
     git_diff,
     git_log,
@@ -126,7 +113,7 @@ from code_intelligence.tools.git import (  # noqa: E402,F401
     generate_conventional_commit_message,
 )
 
-from code_intelligence.tools.database import (  # noqa: E402,F401
+from code_intelligence.tools.database import (  # noqa: F401
     db_list_databases,
     db_inspect_schema,
     db_relationships,
@@ -136,7 +123,7 @@ from code_intelligence.tools.database import (  # noqa: E402,F401
     db_explain,
 )
 
-from code_intelligence.tools.diagnostics import (  # noqa: E402,F401
+from code_intelligence.tools.diagnostics import (  # noqa: F401
     index_status,
     get_service_status,
     get_recent_logs,
@@ -151,7 +138,7 @@ from code_intelligence.tools.diagnostics import (  # noqa: E402,F401
     get_coverage,
 )
 
-from code_intelligence.tools.graph import (  # noqa: E402,F401
+from code_intelligence.tools.graph import (  # noqa: F401
     graph_summary,
     explain_module,
     entry_points,
@@ -167,12 +154,12 @@ from code_intelligence.tools.graph import (  # noqa: E402,F401
     importers,
 )
 
-from code_intelligence.tools.flow import (  # noqa: E402,F401
+from code_intelligence.tools.flow import (  # noqa: F401
     data_flow,
     dataflow_trace,
 )
 
-from code_intelligence.tools.reports import (  # noqa: E402,F401
+from code_intelligence.tools.reports import (  # noqa: F401
     investigate_symbol,
 )
 

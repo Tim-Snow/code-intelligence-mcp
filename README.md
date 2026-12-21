@@ -544,7 +544,6 @@ The actual source tree may contain additional modules.
 ### Analysis quality
 
 - Data-flow limits: model operators inside composite arguments; resolve dynamic scoping and aliasing (best-effort today).
-- Restructure the tools/server import order so `code_intelligence.tools` can be imported before `code_intelligence.server` (currently circular).
 
 ### Languages
 

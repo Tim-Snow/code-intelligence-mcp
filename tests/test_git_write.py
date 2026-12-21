@@ -14,7 +14,6 @@ import pytest
 
 from code_intelligence import git as gitops
 from code_intelligence.git import GitError
-import code_intelligence.server  # noqa: F401  must precede tools import (circular)
 from code_intelligence.tools import git as git_handlers
 
 

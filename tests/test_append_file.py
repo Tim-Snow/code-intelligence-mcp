@@ -17,7 +17,6 @@ import pytest
 from code_intelligence import filesystem_tools as fstools
 from code_intelligence.filesystem_tools import FilesystemError
 
-import code_intelligence.server  # noqa: F401  must precede tools import (circular)
 from code_intelligence.tools.filesystem import append_file as server_append_file
 
 

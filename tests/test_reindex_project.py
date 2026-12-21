@@ -10,7 +10,6 @@ import json
 import threading
 from types import SimpleNamespace
 
-import code_intelligence.server  # noqa: F401  must precede tools import (circular)
 from code_intelligence.tools.diagnostics import reindex_project
 
 

@@ -18,7 +18,6 @@ import pytest
 from code_intelligence import filesystem_tools as fstools
 from code_intelligence.filesystem_tools import FilesystemError
 
-import code_intelligence.server  # noqa: F401  must precede tools import (circular)
 from code_intelligence.tools.filesystem import (
     delete_file as server_delete_file,
     write_file as server_write_file,

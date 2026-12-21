@@ -27,7 +27,6 @@ from types import SimpleNamespace
 import pytest
 
 from code_intelligence import execution as execops
-import code_intelligence.server  # noqa: F401  must precede tools import (circular)
 from code_intelligence.tools import diagnostics as diag_handlers
 from code_intelligence.tools import filesystem as fs_handlers
 from code_intelligence.tools import git as git_handlers

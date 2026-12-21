@@ -18,7 +18,6 @@ import pytest
 from code_intelligence import database as dbops
 from code_intelligence.database import DatabaseError
 
-import code_intelligence.server  # noqa: F401  must precede tools import (circular)
 from code_intelligence.tools.database import (
     db_explain as server_db_explain,
     db_inspect_schema as server_db_inspect_schema,
