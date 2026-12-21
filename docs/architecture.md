@@ -246,6 +246,8 @@ Test chunks are identified at query time from file-path conventions (`tests/`, `
 
 Identifier normalization improves matching for code-specific naming patterns.
 
+`search_todos` (handler in `tools/search.py`) is a lexical-only companion to the hybrid tools: it scans the `source` column of the project's chunk records for `TODO`/`FIXME`/`HACK` markers (word-boundary, case-sensitive) or a caller-supplied regex, pre-filtered by escaped `LIKE` clauses in literal mode. Match lines are reported with absolute line numbers (chunk `start_line` plus the in-chunk offset), grouped by file and line, paged through the standard envelope with a `match_counts` summary. Only text inside indexed chunks is scanned.
+
 The purpose of hybrid retrieval is to combine semantic relevance with exact lexical matches.
 
 Search results are pointers to source code. Agents should inspect the underlying source before making changes.
@@ -344,7 +346,7 @@ Because a rename is treated as removal of the old project name plus addition of 
 
 ## MCP tool results
 
-Every MCP tool handler lives in `code_intelligence/tools/` (one module per domain: search, docs, adr, symbols, filesystem, git, database, diagnostics, graph, flow, reports, memory) and is annotated `-> str`, returning a JSON string built by `json_result`. All 81 tools are registered as **unstructured** tools: `@mcp.tool(structured_output=False)`.
+Every MCP tool handler lives in `code_intelligence/tools/` (one module per domain: search, docs, adr, symbols, filesystem, git, database, diagnostics, graph, flow, reports, memory) and is annotated `-> str`, returning a JSON string built by `json_result`. All 82 tools are registered as **unstructured** tools: `@mcp.tool(structured_output=False)`.
 
 This is deliberate, and it removes a redundant double copy on the wire. The `mcp` SDK's `func_metadata` auto-detects structured output from the `-> str` return annotation: it synthesises a `{"result": str}` output model, so `convert_result` would validate the string against that model and emit it in *both* `content` (a `TextContent` holding the JSON string) and `structuredContent` (the same string nested under `result`) — plus an `outputSchema` that only ever wrapped a string. Passing `structured_output=False` makes `func_metadata` return a `FuncMetadata` with no `output_model`/`output_schema`, so `convert_result` returns `CallToolResult(content=...)` only — no `structuredContent` key and no advertised `outputSchema`. The JSON payload clients read in `content` is unchanged; only the redundant structured echo and the meaningless output schema are dropped.
 

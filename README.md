@@ -230,6 +230,7 @@ The server is intended for use on a trusted local network. Keep its network expo
 | Tool | Purpose |
 | --- | --- |
 | `search_code` | Search indexed source code using hybrid retrieval; tests rank below implementations, `exclude_tests=True` drops them; `verbose=True` adds `symbol_id`, `rrf_score`, `semantic_rank`, `lexical_rank`. |
+| `search_todos` | Scan indexed chunk sources for `TODO`/`FIXME`/`HACK` markers (word-boundary, case-sensitive) or a custom regex `pattern`; results grouped by file and line with per-match `match_counts`; `markers` overrides the defaults, `file_path` restricts to one file, `all_projects=True` merges every loaded project. |
 | `find_symbol` | Find a symbol by name; `verbose=True` adds `symbol_id` — a readable `path:line:col` / `path:line:end` locator. |
 | `query_symbol_edges` | Find call, reference and import edges that point at a symbol name; `definitions` lists every code definition of the name with an `ambiguous` flag for same-name disambiguation by file; `file_path` restricts edges to one source file; `all_projects=True` merges every loaded project. |
 | `get_symbol` | Retrieve a symbol and its source. |

@@ -63,6 +63,7 @@ def load_server_settings(path: Path = SERVER_CONFIG_PATH) -> dict:
 # existing `server.<name>` references and test patches keep working.
 from code_intelligence.tools.search import (  # noqa: F401
     search_code,
+    search_todos,
 )
 
 from code_intelligence.tools.docs import (  # noqa: F401

@@ -1374,7 +1374,7 @@ def test_every_tool_module_is_registered_on_the_shared_server():
     names = {tool.name for tool in asyncio.run(mcp.list_tools())}
     expected = {
         # search
-        "search_code",
+        "search_code", "search_todos",
         # docs
         "search_docs", "get_readme", "get_config", "get_doc_config",
         "list_docs", "explain_architecture",
