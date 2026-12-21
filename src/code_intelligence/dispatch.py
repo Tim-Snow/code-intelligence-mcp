@@ -26,17 +26,20 @@ async def _execution_call(state: AppContext, project: str | None, fn, **kwargs) 
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        try:
-            result = await asyncio.to_thread(
-                fn,
-                runtime.root,
-                timeout=state.execution_timeout,
-                **kwargs,
-            )
-        except ExecutionError as exc:
-            return json_result({"error": str(exc), "project": runtime.name})
+        name = runtime.name
+        root = runtime.root
 
-    return json_result({"project": runtime.name, **result})
+    try:
+        result = await asyncio.to_thread(
+            fn,
+            root,
+            timeout=state.execution_timeout,
+            **kwargs,
+        )
+    except ExecutionError as exc:
+        return json_result({"error": str(exc), "project": name})
+
+    return json_result({"project": name, **result})
 
 
 async def _execution_call_paged(

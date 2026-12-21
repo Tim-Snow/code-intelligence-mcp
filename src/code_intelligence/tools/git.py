@@ -42,21 +42,24 @@ async def git_status(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        try:
-            result = await asyncio.to_thread(
-                gitops.status,
-                runtime.root,
-                untracked=untracked,
-                limit=fetch_count,
-                timeout=state.git_timeout,
-            )
-        except GitError as exc:
-            return json_result({"error": str(exc), "project": runtime.name})
+        name = runtime.name
+        root = runtime.root
+
+    try:
+        result = await asyncio.to_thread(
+            gitops.status,
+            root,
+            untracked=untracked,
+            limit=fetch_count,
+            timeout=state.git_timeout,
+        )
+    except GitError as exc:
+        return json_result({"error": str(exc), "project": name})
 
     files = result["files"]
     page = paginate(files, offset, limit)
     return json_result({
-        "project": runtime.name,
+        "project": name,
         "branch": result["branch"],
         "upstream": result["upstream"],
         "ahead": result["ahead"],
@@ -93,20 +96,23 @@ async def git_diff(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        try:
-            result = await asyncio.to_thread(
-                gitops.diff,
-                runtime.root,
-                file_path=file_path,
-                staged=staged,
-                base=base,
-                max_chars=max_chars,
-                timeout=state.git_timeout,
-            )
-        except GitError as exc:
-            return json_result({"error": str(exc), "project": runtime.name})
+        name = runtime.name
+        root = runtime.root
 
-    return json_result({"project": runtime.name, **result})
+    try:
+        result = await asyncio.to_thread(
+            gitops.diff,
+            root,
+            file_path=file_path,
+            staged=staged,
+            base=base,
+            max_chars=max_chars,
+            timeout=state.git_timeout,
+        )
+    except GitError as exc:
+        return json_result({"error": str(exc), "project": name})
+
+    return json_result({"project": name, **result})
 
 
 @register
@@ -134,22 +140,25 @@ async def git_log(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        try:
-            result = await asyncio.to_thread(
-                gitops.log,
-                runtime.root,
-                n=fetch_count,
-                file_path=file_path,
-                since=since,
-                timeout=state.git_timeout,
-            )
-        except GitError as exc:
-            return json_result({"error": str(exc), "project": runtime.name})
+        name = runtime.name
+        root = runtime.root
+
+    try:
+        result = await asyncio.to_thread(
+            gitops.log,
+            root,
+            n=fetch_count,
+            file_path=file_path,
+            since=since,
+            timeout=state.git_timeout,
+        )
+    except GitError as exc:
+        return json_result({"error": str(exc), "project": name})
 
     commits = result["commits"]
     page = paginate(commits, offset, limit)
     return json_result({
-        "project": runtime.name,
+        "project": name,
         **envelope(page, result["total"], commits=list(page.items)),
     })
 
@@ -181,24 +190,27 @@ async def git_blame(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        try:
-            result = await asyncio.to_thread(
-                gitops.blame,
-                runtime.root,
-                file_path=file_path,
-                revision=revision,
-                start_line=start_line,
-                end_line=end_line,
-                limit=fetch_count,
-                timeout=state.git_timeout,
-            )
-        except GitError as exc:
-            return json_result({"error": str(exc), "project": runtime.name})
+        name = runtime.name
+        root = runtime.root
+
+    try:
+        result = await asyncio.to_thread(
+            gitops.blame,
+            root,
+            file_path=file_path,
+            revision=revision,
+            start_line=start_line,
+            end_line=end_line,
+            limit=fetch_count,
+            timeout=state.git_timeout,
+        )
+    except GitError as exc:
+        return json_result({"error": str(exc), "project": name})
 
     runs = result["runs"]
     page = paginate(runs, offset, limit)
     return json_result({
-        "project": runtime.name,
+        "project": name,
         "path": result["path"],
         "revision": result["revision"],
         **envelope(page, result["total"], runs=list(page.items)),
@@ -230,22 +242,25 @@ async def git_changed_files(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        try:
-            result = await asyncio.to_thread(
-                gitops.changed_files,
-                runtime.root,
-                base=base,
-                head=head,
-                limit=fetch_count,
-                timeout=state.git_timeout,
-            )
-        except GitError as exc:
-            return json_result({"error": str(exc), "project": runtime.name})
+        name = runtime.name
+        root = runtime.root
+
+    try:
+        result = await asyncio.to_thread(
+            gitops.changed_files,
+            root,
+            base=base,
+            head=head,
+            limit=fetch_count,
+            timeout=state.git_timeout,
+        )
+    except GitError as exc:
+        return json_result({"error": str(exc), "project": name})
 
     files = result["files"]
     page = paginate(files, offset, limit)
     return json_result({
-        "project": runtime.name,
+        "project": name,
         "base": result["base"],
         "head": result["head"],
         **envelope(page, result["total"], files=list(page.items)),
@@ -276,21 +291,24 @@ async def git_commit_summary(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        try:
-            result = await asyncio.to_thread(
-                gitops.commit_summary,
-                runtime.root,
-                revision=revision,
-                max_files=fetch_count,
-                timeout=state.git_timeout,
-            )
-        except GitError as exc:
-            return json_result({"error": str(exc), "project": runtime.name})
+        name = runtime.name
+        root = runtime.root
+
+    try:
+        result = await asyncio.to_thread(
+            gitops.commit_summary,
+            root,
+            revision=revision,
+            max_files=fetch_count,
+            timeout=state.git_timeout,
+        )
+    except GitError as exc:
+        return json_result({"error": str(exc), "project": name})
 
     files = result["files"]
     page = paginate(files, offset, limit)
     return json_result({
-        "project": runtime.name,
+        "project": name,
         "commit": result["commit"],
         "author": result["author"],
         "email": result["email"],
@@ -328,20 +346,23 @@ async def git_branch_context(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        try:
-            result = await asyncio.to_thread(
-                gitops.branch_context,
-                runtime.root,
-                limit=fetch_count,
-                timeout=state.git_timeout,
-            )
-        except GitError as exc:
-            return json_result({"error": str(exc), "project": runtime.name})
+        name = runtime.name
+        root = runtime.root
+
+    try:
+        result = await asyncio.to_thread(
+            gitops.branch_context,
+            root,
+            limit=fetch_count,
+            timeout=state.git_timeout,
+        )
+    except GitError as exc:
+        return json_result({"error": str(exc), "project": name})
 
     commits = result["recent_commits"]
     page = paginate(commits, offset, limit)
     return json_result({
-        "project": runtime.name,
+        "project": name,
         "branch": result["branch"],
         "upstream": result["upstream"],
         "ahead": result["ahead"],
@@ -392,18 +413,21 @@ async def git_stage(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        try:
-            result = await asyncio.to_thread(
-                gitops.stage,
-                runtime.root,
-                paths=paths,
-                all=all,
-                timeout=state.git_timeout,
-            )
-        except GitError as exc:
-            return json_result({"error": str(exc), "project": runtime.name})
+        name = runtime.name
+        root = runtime.root
 
-    return json_result({"project": runtime.name, **result})
+    try:
+        result = await asyncio.to_thread(
+            gitops.stage,
+            root,
+            paths=paths,
+            all=all,
+            timeout=state.git_timeout,
+        )
+    except GitError as exc:
+        return json_result({"error": str(exc), "project": name})
+
+    return json_result({"project": name, **result})
 
 
 @register(
@@ -432,17 +456,20 @@ async def git_commit(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        try:
-            result = await asyncio.to_thread(
-                gitops.commit,
-                runtime.root,
-                message,
-                timeout=state.git_timeout,
-            )
-        except GitError as exc:
-            return json_result({"error": str(exc), "project": runtime.name})
+        name = runtime.name
+        root = runtime.root
 
-    return json_result({"project": runtime.name, **result})
+    try:
+        result = await asyncio.to_thread(
+            gitops.commit,
+            root,
+            message,
+            timeout=state.git_timeout,
+        )
+    except GitError as exc:
+        return json_result({"error": str(exc), "project": name})
+
+    return json_result({"project": name, **result})
 
 
 @register(
@@ -471,17 +498,20 @@ async def git_restore(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        try:
-            result = await asyncio.to_thread(
-                gitops.restore,
-                runtime.root,
-                paths,
-                timeout=state.git_timeout,
-            )
-        except GitError as exc:
-            return json_result({"error": str(exc), "project": runtime.name})
+        name = runtime.name
+        root = runtime.root
 
-    return json_result({"project": runtime.name, **result})
+    try:
+        result = await asyncio.to_thread(
+            gitops.restore,
+            root,
+            paths,
+            timeout=state.git_timeout,
+        )
+    except GitError as exc:
+        return json_result({"error": str(exc), "project": name})
+
+    return json_result({"project": name, **result})
 
 
 @register(
@@ -511,18 +541,21 @@ async def git_checkout(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        try:
-            result = await asyncio.to_thread(
-                gitops.checkout,
-                runtime.root,
-                ref,
-                create=create,
-                timeout=state.git_timeout,
-            )
-        except GitError as exc:
-            return json_result({"error": str(exc), "project": runtime.name})
+        name = runtime.name
+        root = runtime.root
 
-    return json_result({"project": runtime.name, **result})
+    try:
+        result = await asyncio.to_thread(
+            gitops.checkout,
+            root,
+            ref,
+            create=create,
+            timeout=state.git_timeout,
+        )
+    except GitError as exc:
+        return json_result({"error": str(exc), "project": name})
+
+    return json_result({"project": name, **result})
 
 
 @register
@@ -550,19 +583,22 @@ async def generate_conventional_commit_message(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        try:
-            result = await asyncio.to_thread(
-                commitmsg.draft,
-                runtime.root,
-                staged=staged,
-                base=base,
-                model=state.commit_message_model,
-                base_url=state.commit_message_base_url,
-                timeout=state.commit_message_timeout,
-                max_diff_chars=state.commit_message_max_diff_chars,
-                git_timeout=state.git_timeout,
-            )
-        except GitError as exc:
-            return json_result({"error": str(exc), "project": runtime.name})
+        name = runtime.name
+        root = runtime.root
 
-    return json_result({"project": runtime.name, **result})
+    try:
+        result = await asyncio.to_thread(
+            commitmsg.draft,
+            root,
+            staged=staged,
+            base=base,
+            model=state.commit_message_model,
+            base_url=state.commit_message_base_url,
+            timeout=state.commit_message_timeout,
+            max_diff_chars=state.commit_message_max_diff_chars,
+            git_timeout=state.git_timeout,
+        )
+    except GitError as exc:
+        return json_result({"error": str(exc), "project": name})
+
+    return json_result({"project": name, **result})
