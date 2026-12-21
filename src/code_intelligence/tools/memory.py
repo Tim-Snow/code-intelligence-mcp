@@ -18,10 +18,12 @@ from code_intelligence.app import (
 )
 from code_intelligence.pagination import clamp, envelope, paginate
 from code_intelligence.storage.memory import MemoryError
-from code_intelligence.tools._shared import register
+from code_intelligence.tools._shared import local_annotations, register
 
 
-@register
+@register(
+    annotations=local_annotations(destructive=False, idempotent=False)
+)
 async def memory_add(
     ctx: Context[AppContext],
     content: str,
@@ -51,7 +53,11 @@ async def memory_add(
     return json_result({"project": runtime.name, "note": note})
 
 
-@register
+@register(
+    annotations=local_annotations(
+        read_only=True, destructive=False, idempotent=True
+    )
+)
 async def memory_list(
     ctx: Context[AppContext],
     kind: str | None = None,
@@ -90,7 +96,11 @@ async def memory_list(
     })
 
 
-@register
+@register(
+    annotations=local_annotations(
+        read_only=True, destructive=False, idempotent=True
+    )
+)
 async def memory_search(
     ctx: Context[AppContext],
     query: str,
@@ -129,7 +139,9 @@ async def memory_search(
     })
 
 
-@register
+@register(
+    annotations=local_annotations(destructive=True, idempotent=True)
+)
 async def memory_remove(
     ctx: Context[AppContext],
     note_id: int,

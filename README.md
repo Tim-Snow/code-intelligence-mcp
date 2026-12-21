@@ -297,7 +297,7 @@ Inspection of the project's git repository (requires git on `PATH` and a reposit
 | `git_commit` | Commit the staged changes with a message and return the commit summary; unstaged and untracked changes are untouched. Disabled unless `git.write.enabled` is set. |
 | `git_checkout` | Switch branches (`create: true` creates a new one at HEAD); the watcher reconciles the index afterwards. Disabled unless `git.write.enabled` is set. |
 
-All refs and paths are validated, output is bounded, and each invocation runs under a fixed timeout (configurable via the `git:` section of `indexing.yaml`). The three write tools are off by default; enable them with `git.write.enabled: true` under the same section and restart the server.
+All refs and paths are validated, output is bounded, and each invocation runs under a fixed timeout (configurable via the `git:` section of `indexing.yaml`). The three write tools are off by default; enable them with `git.write.enabled: true` under the same section and restart the server. All three declare MCP tool annotations (plus `openWorldHint: false`): `git_stage` is non-destructive and idempotent, `git_commit` is destructive and non-idempotent, `git_checkout` is destructive and idempotent.
 
 ### Test and build execution
 
@@ -364,6 +364,8 @@ Inspection of the project source tree, constrained to the project root (paths th
 | `append_file` | Append text to an existing file; an optional `anchor` must match the current end of the file (trailing newlines ignored), and the file is reindexed afterwards when indexable, with the same bounded project-lock wait. |
 
 Paths are relative to the project root (an optional `project` argument selects it when several are loaded). Indexer-excluded directories (`.git`, `node_modules`, `venv`, …) are skipped, binary files are rejected, and every output is bounded with an explicit `truncated` flag. In `find_files`, patterns that already contain `**` are used as written. In `read_file`/`read_files`, `truncated` is true only when the requested `end_line` was clamped to the end of the file, and `more_after` is true when the file has content beyond the returned range. In `search_text`, at most `filesystem.max_scan_files` files are opened per search (default 2000); `scan_truncated` is true when that cap was reached.
+
+The write tools declare MCP tool annotations (`readOnlyHint: false`, with a per-tool `destructiveHint`/`idempotentHint` and `openWorldHint: false`) so agents can auto-approve them by risk: `delete_file` is destructive and idempotent, `write_file` destructive and non-idempotent (`overwrite` defaults to false), `append_file` non-destructive and non-idempotent.
 
 Search results are references to source code, not a replacement for reading the actual source files. Agents should inspect relevant code before making changes.
 

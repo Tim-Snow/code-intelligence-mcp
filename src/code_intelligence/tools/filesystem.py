@@ -20,7 +20,7 @@ from code_intelligence.dispatch import _filesystem_call, _filesystem_call_paged
 from code_intelligence.indexing import index_file, remove_file
 from code_intelligence.locking import IndexBusy, project_lock
 from code_intelligence.pagination import clamp, envelope, paginate
-from code_intelligence.tools._shared import register
+from code_intelligence.tools._shared import local_annotations, register
 
 
 def _adr_lint_warnings(source) -> list:
@@ -468,7 +468,9 @@ async def get_project_roots(
     return json_result({"project_count": len(roots), "projects": roots})
 
 
-@register
+@register(
+    annotations=local_annotations(destructive=False, idempotent=False)
+)
 async def append_file(
     ctx: Context[AppContext],
     path: str,
@@ -542,7 +544,11 @@ async def append_file(
     return json_result(payload)
 
 
-@register
+@register(
+    annotations=local_annotations(
+        destructive=True, idempotent=False
+    )
+)
 async def write_file(
     ctx: Context[AppContext],
     path: str,
@@ -613,7 +619,11 @@ async def write_file(
     return json_result(payload)
 
 
-@register
+@register(
+    annotations=local_annotations(
+        destructive=True, idempotent=True
+    )
+)
 async def delete_file(
     ctx: Context[AppContext],
     path: str,

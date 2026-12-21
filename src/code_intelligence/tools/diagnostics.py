@@ -24,7 +24,7 @@ from code_intelligence.locking import IndexBusy, project_lock
 from code_intelligence.pagination import clamp, envelope, paginate
 from code_intelligence.reconcile import MANIFEST_FILENAME
 from code_intelligence.storage.metadata import load_index_metadata
-from code_intelligence.tools._shared import register
+from code_intelligence.tools._shared import local_annotations, register
 
 
 @register
@@ -122,7 +122,9 @@ def index_status(
     })
 
 
-@register
+@register(
+    annotations=local_annotations(destructive=False, idempotent=True)
+)
 async def reindex_project(
     ctx: Context[AppContext],
     project: str | None = None,

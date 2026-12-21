@@ -15,7 +15,7 @@ from code_intelligence.app import (
 )
 from code_intelligence.git import GitError
 from code_intelligence.pagination import clamp, envelope, paginate
-from code_intelligence.tools._shared import register
+from code_intelligence.tools._shared import local_annotations, register
 
 
 @register
@@ -364,7 +364,9 @@ def _write_gate(state: AppContext) -> dict | None:
     return None
 
 
-@register
+@register(
+    annotations=local_annotations(destructive=False, idempotent=True)
+)
 async def git_stage(
     ctx: Context[AppContext],
     paths: list[str] | None = None,
@@ -404,7 +406,9 @@ async def git_stage(
     return json_result({"project": runtime.name, **result})
 
 
-@register
+@register(
+    annotations=local_annotations(destructive=True, idempotent=False)
+)
 async def git_commit(
     ctx: Context[AppContext],
     message: str,
@@ -441,7 +445,9 @@ async def git_commit(
     return json_result({"project": runtime.name, **result})
 
 
-@register
+@register(
+    annotations=local_annotations(destructive=True, idempotent=True)
+)
 async def git_checkout(
     ctx: Context[AppContext],
     ref: str,
