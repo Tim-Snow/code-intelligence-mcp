@@ -600,3 +600,243 @@ def test_references_in_all_projects_merges_and_tags(monkeypatch):
     assert payload["all_projects"] is True
     assert payload["count"] == 2
     assert {row["project"] for row in payload["results"]} == {"alpha", "beta"}
+
+
+# --- all_projects on the remaining navigation surface (roadmap #10) --------
+
+
+def test_trace_symbol_all_projects_merges_and_tags(monkeypatch):
+    from code_intelligence import navigation
+
+    monkeypatch.setattr(
+        navigation,
+        "trace_symbol",
+        lambda store, project, name, **kwargs: {
+            "max_depth": 1,
+            "count": 1,
+            "truncated": False,
+            "hops": [{"depth": 1, "callers": [{"symbol_name": f"caller_{project}"}]}],
+        },
+    )
+    ctx = _make_ctx(["alpha", "beta"], {})
+    payload = _payload(server.trace_symbol, "main", ctx, all_projects=True)
+    assert payload["all_projects"] is True
+    assert payload["count"] == 2
+    assert {row["project"] for row in payload["hops"]} == {"alpha", "beta"}
+    assert payload["total_available"] == 2
+
+
+def test_trace_symbol_single_project_shape_unchanged(monkeypatch):
+    from code_intelligence import navigation
+
+    monkeypatch.setattr(
+        navigation,
+        "trace_symbol",
+        lambda store, project, name, **kwargs: {
+            "max_depth": 1,
+            "count": 1,
+            "truncated": False,
+            "hops": [{"depth": 1, "callers": [{"symbol_name": "caller_alpha"}]}],
+        },
+    )
+    ctx = _make_ctx(["alpha"], {})
+    payload = _payload(server.trace_symbol, "main", ctx, project="alpha")
+    assert payload["project"] == "alpha"
+    assert "all_projects" not in payload
+    assert "project" not in payload["hops"][0]
+
+
+def test_callees_all_projects_merges_and_tags(monkeypatch):
+    from code_intelligence import navigation
+
+    monkeypatch.setattr(
+        navigation,
+        "callees",
+        lambda store, project, path, limit: [
+            {"edge_type": "call", "dst_name": f"callee_{project}", "src_line": 1}
+        ],
+    )
+    ctx = _make_ctx(["alpha", "beta"], {})
+    payload = _payload(server.callees, "module.py", ctx, all_projects=True)
+    assert payload["all_projects"] is True
+    assert payload["count"] == 2
+    assert {row["project"] for row in payload["results"]} == {"alpha", "beta"}
+    assert payload["edge_type"] == "call"
+
+
+def test_callees_single_project_passthrough_unchanged(monkeypatch):
+    from code_intelligence import navigation
+
+    monkeypatch.setattr(
+        navigation,
+        "callees",
+        lambda store, project, path, limit: [
+            {"edge_type": "call", "dst_name": "callee", "src_line": 1}
+        ],
+    )
+    ctx = _make_ctx(["alpha"], {})
+    payload = _payload(server.callees, "module.py", ctx, project="alpha")
+    assert payload["project"] == "alpha"
+    assert "all_projects" not in payload
+    assert "project" not in payload["results"][0]
+
+
+def test_references_out_all_projects_merges_and_tags(monkeypatch):
+    from code_intelligence import navigation
+
+    monkeypatch.setattr(
+        navigation,
+        "references_out",
+        lambda store, project, path, limit: [
+            {"symbol_name": f"ref_{project}", "src_line": 3}
+        ],
+    )
+    ctx = _make_ctx(["alpha", "beta"], {})
+    payload = _payload(server.references_out, "module.py", ctx, all_projects=True)
+    assert payload["all_projects"] is True
+    assert payload["count"] == 2
+    assert {row["project"] for row in payload["results"]} == {"alpha", "beta"}
+    assert payload["edge_type"] == "reference"
+
+
+def test_importees_all_projects_merges_and_tags(monkeypatch):
+    from code_intelligence import navigation
+
+    monkeypatch.setattr(
+        navigation,
+        "importees",
+        lambda store, project, path, limit: [
+            {"module_path": f"pkg.{project}", "imported_name": "x", "language": "python"}
+        ],
+    )
+    ctx = _make_ctx(["alpha", "beta"], {})
+    payload = _payload(server.importees, "module.py", ctx, all_projects=True)
+    assert payload["all_projects"] is True
+    assert payload["count"] == 2
+    assert {row["project"] for row in payload["results"]} == {"alpha", "beta"}
+
+
+def test_importers_all_projects_merges_and_tags(monkeypatch):
+    from code_intelligence import navigation
+
+    monkeypatch.setattr(
+        navigation,
+        "importers",
+        lambda store, project, target, limit: [
+            {"file_path": f"{project}/consumer.py", "import_path": "pkg.app"}
+        ],
+    )
+    ctx = _make_ctx(["alpha", "beta"], {})
+    payload = _payload(server.importers, "pkg.app", ctx, all_projects=True)
+    assert payload["all_projects"] is True
+    assert payload["count"] == 2
+    assert {row["project"] for row in payload["results"]} == {"alpha", "beta"}
+    assert payload["target"] == "pkg.app"
+
+
+def test_explain_module_all_projects_merges_per_project(monkeypatch):
+    from code_intelligence import navigation
+
+    monkeypatch.setattr(
+        navigation,
+        "explain_module",
+        lambda store, project, path, limit: {
+            "symbols": [{"symbol_name": f"sym_{project}"}],
+            "imports": [],
+            "importers": [],
+            "callees": [],
+            "truncated": False,
+        },
+    )
+    ctx = _make_ctx(["alpha", "beta"], {})
+    payload = _payload(server.explain_module, "module.py", ctx, all_projects=True)
+    assert payload["all_projects"] is True
+    assert {entry["project"] for entry in payload["modules"]} == {"alpha", "beta"}
+    assert all("symbols" in entry for entry in payload["modules"])
+
+
+def test_explain_module_single_project_shape_unchanged(monkeypatch):
+    from code_intelligence import navigation
+
+    monkeypatch.setattr(
+        navigation,
+        "explain_module",
+        lambda store, project, path, limit: {
+            "symbols": [{"symbol_name": "sym_alpha"}],
+            "imports": [],
+            "importers": [],
+            "callees": [],
+            "truncated": False,
+        },
+    )
+    ctx = _make_ctx(["alpha"], {})
+    payload = _payload(server.explain_module, "module.py", ctx, project="alpha")
+    assert payload["project"] == "alpha"
+    assert "modules" not in payload
+    assert payload["symbols"] == [{"symbol_name": "sym_alpha"}]
+
+
+def _make_symbol_store_ctx(matching: dict) -> SimpleNamespace:
+    """Ctx whose lexical stores return per-project symbol rows from ``matching``.
+
+    ``matching`` maps a project name to the row its ``fetchone`` returns
+    (None for a miss), so get_symbol aggregation can be exercised with
+    partial matches across projects.
+    """
+    projects = {}
+    for name, row in matching.items():
+        runtime = _make_runtime(name, Path("."))
+        runtime.lexical_store = SimpleNamespace(
+            fetchone=lambda _sql, _params, _row=row: _row,
+            fetchall=lambda _sql, _params: [],
+        )
+        projects[name] = runtime
+    state = AppContext(
+        projects=projects,
+        embedder=object(),
+        lock=threading.RLock(),
+        configured_projects={},
+    )
+    return SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
+
+
+def test_get_symbol_all_projects_lists_every_match():
+    # A symbol_id is only unique within its project: both projects carry the
+    # same id and both matches must be reported.
+    ctx = _make_symbol_store_ctx({
+        "alpha": {"symbol_id": "main.py::main", "symbol_name": "main", "source": "def main_alpha(): ..."},
+        "beta": {"symbol_id": "main.py::main", "symbol_name": "main", "source": "def main_beta(): ..."},
+    })
+    payload = _payload(server.get_symbol, "main.py::main", ctx, all_projects=True)
+    assert payload["all_projects"] is True
+    assert {match["project"] for match in payload["matches"]} == {"alpha", "beta"}
+
+
+def test_get_symbol_all_projects_reports_only_matching_projects():
+    ctx = _make_symbol_store_ctx({
+        "alpha": {"symbol_id": "main.py::main", "symbol_name": "main", "source": "def main_alpha(): ..."},
+        "beta": None,
+    })
+    payload = _payload(server.get_symbol, "main.py::main", ctx, all_projects=True)
+    assert payload["all_projects"] is True
+    assert len(payload["matches"]) == 1
+    assert payload["matches"][0]["project"] == "alpha"
+
+
+def test_get_symbol_all_projects_not_found_error():
+    ctx = _make_symbol_store_ctx({"alpha": None, "beta": None})
+    payload = _payload(server.get_symbol, "ghost::main", ctx, all_projects=True)
+    assert payload["error"] == "Symbol not found."
+    assert payload["symbol_id"] == "ghost::main"
+    assert payload["all_projects"] is True
+    assert "matches" not in payload
+
+
+def test_get_symbol_single_project_shape_unchanged():
+    ctx = _make_symbol_store_ctx({
+        "alpha": {"symbol_id": "main.py::main", "symbol_name": "main", "source": "def main_alpha(): ..."},
+    })
+    payload = _payload(server.get_symbol, "main.py::main", ctx, project="alpha")
+    assert "all_projects" not in payload
+    assert "project" not in payload
+    assert payload["symbol_name"] == "main"

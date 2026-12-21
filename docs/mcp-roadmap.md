@@ -8,7 +8,10 @@
 > budgeted + concurrent `affected_tests` run phase, SQL aggregation in
 > `get_doc_config` list mode, index-backed prefix pass in `find_symbol`
 > partial mode with a new `(project, normalized_symbol)` index; full suite
-> 851 passed). P3 items below remain open.
+> 851 passed). **P3 item #10 is now implemented and verified too**:
+> `all_projects` symmetrized across trace_symbol, callees, references_out,
+> importers, importees, explain_module and get_symbol (full suite 864
+> passed; 13 new aggregation tests). P3 items #11–#12 remain open.
 
 Audit of all 86 registered MCP tool handlers (src/code_intelligence/tools/),
 plus shared support internals (app, pagination, locking, dispatch), performed
@@ -122,9 +125,13 @@ directory tree) all functional; all four project indexes healthy.
 
 ### P3 — larger effort
 
-10. **Symmetrize `all_projects` across the graph/symbol surface** (effort:
+10. ✅ **Symmetrize `all_projects` across the graph/symbol surface** (effort:
     M, benefit: M). trace_symbol, callees, references_out, importers,
-    importees, explain_module, get_symbol.
+    importees and explain_module follow the callers/references_in merge
+    pattern (rows tagged with `project`; explain_module returns one summary
+    per project under `modules`); get_symbol returns every project carrying
+    the id under `matches` (ids are only unique within a project). Full suite
+    864 passed; 13 new tests in test_all_projects_and_ambiguity.py.
 11. **Test-run caching keyed on worktree hash** for run_tests /
     get_test_failures (effort: L, benefit: M). Avoids re-running full suites
     for unchanged trees; invalidate on watcher events.

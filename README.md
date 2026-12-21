@@ -233,7 +233,7 @@ The server is intended for use on a trusted local network. Keep its network expo
 | `search_todos` | Scan indexed chunk sources for `TODO`/`FIXME`/`HACK` markers (word-boundary, case-sensitive) or a custom regex `pattern`; results grouped by file and line with per-match `match_counts`; `markers` overrides the defaults, `file_path` restricts to one file, `all_projects=True` merges every loaded project. |
 | `find_symbol` | Find a symbol by name; `verbose=True` adds `symbol_id` — a readable `path:line:col` / `path:line:end` locator. |
 | `query_symbol_edges` | Find call, reference and import edges that point at a symbol name; `definitions` lists every code definition of the name with an `ambiguous` flag for same-name disambiguation by file; `file_path` restricts edges to one source file; `all_projects=True` merges every loaded project. |
-| `get_symbol` | Retrieve a symbol and its source. |
+| `get_symbol` | Retrieve a symbol and its source; `all_projects=True` lists every project carrying the id under `matches` (the id is only unique within its project). |
 | `get_file_structure` | Inspect the structure of a source file. |
 | `index_status` | Inspect project indexing status, vector/lexical count consistency, health status, watcher queue depth and indexing metrics. |
 | `reindex_project` | Queue whole-project reconciliation or a full rebuild on the background indexer (the MCP equivalent of `index_project`); optionally fire-and-forget or bounded-wait. |
@@ -263,12 +263,12 @@ Read-only navigation over the precomputed symbol-edge index (best-effort; treat 
 | --- | --- |
 | `callers` | Files and lines that call a symbol; `all_projects=True` merges every loaded project. |
 | `references_in` | Files and lines that reference a symbol; `all_projects=True` merges every loaded project. |
-| `callees` | Symbols that a given file calls. |
-| `references_out` | Symbols that a given file references. |
-| `importers` | Files whose imports point at a module (dotted paths and from-import bindings; parent-package imports not over-reported). |
-| `importees` | Modules that a given file imports. |
-| `trace_symbol` | Multi-hop caller trace: who calls a symbol, and who calls those callers, with enclosing-symbol attribution. |
-| `explain_module` | Bounded summary of a module: its symbols, imports, importers and outgoing calls. |
+| `callees` | Symbols that a given file calls; `all_projects=True` merges every loaded project. |
+| `references_out` | Symbols that a given file references; `all_projects=True` merges every loaded project. |
+| `importers` | Files whose imports point at a module (dotted paths and from-import bindings; parent-package imports not over-reported); `all_projects=True` merges every loaded project. |
+| `importees` | Modules that a given file imports; `all_projects=True` merges every loaded project. |
+| `trace_symbol` | Multi-hop caller trace: who calls a symbol, and who calls those callers, with enclosing-symbol attribution; `all_projects=True` merges every loaded project. |
+| `explain_module` | Bounded summary of a module: its symbols, imports, importers and outgoing calls; `all_projects=True` returns one summary per project under `modules`. |
 | `impact` | Transitive dependents of a symbol: what code could break if it changes. Optional `symbol_id` anchors one definition; results flag ambiguous same-name collisions. |
 | `investigate_symbol` | Bounded one-call investigation report for a symbol: definitions, call sites, transitive dependents, matching test chunks and related ADRs, with per-section truncation flags. `include_callers`, `include_impact`, `include_tests` and `include_decisions` omit sections. |
 | `review_changes` | Per-changed-symbol review digest for a changeset: for every indexed definition a changed diff line touches, its transitive dependents (impact walk) and calling files, to scope a review after an edit. Deleted and unindexed files are listed without a digest; `max_symbols` caps the digested definitions. |

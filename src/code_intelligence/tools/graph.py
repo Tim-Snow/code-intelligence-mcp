@@ -132,39 +132,64 @@ def explain_module(
     ctx: Context[AppContext],
     project: str | None = None,
     limit: int = 50,
+    all_projects: bool = False,
 ) -> str:
     """Summarize a module (source file) for quick understanding.
 
     Returns the symbols defined in ``file_path``, the modules it imports, the
     files that import it, and the symbols it calls. ``file_path`` must be
     relative to the project root. All sections are bounded by ``limit``.
+
+    When ``all_projects=True`` the summary runs against every loaded project
+    and ``modules`` lists one summary per project (each entry carries a
+    ``project`` field); a file absent from a project yields an empty summary.
     """
     state = ctx.request_context.lifespan_context
 
     relative = Path(file_path.replace("\\", "/"))
     relative_path = relative.as_posix()
 
+    modules: list[dict[str, Any]] = []
+    first_runtime: ProjectRuntime | None = None
+
     with state.lock:
         try:
-            runtime = resolve_project(state, project)
+            selected = _selected_runtimes(state, project, all_projects)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
+
+        # Validation errors carry ``project`` like every other failure; in
+        # aggregated mode the error is not tied to one runtime, so it is None.
+        error_project = None if all_projects else selected[0].name
+
         if relative.is_absolute() or ".." in relative.parts:
             return json_result({
                 "error": "File path must be relative to the project root.",
-                "project": runtime.name,
+                "project": error_project,
             })
 
     # The edge walk runs outside ``state.lock`` under ``runtime.index_lock``
     # (same convention as entry_points/dead_code): unrelated tools must not
     # stall behind the app lock.
-    with runtime.index_lock:
-        result = nav.explain_module(
-            runtime.lexical_store, runtime.name, relative_path, limit
-        )
+    for runtime in selected:
+        if first_runtime is None:
+            first_runtime = runtime
+        with runtime.index_lock:
+            result = nav.explain_module(
+                runtime.lexical_store, runtime.name, relative_path, limit
+            )
+        if all_projects:
+            modules.append({"project": runtime.name, **result})
+
+    if all_projects:
+        return json_result({
+            "all_projects": True,
+            "file_path": relative_path,
+            "modules": modules,
+        })
 
     return json_result({
-        "project": runtime.name,
+        "project": first_runtime.name,
         "file_path": relative_path,
         "symbols": result["symbols"],
         "imports": result["imports"],
@@ -604,6 +629,7 @@ def trace_symbol(
     max_depth: int = 3,
     limit: int = 50,
     offset: int = 0,
+    all_projects: bool = False,
 ) -> str:
     """Trace who calls ``symbol_name``, and who calls those callers.
 
@@ -616,41 +642,66 @@ def trace_symbol(
 
     ``hops`` is paged with ``limit``/``offset`` and the response carries
     ``count``, ``offset``, ``total_available`` and ``truncated``.
+
+    When ``all_projects=True`` the trace runs against every loaded project
+    and ``hops`` is the merged list (each hop carries a ``project`` field).
     """
     state = ctx.request_context.lifespan_context
 
     limit, offset = clamp(limit, offset)
     fetch_count = offset + limit
 
+    hops: list[dict[str, Any]] = []
+    truncated = False
+    first_runtime: ProjectRuntime | None = None
+
     with state.lock:
         try:
-            runtime = resolve_project(state, project)
+            selected = _selected_runtimes(state, project, all_projects)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
+
+        # Validation errors carry ``project`` like every other failure; in
+        # aggregated mode the error is not tied to one runtime, so it is None.
         depth_error = _walk_arguments_error(max_depth)
         if depth_error is not None:
             return json_result({
                 "error": depth_error,
-                "project": runtime.name,
+                "project": None if all_projects else selected[0].name,
             })
 
-    # Graph analysis runs outside ``state.lock``: the edge walk is
+    # Graph analysis runs outside ``state.lock``: the edge walks are
     # per-runtime work guarded by ``runtime.index_lock``; unrelated tools
     # must not stall behind the app lock.
-    with runtime.index_lock:
-        result = nav.trace_symbol(
-            runtime.lexical_store,
-            runtime.name,
-            symbol_name,
-            max_depth=max_depth,
-            limit=fetch_count,
-        )
+    for runtime in selected:
+        if first_runtime is None:
+            first_runtime = runtime
+        with runtime.index_lock:
+            result = nav.trace_symbol(
+                runtime.lexical_store,
+                runtime.name,
+                symbol_name,
+                max_depth=max_depth,
+                limit=fetch_count,
+            )
+        truncated = truncated or result["truncated"]
+        for hop in result["hops"]:
+            if all_projects:
+                hop = {**hop, "project": runtime.name}
+            hops.append(hop)
 
-    hops = result["hops"]
     page = paginate(hops, offset, limit)
-    total_available = None if result["truncated"] else len(hops)
+    total_available = None if truncated else len(hops)
+
+    if all_projects:
+        return json_result({
+            "all_projects": True,
+            "symbol_name": symbol_name,
+            **envelope(page, total_available, hops=list(page.items)),
+        })
+
     return json_result({
-        "project": runtime.name,
+        "project": first_runtime.name,
         "symbol_name": symbol_name,
         **envelope(page, total_available, hops=list(page.items)),
     })
@@ -735,6 +786,7 @@ def callees(
     project: str | None = None,
     limit: int = 50,
     offset: int = 0,
+    all_projects: bool = False,
 ) -> str:
     """List the symbols that the file ``file_path`` *calls*, in source order.
 
@@ -743,6 +795,10 @@ def callees(
 
     ``results`` is paged with ``limit``/``offset``; ``total_available`` is
     ``None`` when the fetch cap cut the edge list short.
+
+    When ``all_projects=True`` the lookup runs against every loaded project
+    and ``results`` is the merged list (each row carries a ``project``
+    field).
     """
     state = ctx.request_context.lifespan_context
 
@@ -752,30 +808,56 @@ def callees(
     relative = Path(file_path.replace("\\", "/"))
     relative_path = relative.as_posix()
 
+    rows: list[dict[str, Any]] = []
+    capped = False
+    first_runtime: ProjectRuntime | None = None
+
     with state.lock:
         try:
-            runtime = resolve_project(state, project)
+            selected = _selected_runtimes(state, project, all_projects)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
+
+        # Validation errors carry ``project`` like every other failure; in
+        # aggregated mode the error is not tied to one runtime, so it is None.
+        error_project = None if all_projects else selected[0].name
+
         if relative.is_absolute() or ".." in relative.parts:
             return json_result({
                 "error": "File path must be relative to the project root.",
-                "project": runtime.name,
+                "project": error_project,
             })
 
-    # The edge lookup runs outside ``state.lock`` under ``runtime.index_lock``
-    # (same convention as entry_points/dead_code): unrelated tools must not
-    # stall behind the app lock.
-    with runtime.index_lock:
-        rows = nav.callees(
-            runtime.lexical_store, runtime.name, relative_path, fetch_count
-        )
+    # Edge lookups run outside ``state.lock``: they are per-runtime work
+    # guarded by ``runtime.index_lock``; unrelated tools must not stall
+    # behind the app lock.
+    for runtime in selected:
+        if first_runtime is None:
+            first_runtime = runtime
+        with runtime.index_lock:
+            edge_rows = nav.callees(
+                runtime.lexical_store, runtime.name, relative_path, fetch_count
+            )
+            if len(edge_rows) >= fetch_count:
+                capped = True
+            for row in edge_rows:
+                if all_projects:
+                    row = {**row, "project": runtime.name}
+                rows.append(row)
 
     page = paginate(rows, offset, limit)
-    total_available = len(rows) if len(rows) < fetch_count else None
+    total_available = None if capped else len(rows)
+
+    if all_projects:
+        return json_result({
+            "all_projects": True,
+            "file_path": relative_path,
+            "edge_type": "call",
+            **envelope(page, total_available, results=list(page.items)),
+        })
 
     return json_result({
-        "project": runtime.name,
+        "project": first_runtime.name,
         "file_path": relative_path,
         "edge_type": "call",
         **envelope(page, total_available, results=list(page.items)),
@@ -861,6 +943,7 @@ def references_out(
     project: str | None = None,
     limit: int = 50,
     offset: int = 0,
+    all_projects: bool = False,
 ) -> str:
     """List the symbols that the file ``file_path`` *references*, in source order.
 
@@ -869,6 +952,10 @@ def references_out(
 
     ``results`` is paged with ``limit``/``offset``; ``total_available`` is
     ``None`` when the fetch cap cut the edge list short.
+
+    When ``all_projects=True`` the lookup runs against every loaded project
+    and ``results`` is the merged list (each row carries a ``project``
+    field).
     """
     state = ctx.request_context.lifespan_context
 
@@ -878,30 +965,56 @@ def references_out(
     relative = Path(file_path.replace("\\", "/"))
     relative_path = relative.as_posix()
 
+    rows: list[dict[str, Any]] = []
+    capped = False
+    first_runtime: ProjectRuntime | None = None
+
     with state.lock:
         try:
-            runtime = resolve_project(state, project)
+            selected = _selected_runtimes(state, project, all_projects)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
+
+        # Validation errors carry ``project`` like every other failure; in
+        # aggregated mode the error is not tied to one runtime, so it is None.
+        error_project = None if all_projects else selected[0].name
+
         if relative.is_absolute() or ".." in relative.parts:
             return json_result({
                 "error": "File path must be relative to the project root.",
-                "project": runtime.name,
+                "project": error_project,
             })
 
-    # The edge lookup runs outside ``state.lock`` under ``runtime.index_lock``
-    # (same convention as entry_points/dead_code): unrelated tools must not
-    # stall behind the app lock.
-    with runtime.index_lock:
-        rows = nav.references_out(
-            runtime.lexical_store, runtime.name, relative_path, fetch_count
-        )
+    # Edge lookups run outside ``state.lock``: they are per-runtime work
+    # guarded by ``runtime.index_lock``; unrelated tools must not stall
+    # behind the app lock.
+    for runtime in selected:
+        if first_runtime is None:
+            first_runtime = runtime
+        with runtime.index_lock:
+            edge_rows = nav.references_out(
+                runtime.lexical_store, runtime.name, relative_path, fetch_count
+            )
+            if len(edge_rows) >= fetch_count:
+                capped = True
+            for row in edge_rows:
+                if all_projects:
+                    row = {**row, "project": runtime.name}
+                rows.append(row)
 
     page = paginate(rows, offset, limit)
-    total_available = len(rows) if len(rows) < fetch_count else None
+    total_available = None if capped else len(rows)
+
+    if all_projects:
+        return json_result({
+            "all_projects": True,
+            "file_path": relative_path,
+            "edge_type": "reference",
+            **envelope(page, total_available, results=list(page.items)),
+        })
 
     return json_result({
-        "project": runtime.name,
+        "project": first_runtime.name,
         "file_path": relative_path,
         "edge_type": "reference",
         **envelope(page, total_available, results=list(page.items)),
@@ -915,6 +1028,7 @@ def importees(
     project: str | None = None,
     limit: int = 50,
     offset: int = 0,
+    all_projects: bool = False,
 ) -> str:
     """List the modules that the file ``file_path`` *imports*.
 
@@ -923,6 +1037,10 @@ def importees(
 
     ``results`` is paged with ``limit``/``offset``; ``total_available`` is
     ``None`` when the fetch cap cut the edge list short.
+
+    When ``all_projects=True`` the lookup runs against every loaded project
+    and ``results`` is the merged list (each row carries a ``project``
+    field).
     """
     state = ctx.request_context.lifespan_context
 
@@ -932,30 +1050,55 @@ def importees(
     relative = Path(file_path.replace("\\", "/"))
     relative_path = relative.as_posix()
 
+    rows: list[dict[str, Any]] = []
+    capped = False
+    first_runtime: ProjectRuntime | None = None
+
     with state.lock:
         try:
-            runtime = resolve_project(state, project)
+            selected = _selected_runtimes(state, project, all_projects)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
+
+        # Validation errors carry ``project`` like every other failure; in
+        # aggregated mode the error is not tied to one runtime, so it is None.
+        error_project = None if all_projects else selected[0].name
+
         if relative.is_absolute() or ".." in relative.parts:
             return json_result({
                 "error": "File path must be relative to the project root.",
-                "project": runtime.name,
+                "project": error_project,
             })
 
-    # The edge lookup runs outside ``state.lock`` under ``runtime.index_lock``
-    # (same convention as entry_points/dead_code): unrelated tools must not
-    # stall behind the app lock.
-    with runtime.index_lock:
-        rows = nav.importees(
-            runtime.lexical_store, runtime.name, relative_path, fetch_count
-        )
+    # Edge lookups run outside ``state.lock``: they are per-runtime work
+    # guarded by ``runtime.index_lock``; unrelated tools must not stall
+    # behind the app lock.
+    for runtime in selected:
+        if first_runtime is None:
+            first_runtime = runtime
+        with runtime.index_lock:
+            edge_rows = nav.importees(
+                runtime.lexical_store, runtime.name, relative_path, fetch_count
+            )
+            if len(edge_rows) >= fetch_count:
+                capped = True
+            for row in edge_rows:
+                if all_projects:
+                    row = {**row, "project": runtime.name}
+                rows.append(row)
 
     page = paginate(rows, offset, limit)
-    total_available = len(rows) if len(rows) < fetch_count else None
+    total_available = None if capped else len(rows)
+
+    if all_projects:
+        return json_result({
+            "all_projects": True,
+            "file_path": relative_path,
+            **envelope(page, total_available, results=list(page.items)),
+        })
 
     return json_result({
-        "project": runtime.name,
+        "project": first_runtime.name,
         "file_path": relative_path,
         **envelope(page, total_available, results=list(page.items)),
     })
@@ -968,6 +1111,7 @@ def importers(
     project: str | None = None,
     limit: int = 50,
     offset: int = 0,
+    all_projects: bool = False,
 ) -> str:
     """Find the files that *import* the module ``target``.
 
@@ -980,29 +1124,55 @@ def importers(
 
     ``results`` is paged with ``limit``/``offset``; ``total_available`` is
     ``None`` when the fetch cap cut the edge list short.
+
+    When ``all_projects=True`` the lookup runs against every loaded project
+    and ``results`` is the merged list (each row carries a ``project``
+    field).
     """
     state = ctx.request_context.lifespan_context
 
     limit, offset = clamp(limit, offset)
     fetch_count = offset + limit
 
+    rows: list[dict[str, Any]] = []
+    capped = False
+    first_runtime: ProjectRuntime | None = None
+
     with state.lock:
         try:
-            runtime = resolve_project(state, project)
+            selected = _selected_runtimes(state, project, all_projects)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
 
-    # The edge lookup runs outside ``state.lock`` under ``runtime.index_lock``
-    # (same convention as entry_points/dead_code): unrelated tools must not
-    # stall behind the app lock.
-    with runtime.index_lock:
-        rows = nav.importers(runtime.lexical_store, runtime.name, target, fetch_count)
+    # Edge lookups run outside ``state.lock``: they are per-runtime work
+    # guarded by ``runtime.index_lock``; unrelated tools must not stall
+    # behind the app lock.
+    for runtime in selected:
+        if first_runtime is None:
+            first_runtime = runtime
+        with runtime.index_lock:
+            edge_rows = nav.importers(
+                runtime.lexical_store, runtime.name, target, fetch_count
+            )
+            if len(edge_rows) >= fetch_count:
+                capped = True
+            for row in edge_rows:
+                if all_projects:
+                    row = {**row, "project": runtime.name}
+                rows.append(row)
 
     page = paginate(rows, offset, limit)
-    total_available = len(rows) if len(rows) < fetch_count else None
+    total_available = None if capped else len(rows)
+
+    if all_projects:
+        return json_result({
+            "all_projects": True,
+            "target": target,
+            **envelope(page, total_available, results=list(page.items)),
+        })
 
     return json_result({
-        "project": runtime.name,
+        "project": first_runtime.name,
         "target": target,
         **envelope(page, total_available, results=list(page.items)),
     })

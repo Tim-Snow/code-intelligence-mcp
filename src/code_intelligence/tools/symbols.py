@@ -17,7 +17,6 @@ from code_intelligence.app import (
     _project_error_payload,
     _selected_runtimes,
     json_result,
-    resolve_project,
 )
 from code_intelligence.pagination import clamp, envelope, paginate
 from code_intelligence.storage.lexical import normalize_identifiers
@@ -487,45 +486,70 @@ def get_symbol(
     symbol_id: str,
     ctx: Context[AppContext],
     project: str | None = None,
+    all_projects: bool = False,
 ) -> str:
     """Retrieve the complete source code for an indexed symbol ID.
 
     Obtain the ``symbol_id`` from ``find_symbol(verbose=True)`` or
     ``search_code(verbose=True)``.
+
+    When ``all_projects=True`` the lookup runs against every loaded project
+    and ``matches`` lists every project carrying the id (each entry carries a
+    ``project`` field): a ``symbol_id`` is only unique within its project, so
+    more than one project can match the same id.
     """
 
     state = ctx.request_context.lifespan_context
 
     with state.lock:
         try:
-            runtime = resolve_project(state, project)
+            selected = _selected_runtimes(state, project, all_projects)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
 
-        row = runtime.lexical_store.fetchone(
-            """
-            SELECT
-                symbol_id,
-                symbol_name,
-                qualified_name,
-                symbol_kind,
-                language,
-                file_path,
-                start_line,
-                end_line,
-                source
-            FROM code_chunks
-            WHERE project = ? AND symbol_id = ?
-            LIMIT 1
-            """,
-            (runtime.name, symbol_id),
-        )
+        matches: list[dict[str, Any]] = []
+        for runtime in selected:
+            row = runtime.lexical_store.fetchone(
+                """
+                SELECT
+                    symbol_id,
+                    symbol_name,
+                    qualified_name,
+                    symbol_kind,
+                    language,
+                    file_path,
+                    start_line,
+                    end_line,
+                    source
+                FROM code_chunks
+                WHERE project = ? AND symbol_id = ?
+                LIMIT 1
+                """,
+                (runtime.name, symbol_id),
+            )
+            if row is None:
+                continue
+            record = dict(row)
+            if all_projects:
+                record["project"] = runtime.name
+            matches.append(record)
 
-    if row is None:
-        return json_result({
+    if not matches:
+        payload: dict[str, Any] = {
             "error": "Symbol not found.",
             "symbol_id": symbol_id,
-            "project": runtime.name,
+        }
+        if all_projects:
+            payload["all_projects"] = True
+        else:
+            payload["project"] = selected[0].name
+        return json_result(payload)
+
+    if all_projects:
+        return json_result({
+            "all_projects": True,
+            "symbol_id": symbol_id,
+            "matches": matches,
         })
 
-    return json_result(dict(row))
+    return json_result(matches[0])
