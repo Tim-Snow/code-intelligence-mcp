@@ -11,6 +11,7 @@ from mcp.server.mcpserver import Context
 from code_intelligence import change_review
 from code_intelligence import execution as execops
 from code_intelligence import navigation as nav
+from code_intelligence import test_scaffold
 from code_intelligence.app import (
     AppContext,
     _project_error_payload,
@@ -391,6 +392,47 @@ async def affected_tests(
         report["run_budget_s"] = budget
         report["all_tests_passed"] = (
             all(entry["success"] for entry in runs) if runs else None
+        )
+
+    return json_result({"project": runtime.name, **report})
+
+
+@register
+def generate_test_scaffold(
+    symbol_name: str,
+    ctx: Context[AppContext],
+    project: str | None = None,
+) -> str:
+    """Synthesize a test scaffold for ``symbol_name`` using project conventions.
+
+    Resolves the symbol's indexed definitions, lists the test files that
+    already reference it, learns the test conventions from up to three
+    readable test files of the same project (framework, class-vs-function
+    style, directory and naming pattern) and returns a ready-to-edit scaffold
+    for the nearest uncovered test file. The report carries the target
+    ``target_path``, a ``mode`` (``extend`` when a test file for the module
+    already exists, ``create`` otherwise), the scaffold ``text`` and any
+    ``notes`` (unreadable samples, ambiguous same-name definitions). Python
+    scaffolds follow the learned pytest/unittest style; go, rust,
+    typescript/tsx, java and kotlin get a language-appropriate skeleton.
+    Read-only: nothing is written; pair with ``write_file`` to place it.
+    """
+    state = ctx.request_context.lifespan_context
+
+    try:
+        runtime = resolve_project(state, project)
+    except ValueError as exc:
+        return json_result(_project_error_payload(exc))
+
+    # Store reads and the sample-file reads run outside ``state.lock`` so
+    # other tools do not stall behind the app lock; ``runtime.index_lock``
+    # guards store consistency against this project's indexing.
+    with runtime.index_lock:
+        report = test_scaffold.scaffold_for_symbol(
+            runtime.lexical_store,
+            runtime.name,
+            runtime.root,
+            symbol_name,
         )
 
     return json_result({"project": runtime.name, **report})

@@ -173,6 +173,7 @@ from code_intelligence.tools.reports import (  # noqa: F401
     investigate_symbol,
     review_changes,
     affected_tests,
+    generate_test_scaffold,
 )
 
 from code_intelligence.tools.memory import (  # noqa: F401
