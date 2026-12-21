@@ -247,6 +247,7 @@ Search the project's documentation and configuration content — README files, M
 | `get_config` | Read the project's live configuration entry from `config/projects.yaml` (path, index path, enabled state, …). |
 | `get_doc_config` | List the project's indexed YAML/JSON configuration files, or read one by path or key. |
 | `search_adrs` | Search indexed Architecture Decision Records (ADRs); `verbose=True` adds `symbol_id`. |
+| `lint_adr` | Validate a Markdown file against the MADR template without indexing it; reports missing/empty sections and unrecognized `Status` values. |
 | `explain_architecture` | Documentation-driven architecture overview: doc-kind stats, README section index, one row per ADR record and per guide (`max_items` caps listings). |
 | `find_related_decisions` | Hybrid-search ADRs for a topic/component; groups hits per record with MADR `status` extraction and top non-ADR `related_docs`; `verbose=True` adds `symbol_id`. |
 | `list_docs` | List indexed documentation and configuration files, optionally by kind. |
@@ -561,8 +562,6 @@ The actual source tree may contain additional modules.
 - **Per-file index wait** — block until a written file is indexed (currently only
   `reindex_project` waits at whole-project granularity; single writes can report
   `reindexed: false` and leave timing to the watcher).
-- **ADR lint** — validate a record against the MADR template (`docs/adr/template.md`)
-  and report missing sections before indexing.
 - **Agent memory** — a small task/decision scratchpad per project (facts and progress
   notes) so multi-session work can resume state without a separate harness store.
 

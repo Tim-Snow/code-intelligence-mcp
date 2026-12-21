@@ -9,6 +9,7 @@ from typing import Any
 
 from mcp.server.mcpserver import Context
 
+from code_intelligence import filesystem_tools as fstools
 from code_intelligence.app import (
     AppContext,
     ProjectRuntime,
@@ -16,7 +17,12 @@ from code_intelligence.app import (
     json_result,
     resolve_project,
 )
-from code_intelligence.chunking.docs import DOC_CHUNK_KINDS
+from code_intelligence.chunking.docs import (
+    DOC_CHUNK_KINDS,
+    is_adr_document,
+    lint_adr as lint_adr_record,
+)
+from code_intelligence.discovery import DOC_LANGUAGES
 from code_intelligence.pagination import clamp, envelope, paginate
 from code_intelligence.tools._shared import register
 
@@ -85,6 +91,65 @@ def search_adrs(
         "query": query,
         "project": runtime.name,
         **envelope(page, total_available, results=list(page.items)),
+    })
+
+
+@register
+def lint_adr(
+    file_path: str,
+    ctx: Context[AppContext],
+    project: str | None = None,
+) -> str:
+    """Validate a Markdown file against the MADR ADR template.
+
+    Reports template compliance without indexing the file: ``issues`` flags
+    a missing title heading, missing required sections (Status, Context,
+    Decision, Consequences), empty required sections and unrecognized Status
+    values; ``valid`` is true when ``issues`` is empty. ``is_adr`` reports
+    whether the indexer would classify the file with the ``adr`` chunk kind
+    (path- or content-based detection). Markdown (``.md``/``.mdx``) files
+    only; paths are resolved inside the project root.
+    """
+
+    state = ctx.request_context.lifespan_context
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+
+    try:
+        resolved = fstools.resolve_within_root(runtime.root, file_path)
+        relative_path = resolved.relative_to(runtime.root.resolve()).as_posix()
+    except fstools.FilesystemError as exc:
+        return json_result({"error": str(exc), "project": runtime.name})
+
+    if not resolved.is_file():
+        return json_result(
+            {"error": f"Not a file: {relative_path}", "project": runtime.name}
+        )
+
+    language = DOC_LANGUAGES.get(resolved.suffix.lower())
+    if language not in ("markdown", "mdx"):
+        return json_result({
+            "error": "Only Markdown ADR records (.md or .mdx) can be linted.",
+            "project": runtime.name,
+        })
+
+    text = resolved.read_bytes().decode("utf-8", errors="replace")
+    result = lint_adr_record(text)
+
+    return json_result({
+        "project": runtime.name,
+        "file_path": relative_path,
+        "is_adr": is_adr_document(relative_path, language, text),
+        "valid": result["valid"],
+        "title": result["title"],
+        "status": result["status"],
+        "missing_sections": result["missing_sections"],
+        "empty_sections": result["empty_sections"],
+        "issues": result["issues"],
     })
 
 

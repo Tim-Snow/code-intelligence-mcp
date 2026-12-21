@@ -1,15 +1,18 @@
 
 import hashlib
+import logging
 from contextlib import nullcontext
 from pathlib import Path
 
 from code_intelligence.chunking.ast import extract_chunks
-from code_intelligence.chunking.docs import extract_doc_chunks
+from code_intelligence.chunking.docs import extract_doc_chunks, lint_adr_document
 from code_intelligence.chunking.edges import extract_edges
 from code_intelligence.discovery import DOC_LANGUAGE_SET
 from code_intelligence.embedding import OllamaEmbedder
 from code_intelligence.storage.lexical import LexicalStore
 from code_intelligence.storage.qdrant import CodeVectorStore
+
+logger = logging.getLogger("code-intelligence")
 
 
 def index_file(
@@ -36,6 +39,15 @@ def index_file(
             project=project,
         )
         edges, imports = [], []
+
+        # Lint ADR records before the store writes so a record missing
+        # MADR sections is reported while indexing, not after the fact.
+        text = source.decode("utf-8", errors="replace")
+        issues = lint_adr_document(relative_path, language, text)
+        if issues:
+            logger.warning(
+                "adr_lint file=%s issues=%s", relative_path, "; ".join(issues)
+            )
     else:
         chunks = extract_chunks(
             path=file_path,

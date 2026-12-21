@@ -35,6 +35,14 @@ _ADR_SECTION_NAMES = frozenset({
 
 _ADR_TITLE_RE = re.compile(r"architecture decision|\badrs?\b", re.IGNORECASE)
 
+# MADR sections a record must have to follow docs/adr/template.md;
+# Alternatives ("Considered Options") is optional.
+ADR_REQUIRED_SECTIONS = ("status", "context", "decision", "consequences")
+
+# Recognized Status values, matched case-insensitively by prefix so
+# "Superseded by ADR-NNNN" is accepted.
+ADR_STATUS_VALUES = ("proposed", "accepted", "rejected", "superseded")
+
 # File names that map directly to a chunk kind regardless of content.
 _KNOWN_KINDS = {
     "readme.md": "readme",
@@ -94,6 +102,101 @@ def looks_like_adr(text: str) -> bool:
         1 for heading in headings if heading.lower() in _ADR_SECTION_NAMES
     )
     return standard_sections >= 2
+
+
+def is_adr_document(relative_path: str, language: str, text: str) -> bool:
+    """True when the indexer classifies this document with the ``adr`` kind.
+
+    Single source of truth for the ADR gate shared by ``extract_doc_chunks``,
+    the pre-index lint and the ``lint_adr`` tool.
+    """
+    kind = kind_for_file(relative_path, language)
+    if kind == "adr":
+        return True
+    return kind == "note" and language in ("markdown", "mdx") and looks_like_adr(text)
+
+
+def lint_adr(text: str) -> dict:
+    """Validate Markdown text against the MADR template structure.
+
+    Checks the record title (first H1 heading), the required sections
+    (Status, Context, Decision, Consequences), that they are not empty, and
+    that the Status value is one of the template's choices (inline
+    ``Status: value`` headings are recognized). Returns ``title``,
+    ``status``, ``missing_sections``, ``empty_sections``, ``issues`` and
+    ``valid``; ``issues`` is empty for a compliant record.
+    """
+    sections: dict[str, list[str]] = {}
+    title = None
+    current = None
+    current_lines: list[str] = []
+
+    def flush() -> None:
+        nonlocal current, current_lines
+        if current is not None:
+            sections.setdefault(current, []).extend(current_lines)
+        current = None
+        current_lines = []
+
+    for line in text.splitlines():
+        match = _HEADING_RE.match(line)
+        if match:
+            flush()
+            heading = match.group(2).strip()
+            if title is None and len(match.group(1)) == 1:
+                title = heading
+            name_part, _, inline_value = heading.partition(":")
+            normalized = name_part.lower().strip()
+            if normalized in _ADR_SECTION_NAMES:
+                current = normalized
+                if inline_value.strip():
+                    current_lines = [inline_value.strip()]
+            continue
+        if current is not None:
+            current_lines.append(line)
+    flush()
+
+    issues: list[str] = []
+    if title is None:
+        issues.append("missing title heading")
+
+    missing = [name for name in ADR_REQUIRED_SECTIONS if name not in sections]
+    empty = [
+        name for name in ADR_REQUIRED_SECTIONS
+        if name in sections and not any(line.strip() for line in sections[name])
+    ]
+    issues.extend(f"missing required section: {name}" for name in missing)
+    issues.extend(f"empty section: {name}" for name in empty)
+
+    status = None
+    if "status" in sections:
+        status = next((line.strip() for line in sections["status"] if line.strip()), None)
+        if status and not status.lower().startswith(ADR_STATUS_VALUES):
+            issues.append(
+                f"unrecognized Status value {status!r} "
+                "(expected Proposed, Accepted, Rejected or Superseded by ADR-NNNN)"
+            )
+
+    return {
+        "title": title,
+        "status": status,
+        "missing_sections": missing,
+        "empty_sections": empty,
+        "issues": issues,
+        "valid": not issues,
+    }
+
+
+def lint_adr_document(relative_path: str, language: str, text: str) -> list[str]:
+    """MADR lint issues for documents the indexer classifies as ADRs.
+
+    Returns an empty list when the file is not indexed with the ``adr``
+    chunk kind or is a compliant record; the issues are otherwise the
+    :func:`lint_adr` report for that document.
+    """
+    if not is_adr_document(relative_path, language, text):
+        return []
+    return lint_adr(text)["issues"]
 
 
 def _stable_symbol_id(file_path: str, start_line: int, end_line: int) -> str:
@@ -364,7 +467,7 @@ def extract_doc_chunks(
 
     text = source.decode("utf-8", errors="replace")
     kind = kind_for_file(relative_path, language)
-    if kind == "note" and language in ("markdown", "mdx") and looks_like_adr(text):
+    if is_adr_document(relative_path, language, text):
         kind = "adr"
 
     if language in ("markdown", "mdx"):

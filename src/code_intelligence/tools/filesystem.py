@@ -14,12 +14,25 @@ from code_intelligence.app import (
     json_result,
     resolve_project,
 )
+from code_intelligence.chunking.docs import lint_adr_document
 from code_intelligence.discovery import discover_file
 from code_intelligence.dispatch import _filesystem_call, _filesystem_call_paged
 from code_intelligence.indexing import index_file, remove_file
 from code_intelligence.locking import IndexBusy, project_lock
 from code_intelligence.pagination import clamp, envelope, paginate
 from code_intelligence.tools._shared import register
+
+
+def _adr_lint_warnings(source) -> list:
+    """MADR template issues for a freshly written ADR document.
+
+    ``source`` is the ``discover_file`` result for the written file. Empty
+    when the file is not indexable or not classified as an ADR.
+    """
+    if source is None or source.language not in ("markdown", "mdx"):
+        return []
+    text = source.path.read_bytes().decode("utf-8", errors="replace")
+    return lint_adr_document(source.relative_path, source.language, text)
 
 
 @register
@@ -391,7 +404,9 @@ async def append_file(
     with one, so the appended text starts on its own line. After a successful
     append the file is reindexed through the shared indexing pipeline when it
     is indexable; ``reindexed`` reports whether that happened and
-    ``index_note`` explains when a whole-project writer deferred it.
+    ``index_note`` explains when a whole-project writer deferred it. When the
+    written file is an indexed ADR record, ``adr_warnings`` lists MADR
+    template issues (missing or empty sections, unrecognized Status).
     """
 
     state = ctx.request_context.lifespan_context
@@ -449,6 +464,9 @@ async def append_file(
         payload["chunks"] = chunks
     if index_note:
         payload["index_note"] = index_note
+    adr_warnings = _adr_lint_warnings(source)
+    if adr_warnings:
+        payload["adr_warnings"] = adr_warnings
     return json_result(payload)
 
 
@@ -467,7 +485,9 @@ async def write_file(
     an empty ``content`` truncates the file. After a successful write the
     file is reindexed through the shared indexing pipeline when it is
     indexable; ``reindexed`` reports whether that happened and ``index_note``
-    explains when a whole-project writer deferred it.
+    explains when a whole-project writer deferred it. When the written file
+    is an indexed ADR record, ``adr_warnings`` lists MADR template issues
+    (missing or empty sections, unrecognized Status).
     """
 
     state = ctx.request_context.lifespan_context
@@ -525,6 +545,9 @@ async def write_file(
         payload["chunks"] = chunks
     if index_note:
         payload["index_note"] = index_note
+    adr_warnings = _adr_lint_warnings(source)
+    if adr_warnings:
+        payload["adr_warnings"] = adr_warnings
     return json_result(payload)
 
 

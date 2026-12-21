@@ -327,7 +327,7 @@ After a successful write, the handler reindexes the file through the shared `ind
 
 ## MCP tool results
 
-Every MCP tool handler lives in `code_intelligence/tools/` (one module per domain: search, docs, adr, symbols, filesystem, git, database, diagnostics, graph, flow, reports) and is annotated `-> str`, returning a JSON string built by `json_result`. All 74 tools are registered as **unstructured** tools: `@mcp.tool(structured_output=False)`.
+Every MCP tool handler lives in `code_intelligence/tools/` (one module per domain: search, docs, adr, symbols, filesystem, git, database, diagnostics, graph, flow, reports) and is annotated `-> str`, returning a JSON string built by `json_result`. All 75 tools are registered as **unstructured** tools: `@mcp.tool(structured_output=False)`.
 
 This is deliberate, and it removes a redundant double copy on the wire. The `mcp` SDK's `func_metadata` auto-detects structured output from the `-> str` return annotation: it synthesises a `{"result": str}` output model, so `convert_result` would validate the string against that model and emit it in *both* `content` (a `TextContent` holding the JSON string) and `structuredContent` (the same string nested under `result`) — plus an `outputSchema` that only ever wrapped a string. Passing `structured_output=False` makes `func_metadata` return a `FuncMetadata` with no `output_model`/`output_schema`, so `convert_result` returns `CallToolResult(content=...)` only — no `structuredContent` key and no advertised `outputSchema`. The JSON payload clients read in `content` is unchanged; only the redundant structured echo and the meaningless output schema are dropped.
 
