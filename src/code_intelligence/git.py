@@ -403,6 +403,52 @@ def blame(
     }
 
 
+def show(
+    root: Path,
+    *,
+    file_path: str,
+    revision: str = "HEAD",
+    start_line: int | None = None,
+    end_line: int | None = None,
+    max_chars: int = MAX_DIFF_CHARS,
+    timeout: int = DEFAULT_TIMEOUT,
+) -> dict:
+    """Content of a file at a revision, bounded to ``max_chars`` characters.
+
+    Optional ``start_line``/``end_line`` (provided together) restrict the
+    returned range. Binary blobs are reported with ``binary: true`` and no
+    content; ``truncated`` is true when the cap cut the output short.
+    """
+    path = validate_relative_path(file_path)
+    revision = validate_ref(root, revision, timeout=timeout)
+    if (start_line is None) != (end_line is None):
+        raise GitError("start_line and end_line must be provided together.")
+    if start_line is not None:
+        if start_line < 1 or end_line < start_line:
+            raise GitError("Invalid line range: require 1 <= start_line <= end_line.")
+    output = _git(root, ["show", f"{revision}:{path}"], timeout=timeout)
+    binary = "\x00" in output
+    lines = output.splitlines(keepends=True)
+    total_lines = len(lines)
+    if start_line is not None:
+        lines = lines[start_line - 1 : end_line]
+    text = "".join(lines)
+    max_chars = max(1, int(max_chars))
+    truncated = len(text) > max_chars
+    if truncated:
+        text = text[:max_chars]
+    return {
+        "path": path,
+        "revision": revision,
+        "binary": binary,
+        "total_lines": total_lines,
+        "start_line": start_line,
+        "end_line": end_line,
+        "content": "" if binary else text,
+        "truncated": truncated,
+    }
+
+
 def changed_files(
     root: Path,
     *,

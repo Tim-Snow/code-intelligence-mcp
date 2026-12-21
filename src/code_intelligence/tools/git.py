@@ -218,6 +218,53 @@ async def git_blame(
 
 
 @register
+async def git_show(
+    ctx: Context[AppContext],
+    file_path: str,
+    revision: str = "HEAD",
+    start_line: int | None = None,
+    end_line: int | None = None,
+    max_chars: int = gitops.MAX_DIFF_CHARS,
+    project: str | None = None,
+) -> str:
+    """Read the content of a file at a git revision.
+
+    ``file_path`` is relative to the project root; ``revision`` defaults to
+    HEAD and must be a valid commit ref. Optional ``start_line``/``end_line``
+    (provided together) restrict the returned range. The text is bounded to
+    ``max_chars`` characters; ``truncated`` is true when the cap cuts the
+    output short. Binary blobs are reported with ``binary: true`` and no
+    content.
+    """
+
+    state = ctx.request_context.lifespan_context
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        name = runtime.name
+        root = runtime.root
+
+    try:
+        result = await asyncio.to_thread(
+            gitops.show,
+            root,
+            file_path=file_path,
+            revision=revision,
+            start_line=start_line,
+            end_line=end_line,
+            max_chars=max_chars,
+            timeout=state.git_timeout,
+        )
+    except GitError as exc:
+        return json_result({"error": str(exc), "project": name})
+
+    return json_result({"project": name, **result})
+
+
+@register
 async def git_changed_files(
     ctx: Context[AppContext],
     base: str,

@@ -233,6 +233,56 @@ def test_blame_missing_file(repo):
         gitops.blame(repo, file_path="nope.py")
 
 
+def test_show_content_at_revision(repo):
+    result = gitops.show(repo, file_path="a.py", revision="HEAD~2")
+    assert result["content"] == "def one():\n    return 1\n"
+    assert result["total_lines"] == 2
+    assert result["binary"] is False
+    assert result["truncated"] is False
+    # HEAD carries the changed line; the worktree modification is not read.
+    head = gitops.show(repo, file_path="a.py")
+    assert "return 2" in head["content"]
+    assert "return 99" not in head["content"]
+
+
+def test_show_line_range(repo):
+    result = gitops.show(repo, file_path="a.py", start_line=2, end_line=2)
+    assert result["content"] == "    return 2\n"
+    assert result["total_lines"] == 2
+    assert result["start_line"] == 2
+    assert result["end_line"] == 2
+
+
+def test_show_range_must_be_paired(repo):
+    with pytest.raises(GitError, match="start_line and end_line"):
+        gitops.show(repo, file_path="a.py", start_line=1)
+    with pytest.raises(GitError, match="1 <= start_line"):
+        gitops.show(repo, file_path="a.py", start_line=2, end_line=1)
+
+
+def test_show_truncation(repo):
+    capped = gitops.show(repo, file_path="b.py", revision="HEAD~1", max_chars=40)
+    assert capped["truncated"] is True
+    assert len(capped["content"]) == 40
+
+
+def test_show_binary_blob(repo):
+    (repo / "blob.bin").write_bytes(b"\x00\x01binary\x00")
+    _run(repo, "add", "blob.bin")
+    _run(repo, "commit", "-q", "-m", "add blob")
+    result = gitops.show(repo, file_path="blob.bin")
+    assert result["binary"] is True
+    assert result["content"] == ""
+    assert result["total_lines"] == 1
+
+
+def test_show_missing_file_or_ref(repo):
+    with pytest.raises(GitError):
+        gitops.show(repo, file_path="nope.py")
+    with pytest.raises(GitError, match="Unknown git revision"):
+        gitops.show(repo, file_path="a.py", revision="does-not-exist")
+
+
 def test_changed_files_worktree(repo):
     result = gitops.changed_files(repo, base="HEAD")
     codes = {f["path"]: f["status"] for f in result["files"]}

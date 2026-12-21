@@ -292,6 +292,7 @@ Inspection of the project's git repository (requires git on `PATH` and a reposit
 | `git_diff` | Unified diff of the worktree or index, or between two revisions. Bounded to `max_chars` (default 50000) with a `truncated` flag. |
 | `git_log` | Recent commits with author and date; optionally scoped to a file. |
 | `git_blame` | Per-line commit attribution for a file, collapsed into runs. |
+| `git_show` | File content at a revision (optional line range), bounded to `max_chars` with a `truncated` flag; binary blobs are reported without content. |
 | `git_changed_files` | Files changed between two revisions, or a revision and the worktree (rename-aware). |
 | `git_commit_summary` | One commit: subject, body, author, date and file-level change statistics. |
 | `git_branch_context` | Current branch, upstream and ahead/behind, all branches, recent commits. |

@@ -107,6 +107,7 @@ from code_intelligence.tools.git import (  # noqa: F401
     git_diff,
     git_log,
     git_blame,
+    git_show,
     git_changed_files,
     git_commit_summary,
     git_branch_context,

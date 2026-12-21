@@ -99,7 +99,7 @@ the dispatch/locking layer, the hybrid retriever, the lexical store and the watc
 |---|------|-------|--------|---------|
 | 8 | ✅ Unify argument validation (`max_depth`, `edge_type`) across handlers | `tools/graph.py` | XS | Consistent errors |
 | 9 | ✅ Short-window embedding cache for identical queries | `retrieval/hybrid.py` | S | Lower Ollama load for repeated agent queries |
-| 10 | `git_show` tool | `git.py`, `tools/git.py` | S | Complete the git read set |
+| 10 | ✅ `git_show` tool | `git.py`, `tools/git.py` | S | Complete the git read set |
 
 ### P3 — Polish
 
