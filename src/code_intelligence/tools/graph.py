@@ -1,12 +1,14 @@
 """graph MCP tool handlers."""
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
 from mcp.server.mcpserver import Context
 
 from code_intelligence import navigation as nav
+from code_intelligence import traceback_nav as tnav
 from code_intelligence.app import (
     AppContext,
     ProjectRuntime,
@@ -15,6 +17,8 @@ from code_intelligence.app import (
     json_result,
     resolve_project,
 )
+from code_intelligence import execution as execops
+from code_intelligence.execution import ExecutionError
 from code_intelligence.pagination import clamp, envelope, paginate
 from code_intelligence.tools._shared import register
 @register
@@ -766,6 +770,106 @@ def importers(
     return json_result({
         "project": runtime.name,
         "target": target,
+        **envelope(page, total_available, results=list(page.items)),
+    })
+
+
+@register
+async def navigate_traceback(
+    ctx: Context[AppContext],
+    traceback: str | None = None,
+    test_file: str | None = None,
+    project: str | None = None,
+    max_depth: int = 2,
+    limit: int = 20,
+    offset: int = 0,
+) -> str:
+    """Map exception traceback frames onto indexed symbols and their callers.
+
+    Provide ``traceback`` (Python traceback text, interpreter- or
+    pytest-formatted) to navigate one trace: each frame's file and line are
+    resolved onto the smallest indexed code definition containing the line
+    (with ``symbol_id`` for :func:`get_symbol`), every resolved symbol gets
+    a bounded static caller trace (``callers``) and ``call_chain`` lists the
+    resolved symbols in traceback order. Frame paths inside the project root
+    are relativised to match the index.
+
+    Alternatively provide ``test_file`` (relative to the project root) to
+    chain with :func:`get_test_failures`: the tests are run, the traceback
+    text of each failing test (up to 10) is parsed and navigated, and
+    ``results`` carries one entry per failure (``test`` plus the navigation
+    fields); ``total_available`` is the exact failure count. ``max_depth``
+    bounds the caller-trace hops (1-10); ``results`` is paged with
+    ``limit``/``offset``.
+    """
+    state = ctx.request_context.lifespan_context
+
+    if not traceback and not test_file:
+        return json_result({
+            "error": "Provide traceback text or test_file to run the tests and navigate their failures.",
+        })
+
+    limit, offset = clamp(limit, offset)
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+
+    tests: list[str | None] = []
+    texts: list[str] = []
+    total_available: int | None = None
+
+    if traceback:
+        tests = [None]
+        texts = [traceback]
+        total_available = 1
+
+    if test_file:
+        relative = Path(test_file.replace("\\", "/"))
+        if relative.is_absolute() or ".." in relative.parts:
+            return json_result({
+                "error": "File path must be relative to the project root.",
+                "project": runtime.name,
+            })
+        try:
+            run = await asyncio.to_thread(
+                execops.get_test_failures,
+                runtime.root,
+                file_path=relative.as_posix(),
+                timeout=state.execution_timeout,
+            )
+        except ExecutionError as exc:
+            return json_result({"error": str(exc), "project": runtime.name})
+
+        failures = run["failures"][:tnav.MAX_FAILURES_TO_NAVIGATE]
+        total_available = run["failure_count"]
+        tests.extend(failure.get("test") for failure in failures)
+        texts.extend(failure.get("details") or failure.get("message") or "" for failure in failures)
+
+    entries: list[dict[str, Any]] = []
+    with state.lock:
+        for test_name, text in zip(tests, texts):
+            result = tnav.navigate(
+                runtime.lexical_store,
+                runtime.name,
+                text,
+                root=runtime.root,
+                max_depth=max_depth,
+                limit=limit,
+            )
+            entry = {"test": test_name, **result}
+            if not result["frames"]:
+                entry["error"] = (
+                    "No traceback frames parsed from the text; the failure "
+                    "output carries no recognized frame lines."
+                )
+            entries.append(entry)
+
+    page = paginate(entries, offset, limit)
+    return json_result({
+        "project": runtime.name,
         **envelope(page, total_available, results=list(page.items)),
     })
 

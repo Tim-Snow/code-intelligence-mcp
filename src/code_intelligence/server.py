@@ -156,6 +156,7 @@ from code_intelligence.tools.graph import (  # noqa: F401
     references_out,
     importees,
     importers,
+    navigate_traceback,
 )
 
 from code_intelligence.tools.flow import (  # noqa: F401

@@ -577,6 +577,126 @@ def test_graph_summary_rejects_invalid_edge_type(monkeypatch):
     assert called["nav"] is False
 
 
+# ---------------------------------------------------------------------------
+# navigate_traceback (stack-trace navigation)
+# ---------------------------------------------------------------------------
+
+
+def _navigation_result(frames=None, call_chain=None):
+    return {
+        "exception": "ValueError: bad input",
+        "frame_count": len(frames or []),
+        "truncated": False,
+        "frames": frames or [],
+        "call_chain": call_chain or [],
+    }
+
+
+def _traceback_ctx() -> SimpleNamespace:
+    """Fake ctx with a lexical store stub; navigation is monkeypatched."""
+    lexical_store = SimpleNamespace(
+        fetchall=lambda _sql, _params: [],
+        fetchone=lambda _sql, _params: None,
+    )
+    runtime = SimpleNamespace(
+        name="proj",
+        index_lock=threading.RLock(),
+        root="/repo/proj",
+        retriever=SimpleNamespace(search=lambda **_: []),
+        lexical_store=lexical_store,
+    )
+    state = AppContext(
+        projects={"proj": runtime},
+        embedder=object(),
+        lock=threading.RLock(),
+        configured_projects={},
+    )
+    return SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
+
+
+def test_navigate_traceback_requires_input():
+    payload = asyncio.run(
+        server.navigate_traceback(_traceback_ctx())
+    )
+    assert "error" in json.loads(payload)
+
+
+def test_navigate_traceback_single_trace_envelope(monkeypatch):
+    from code_intelligence.tools import graph as graph_tools
+
+    frames = [{"file": "a.py", "line": 3, "function": "main"}]
+    monkeypatch.setattr(
+        graph_tools.tnav,
+        "navigate",
+        lambda *a, **k: _navigation_result(frames, ["main"]),
+    )
+    payload = asyncio.run(
+        server.navigate_traceback(_traceback_ctx(), traceback="Traceback:\n  ...")
+    )
+    data = json.loads(payload)
+    _assert_envelope_fields(data)
+    assert data["count"] == 1
+    assert data["total_available"] == 1
+    assert data["results"][0]["test"] is None
+    assert data["results"][0]["call_chain"] == ["main"]
+
+
+def test_navigate_traceback_chains_test_failures(monkeypatch):
+    from code_intelligence.tools import graph as graph_tools
+
+    run = {
+        "failure_count": 2,
+        "failures": [
+            {"test": "test_a", "details": "tb A"},
+            {"test": "test_b", "details": "tb B"},
+        ],
+    }
+    monkeypatch.setattr(
+        graph_tools.execops, "get_test_failures", lambda *a, **k: run
+    )
+    seen_texts: list[str] = []
+
+    def fake_navigate(store, project, text, **kwargs):
+        seen_texts.append(text)
+        return _navigation_result([{"file": "a.py", "line": 1}], ["main"])
+
+    monkeypatch.setattr(graph_tools.tnav, "navigate", fake_navigate)
+
+    payload = asyncio.run(
+        server.navigate_traceback(_traceback_ctx(), test_file="tests/test_a.py")
+    )
+    data = json.loads(payload)
+    _assert_envelope_fields(data)
+    assert data["count"] == 2
+    # Exact pre-cap failure count is the total, not the navigated length.
+    assert data["total_available"] == 2
+    assert [entry["test"] for entry in data["results"]] == ["test_a", "test_b"]
+    assert seen_texts == ["tb A", "tb B"]
+
+
+def test_navigate_traceback_rejects_absolute_test_file():
+    payload = asyncio.run(
+        server.navigate_traceback(_traceback_ctx(), test_file="/etc/passwd")
+    )
+    assert "relative to the project root" in json.loads(payload)["error"]
+
+
+def test_navigate_traceback_flags_failure_without_frames(monkeypatch):
+    from code_intelligence.tools import graph as graph_tools
+
+    run = {"failure_count": 1, "failures": [{"test": "test_a", "details": "no frames"}]}
+    monkeypatch.setattr(graph_tools.execops, "get_test_failures", lambda *a, **k: run)
+    monkeypatch.setattr(
+        graph_tools.tnav, "navigate", lambda *a, **k: _navigation_result([], [])
+    )
+    payload = asyncio.run(
+        server.navigate_traceback(_traceback_ctx(), test_file="tests/test_a.py")
+    )
+    entry = json.loads(payload)["results"][0]
+    assert "error" in entry
+    assert entry["frame_count"] == 0
+
+
 def test_data_flow_envelope(tmp_path, monkeypatch):
     (tmp_path / "a.py").write_text("def main(x):\n    return x\n")
     row = {
@@ -992,6 +1112,7 @@ def test_every_tool_module_is_registered_on_the_shared_server():
         "hotspots",
         "call_cycles", "impact", "trace_symbol", "callers", "callees",
         "references_in", "references_out", "importees", "importers",
+        "navigate_traceback",
         # flow
         "data_flow", "dataflow_trace",
         # reports

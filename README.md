@@ -273,6 +273,7 @@ Read-only navigation over the precomputed symbol-edge index (best-effort; treat 
 | `hotspots` | Most-referenced symbols by incoming call and reference edges. |
 | `call_cycles` | Groups of symbols that call each other (mutual recursion). |
 | `graph_summary` | Bounded call/reference subgraph around a symbol, in both directions: the reached symbols and the edges between them. `edge_type` restricts the walk to `call` or `reference` edges; `edge_limit` caps the returned edge count during the walk. |
+| `navigate_traceback` | Map an exception traceback (frames + line numbers) onto indexed symbols: each frame resolves to its smallest enclosing definition (with `symbol_id`), every resolved symbol gets a bounded static caller trace and a `call_chain`. Pass `test_file` to chain with `get_test_failures` and navigate each failing test's traceback. |
 | `data_flow` | Parameter and local-variable data flow inside one function: where each is used, passed as a call argument or returned. |
 | `dataflow_trace` | Trace a parameter or local variable forward through call boundaries: where it is passed as an argument, how it maps onto the callee's parameter (keyword, then position), and where it is used or returned inside the callee. Plain copies (`b = a`) are followed as aliases and names not defined in a function body are traced as best-effort dynamic-scope reads. |
 
@@ -557,10 +558,6 @@ The actual source tree may contain additional modules.
 
 ### Tooling (agent workflow gaps found in the MCP tool audit)
 
-- **Change-impact review** — a per-changed-symbol digest combining `git_changed_files`
-  with `impact`/`callers` for the modified definitions, to scope a review after an edit.
-- **Stack-trace navigation** — map an exception traceback (frames + line numbers) onto
-  indexed symbols and their call chains, chaining with `run_tests`/`get_test_failures`.
 - **Per-file index wait** — block until a written file is indexed (currently only
   `reindex_project` waits at whole-project granularity; single writes can report
   `reindexed: false` and leave timing to the watcher).
