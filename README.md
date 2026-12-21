@@ -285,7 +285,7 @@ Inspection of the project's git repository (requires git on `PATH` and a reposit
 
 | Tool | Purpose |
 | --- | --- |
-| `git_status` | Current branch and changed files: staged, unstaged and untracked. |
+| `git_status` | Current branch and changed files: staged, unstaged and untracked. Untracked directories are reported as a single entry, so `counts.untracked` counts directory entries, not every untracked file inside them. |
 | `git_diff` | Unified diff of the worktree or index, or between two revisions. |
 | `git_log` | Recent commits with author and date; optionally scoped to a file. |
 | `git_blame` | Per-line commit attribution for a file, collapsed into runs. |
@@ -570,11 +570,6 @@ The actual source tree may contain additional modules.
 - ruby
 - scala
 - c#
-
-### Tooling (agent workflow gaps found in the MCP tool audit)
-
-- **Agent memory** — a small task/decision scratchpad per project (facts and progress
-  notes) so multi-session work can resume state without a separate harness store.
 
 ### ComfyUI MCP
 
