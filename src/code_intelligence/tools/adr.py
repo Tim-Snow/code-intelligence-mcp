@@ -20,6 +20,7 @@ from code_intelligence.app import (
 )
 from code_intelligence.chunking.docs import (
     DOC_CHUNK_KINDS,
+    extract_doc_chunks,
     is_adr_document,
     lint_adr as lint_adr_record,
 )
@@ -197,6 +198,84 @@ def lint_adr(
         "missing_sections": result["missing_sections"],
         "empty_sections": result["empty_sections"],
         "issues": result["issues"],
+    })
+
+
+@register
+def get_adr(
+    file_path: str,
+    ctx: Context[AppContext],
+    project: str | None = None,
+) -> str:
+    """Read one ADR record in full, split into its sections.
+
+    Reads the file from disk (no index required) and returns the MADR
+    ``title`` and ``status``, the ``lint_adr`` compliance report
+    (``valid``, ``issues``) and ``sections``: every heading-delimited
+    section of the record with its ``heading``, ``start_line``,
+    ``end_line`` and ``content``. Section splitting matches the indexer
+    (one chunk per heading, bounded by the documentation chunk budget),
+    so line numbers correspond to the indexed chunks once the file is
+    indexed. ``is_adr`` reports whether the indexer would classify the
+    file with the ``adr`` chunk kind. Markdown (``.md``/``.mdx``) files
+    only; paths are resolved inside the project root.
+    """
+
+    state = ctx.request_context.lifespan_context
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+
+    try:
+        resolved = fstools.resolve_within_root(runtime.root, file_path)
+        relative_path = resolved.relative_to(runtime.root.resolve()).as_posix()
+    except fstools.FilesystemError as exc:
+        return json_result({"error": str(exc), "project": runtime.name})
+
+    if not resolved.is_file():
+        return json_result(
+            {"error": f"Not a file: {relative_path}", "project": runtime.name}
+        )
+
+    language = DOC_LANGUAGES.get(resolved.suffix.lower())
+    if language not in ("markdown", "mdx"):
+        return json_result({
+            "error": "Only Markdown ADR records (.md or .mdx) can be read.",
+            "project": runtime.name,
+        })
+
+    source = resolved.read_bytes()
+    text = source.decode("utf-8", errors="replace")
+    lint = lint_adr_record(text)
+
+    # The indexer's own chunker: one section per heading, bounded by the
+    # documentation chunk budget, so line numbers match indexed chunks.
+    chunks = extract_doc_chunks(
+        resolved, relative_path, language, source, runtime.name
+    )
+    sections = [
+        {
+            "heading": chunk.symbol_name,
+            "start_line": chunk.start_line,
+            "end_line": chunk.end_line,
+            "content": chunk.source,
+        }
+        for chunk in chunks
+    ]
+
+    return json_result({
+        "project": runtime.name,
+        "file_path": relative_path,
+        "is_adr": is_adr_document(relative_path, language, text),
+        "title": lint["title"],
+        "status": lint["status"],
+        "valid": lint["valid"],
+        "issues": lint["issues"],
+        "section_count": len(sections),
+        "sections": sections,
     })
 
 

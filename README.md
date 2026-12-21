@@ -250,6 +250,7 @@ Search the project's documentation and configuration content — README files, M
 | `get_doc_config` | List the project's indexed YAML/JSON configuration files, or read one by path or key. |
 | `search_adrs` | Search indexed Architecture Decision Records (ADRs); `verbose=True` adds `symbol_id`; `all_projects=True` merges every loaded project. |
 | `lint_adr` | Validate a Markdown file against the MADR template without indexing it; reports missing/empty sections and unrecognized `Status` values. |
+| `get_adr` | Read one Markdown ADR record in full from disk: MADR `title`/`status`, lint report and every section with heading, line range and content (line numbers match indexed chunks). |
 | `explain_architecture` | Documentation-driven architecture overview: doc-kind stats, README section index, one row per ADR record and per guide (`max_items` caps listings). |
 | `find_related_decisions` | Hybrid-search ADRs for a topic/component; groups hits per record with MADR `status` extraction and top non-ADR `related_docs`; `verbose=True` adds `symbol_id`; `all_projects=True` merges every loaded project. |
 | `list_docs` | List indexed documentation and configuration files, optionally by kind. |

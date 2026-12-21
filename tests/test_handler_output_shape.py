@@ -1379,7 +1379,7 @@ def test_every_tool_module_is_registered_on_the_shared_server():
         "search_docs", "get_readme", "get_config", "get_doc_config",
         "list_docs", "explain_architecture",
         # adr
-        "search_adrs", "find_related_decisions", "lint_adr",
+        "search_adrs", "find_related_decisions", "lint_adr", "get_adr",
         # symbols
         "find_symbol", "query_symbol_edges", "get_file_structure", "get_symbol",
         # filesystem
