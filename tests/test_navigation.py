@@ -539,6 +539,22 @@ def test_call_cycles_keeps_self_and_bare_recursion(tmp_path):
     db.close()
 
 
+def test_call_cycles_keeps_unresolved_receiver_recursion(tmp_path):
+    # A legacy row with an unresolved (NULL) receiver cannot be told from a
+    # bare call, so the one-element cycle is kept conservatively; the
+    # reconciliation backfill resolves it on the next run.
+    db = LexicalStore(tmp_path / "lexical.db")
+    db.replace_file_edges(
+        PROJECT, "m.py",
+        [EdgeStub("m.py", 2, "recur", "call", symbol="recur")],
+        [],
+    )
+    db.replace_file(PROJECT, "m.py", [_chunk("m.py", "recur", "method", 1, 3)])
+    result = nav.call_cycles(db, PROJECT)
+    assert result["cycles"] == [["recur"]]
+    db.close()
+
+
 def test_graph_queries_fall_back_to_file_level(tmp_path):
     db = LexicalStore(tmp_path / "lexical.db")
     # Edges without symbol attribution, no definitions at all.

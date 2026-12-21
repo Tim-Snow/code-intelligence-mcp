@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -10,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from code_intelligence import navigation as nav
 from code_intelligence.embedding import EmbeddedChunk
 from code_intelligence.indexing import index_file
 from code_intelligence.locking import IndexBusy, project_lock
@@ -195,8 +197,59 @@ def test_missing_edges_are_backfilled_without_reembedding(env):
 
     reconcile(env)  # should run the edge-only backfill path
 
-    assert "a.py" in env.lexical.files_with_edge_state(PROJECT)
+    assert "a.py" in env.lexical.files_with_current_edges(PROJECT)
     assert env.embedder.files == []  # edge-only backfill must not re-embed
+    assert is_consistent(env)
+
+
+def test_legacy_receivers_are_backfilled_without_reembedding(env):
+    # Simulate an index written before the receiver column: self-named call
+    # edges keep NULL receivers and the edge_state rows are marked legacy.
+    (env.root / "m.py").write_text(
+        "def fetchall():\n    return cursor.fetchall()\n"
+    )
+    reconcile(env)
+    env.embedder.files.clear()
+    env.lexical.connection.execute("UPDATE symbol_edges SET receiver = NULL")
+    env.lexical.connection.execute("UPDATE edge_state SET receivers = 0")
+    env.lexical.connection.commit()
+
+    report, _, _ = check_project(
+        PROJECT, env.root, env.index_path, env.vector, env.lexical
+    )
+    assert report.missing_edges == {"a.py", "m.py"}
+    # An unresolved receiver cannot be told from a bare call, so the false
+    # one-element cycle is reported until the backfill runs.
+    assert nav.call_cycles(env.lexical, PROJECT)["cycles"] == [["fetchall"]]
+
+    reconcile(env)
+
+    assert env.embedder.files == []  # edge-only backfill must not re-embed
+    assert env.lexical.self_call_receivers(PROJECT, "fetchall") == ["cursor"]
+    # With the receiver restored, the library-method collision is dropped.
+    assert nav.call_cycles(env.lexical, PROJECT)["cycles"] == []
+    assert is_consistent(env)
+
+
+def test_pre_receiver_schema_is_migrated_and_backfilled(env):
+    reconcile(env)
+    env.lexical.close()
+    # Rebuild the pre-receiver schema on the same database file.
+    connection = sqlite3.connect(env.index_path / "lexical.db")
+    connection.execute("ALTER TABLE symbol_edges DROP COLUMN receiver")
+    connection.execute("ALTER TABLE edge_state DROP COLUMN receivers")
+    connection.commit()
+    connection.close()
+
+    env.lexical = LexicalStore(env.index_path / "lexical.db")
+    # The migration marks existing rows legacy: not receiver-aware yet.
+    assert env.lexical.files_with_current_edges(PROJECT) == set()
+
+    reconcile(env)
+
+    assert env.embedder.files == []  # edge-only backfill must not re-embed
+    assert env.lexical.files_with_current_edges(PROJECT) == {"a.py"}
+    assert env.lexical.file_hash(PROJECT, "a.py")
     assert is_consistent(env)
 
 

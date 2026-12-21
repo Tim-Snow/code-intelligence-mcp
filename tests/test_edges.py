@@ -155,6 +155,32 @@ def test_symbol_edges_receiver_column_migration(tmp_path):
         store.close()
 
 
+def test_same_line_duplicate_keys_collapse_without_constraint_error(tmp_path):
+    # `self.foo(y.foo())` on one line yields two call edges sharing the
+    # table key (file, line, name, type) but with different receivers; the
+    # write must collapse them to one row instead of raising a UNIQUE
+    # constraint failure.
+    edges, _ = extract_edges(
+        b"class C:\n    def foo(self, y):\n        return self.foo(y.foo())\n",
+        "python",
+        "a.py",
+    )
+    self_named = [e for e in edges if e.dst_name == "foo"]
+    assert {e.receiver for e in self_named} == {"self", "y"}
+
+    store = LexicalStore(tmp_path / "lexical.db")
+    try:
+        store.replace_file_edges("p", "a.py", edges, [])
+        rows = store.fetchall(
+            "SELECT receiver FROM symbol_edges "
+            "WHERE project = 'p' AND dst_name = 'foo'",
+            (),
+        )
+        assert len(rows) == 1
+    finally:
+        store.close()
+
+
 def test_python_calls_at_module_level_have_no_symbol():
     edges, _ = extract_edges(
         b"def f():\n"

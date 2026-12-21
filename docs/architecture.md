@@ -254,7 +254,7 @@ Search results are pointers to source code. Agents should inspect the underlying
 
 The navigation tools are a read-only query layer over a precomputed symbol-edge index, stored in the SQLite lexical store alongside the chunk records.
 
-During indexing, `chunking/edges.py` extracts call, reference and import edges for each file and writes them with the file's lexical records. A per-file `edge_state` marker records that extraction ran, even when a file produced no edges. Reconciliation backfills edges for indexed files that are missing the marker by re-running extraction only, without re-embedding.
+During indexing, `chunking/edges.py` extracts call, reference and import edges for each file and writes them with the file's lexical records. A per-file `edge_state` marker records that extraction ran, even when a file produced no edges, and whether the extraction captured call-site receivers (`symbol_edges.receiver`). Reconciliation backfills edges for indexed files that are missing the marker, or whose extraction predates the receiver column, by re-running extraction only, without re-embedding. Until that backfill runs, legacy rows keep NULL receivers and one-element `call_cycles` entries are kept conservatively.
 
 Edge records carry a `src_symbol` column that attributes each call and reference site to its enclosing symbol (the smallest `code_chunks_fts` definition containing the line). Edits that invalidate the index mark the file for re-extraction alongside re-embedding.
 

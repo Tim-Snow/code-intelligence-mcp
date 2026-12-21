@@ -524,8 +524,12 @@ def call_cycles(store: LexicalStore, project: str, limit: int = 20) -> dict:
     receivers: a self-named call through an external receiver (e.g.
     ``cursor.fetchall()`` inside ``fetchall``) is treated as a library-method
     collision and dropped, while bare calls and ``self``/``this``/``cls``
-    receivers count as recursion. Edges to names with no local definition
-    (builtins, library targets) are sinks and cannot close a cycle.
+    receivers count as recursion. Legacy edge rows written before the
+    receiver column keep NULL receivers until reconciliation re-extracts
+    them edge-only; until then an unresolved receiver cannot be told from a
+    bare call, so such one-element cycles are kept conservatively. Edges to
+    names with no local definition (builtins, library targets) are sinks and
+    cannot close a cycle.
     Multi-member components are reported with their members sorted; a symbol
     calling itself is a one-element cycle. Falls back to file-level
     cycles when the index carries no attributed edges. Returns

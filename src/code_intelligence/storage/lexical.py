@@ -153,15 +153,32 @@ class LexicalStore(LexicalGraphQueries):
         # Files for which edge extraction ran, even when the file produced
         # zero edges. Distinguishes "no edges found" from "not yet extracted"
         # (e.g. an index that predates the edge index) so reconciliation can
-        # backfill only the missing files.
+        # backfill only the missing files. ``receivers`` marks extraction that
+        # recorded call-site receivers: rows written before the receiver column
+        # stay 0, so reconciliation re-extracts those files edge-only and
+        # completes receiver-aware cycle attribution.
         self.connection.execute("""
             CREATE TABLE IF NOT EXISTS edge_state (
                 project TEXT NOT NULL,
                 file_path TEXT NOT NULL,
                 extracted_at TEXT NOT NULL,
+                receivers INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (project, file_path)
             )
         """)
+
+        # Migration: databases created before the receivers flag gain it here;
+        # existing rows default to 0 and are re-extracted by reconciliation.
+        columns = {
+            row[1]
+            for row in self.connection.execute(
+                "PRAGMA table_info(edge_state)"
+            )
+        }
+        if "receivers" not in columns:
+            self.connection.execute(
+                "ALTER TABLE edge_state ADD COLUMN receivers INTEGER NOT NULL DEFAULT 0"
+            )
 
         self.connection.commit()
 

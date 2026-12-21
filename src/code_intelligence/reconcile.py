@@ -45,8 +45,8 @@ class ConsistencyReport:
     stale: set[str] = field(default_factory=set)
     # Recorded or indexed files that are no longer source files.
     orphaned: set[str] = field(default_factory=set)
-    # Indexed files whose edge extraction has not run yet (e.g. indexes that
-    # predate the edge index). Backfilled by ``reconcile_project``.
+    # Indexed files whose edge extraction has not run yet, or ran before the
+    # receiver column (NULL receivers). Backfilled by ``reconcile_project``.
     missing_edges: set[str] = field(default_factory=set)
 
     @property
@@ -104,9 +104,11 @@ def check_project(
     stale = set(changed) | (diverged & set(current))
 
     # Indexed (has chunk records) and still present in the source tree, but
-    # with no edge extraction recorded yet. Excludes files being re-indexed.
-    with_edge_state = lexical_store.files_with_edge_state(project)
-    missing_edges = (set(lexical) & set(current)) - with_edge_state - stale
+    # with no receiver-aware edge extraction recorded yet (never extracted,
+    # or extracted before the receiver column). Excludes files being
+    # re-indexed.
+    extracted = lexical_store.files_with_current_edges(project)
+    missing_edges = (set(lexical) & set(current)) - extracted - stale
 
     report = ConsistencyReport(
         source_files=len(files),
@@ -211,9 +213,9 @@ def reconcile_project(
                 index(source_file)
 
     # Backfill edge extraction for files that need it: those that predate
-    # the edge index (missing_edges). Uses the edge-only path so no
-    # embeddings are recomputed; the edge_state marker written by
-    # replace_file_edges stops this from repeating.
+    # the edge index or the receiver column (missing_edges). Uses the
+    # edge-only path so no embeddings are recomputed; the receivers marker
+    # written by replace_file_edges stops this from repeating.
     edge_work = report.missing_edges & set(current)
     if edge_work:
         for source_file in files:

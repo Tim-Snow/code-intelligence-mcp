@@ -95,8 +95,9 @@ class LexicalGraphQueries:
                 )
 
                 if edges:
-                    rows = [
-                        (
+                    rows: dict[tuple, tuple] = {}
+                    for edge in edges:
+                        row = (
                             project,
                             edge.src_file,
                             edge.src_line,
@@ -106,11 +107,12 @@ class LexicalGraphQueries:
                             getattr(edge, "src_symbol", None),
                             getattr(edge, "receiver", None),
                         )
-                        for edge in edges
-                    ]
-                    # Extraction can report one (line, name, type) several times
-                    # for a file, e.g. ``self.add(self)`` or ``x + x``; the table
-                    # is keyed on exactly that tuple, so collapse duplicates.
+                        # Extraction can report one (line, name, type) several
+                        # times for a file, e.g. ``self.add(self)`` or, with
+                        # differing receivers, ``x.foo(y.foo)`` on one line;
+                        # the table is keyed on exactly the first five fields,
+                        # so keep the first occurrence per key.
+                        rows.setdefault(row[:5], row)
                     self.connection.executemany(
                         """
                         INSERT INTO symbol_edges (
@@ -118,7 +120,7 @@ class LexicalGraphQueries:
                             src_symbol, receiver
                         ) VALUES (?, ?, ?, ?, ?, ?, ?)
                         """,
-                        list(dict.fromkeys(rows)),
+                        list(rows.values()),
                     )
 
                 if imports:
@@ -144,15 +146,18 @@ class LexicalGraphQueries:
                     )
 
                 # Extraction ran for this file, even if it produced no edges.
+                # ``receivers`` marks receiver-aware extraction; legacy rows
+                # (NULL receivers) stay 0 so reconciliation re-extracts them.
                 self.connection.execute(
                     """
                     INSERT INTO edge_state(
-                        project, file_path, extracted_at
+                        project, file_path, extracted_at, receivers
                     )
-                    VALUES (?, ?, ?)
+                    VALUES (?, ?, ?, 1)
                     ON CONFLICT(project, file_path)
                     DO UPDATE SET
-                        extracted_at = excluded.extracted_at
+                        extracted_at = excluded.extracted_at,
+                        receivers = 1
                     """,
                     (
                         project,
@@ -258,11 +263,18 @@ class LexicalGraphQueries:
                 (project,),
             ).fetchone()[0]
 
-    def files_with_edge_state(self, project: str) -> set[str]:
+    def files_with_current_edges(self, project: str) -> set[str]:
+        """Files whose edge extraction ran with receiver attribution.
+
+        Rows from before the receiver column (``receivers = 0``) are excluded:
+        reconciliation re-extracts them edge-only so one-element cycle
+        detection sees complete receiver attribution.
+        """
         return {
             row[0]
             for row in self.fetchall(
-                "SELECT file_path FROM edge_state WHERE project = ?",
+                "SELECT file_path FROM edge_state "
+                "WHERE project = ? AND receivers = 1",
                 (project,),
             )
         }
@@ -372,9 +384,10 @@ class LexicalGraphQueries:
 
     def self_call_receivers(self, project: str, name: str) -> list:
         """Distinct receivers of self-named call edges (``dst_name`` = ``name``
-        attributed to ``name`` itself). ``None`` marks a bare call; rows may
-        predate the receiver column. Used to tell recursion from library-method
-        collisions in cycle detection.
+        attributed to ``name`` itself). ``None`` marks a bare call, or an
+        unresolved receiver on rows written before the receiver column that
+        reconciliation has not re-extracted yet. Used to tell recursion from
+        library-method collisions in cycle detection.
         """
         rows = self.fetchall(
             "SELECT DISTINCT receiver FROM symbol_edges "
