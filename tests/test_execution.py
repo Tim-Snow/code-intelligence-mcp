@@ -6,6 +6,7 @@ venv at the repository root.
 """
 
 import os
+import shutil
 import time
 from pathlib import Path
 
@@ -89,6 +90,87 @@ def test_detect_none(tmp_path):
 def test_no_runner_raises(tmp_path):
     with pytest.raises(ExecutionError):
         execops.run_tests(tmp_path)
+
+
+# --- Monorepo detection -------------------------------------------------------
+
+
+def test_detect_npm_subdir_monorepo(tmp_path):
+    (tmp_path / "client").mkdir()
+    (tmp_path / "client" / "package.json").write_text("{}")
+    assert execops.detect_runner(tmp_path) == execops.Runner(
+        "npm", "javascript", Path("client")
+    )
+
+
+def test_detect_ambiguous_monorepo(tmp_path):
+    (tmp_path / "client").mkdir()
+    (tmp_path / "client" / "package.json").write_text("{}")
+    (tmp_path / "server").mkdir()
+    (tmp_path / "server" / "go.mod").write_text("")
+    assert execops.detect_runner(tmp_path) == execops.Runner("none", "")
+    with pytest.raises(ExecutionError, match="package_dir"):
+        execops.run_tests(tmp_path)
+
+
+def test_detect_skips_hidden_and_excluded_dirs(tmp_path):
+    (tmp_path / ".hidden").mkdir()
+    (tmp_path / ".hidden" / "package.json").write_text("{}")
+    (tmp_path / "node_modules").mkdir()
+    (tmp_path / "node_modules" / "package.json").write_text("{}")
+    assert execops.detect_runner(tmp_path) == execops.Runner("none", "")
+
+
+def test_package_dir_selects_subpackage(tmp_path):
+    (tmp_path / "client").mkdir()
+    (tmp_path / "client" / "package.json").write_text("{}")
+    (tmp_path / "server").mkdir()
+    (tmp_path / "server" / "go.mod").write_text("")
+    runner = execops._require_runner(tmp_path, "client")
+    assert runner == execops.Runner("npm", "javascript", Path("client"))
+
+
+@pytest.mark.parametrize("bad", ["/abs", "../x", "a/../b", "", "."])
+def test_package_dir_validation(tmp_path, bad):
+    with pytest.raises(ExecutionError):
+        execops._require_runner(tmp_path, bad)
+
+
+def test_package_dir_missing_dir_raises(tmp_path):
+    with pytest.raises(ExecutionError, match="not found"):
+        execops._require_runner(tmp_path, "nope")
+
+
+def test_package_dir_without_manifest_raises(tmp_path):
+    (tmp_path / "docs").mkdir()
+    with pytest.raises(ExecutionError, match="manifest"):
+        execops._require_runner(tmp_path, "docs")
+
+
+def test_npm_build_reads_subpackage_manifest(tmp_path):
+    (tmp_path / "client").mkdir()
+    (tmp_path / "client" / "package.json").write_text(
+        '{"name": "c", "scripts": {"build": "vite build"}}'
+    )
+    runner = execops.Runner("npm", "javascript", Path("client"))
+    assert execops._build_command(tmp_path, runner) == [
+        "npm", "run", "build", "--silent"
+    ]
+
+
+def test_npm_build_missing_script_in_package_dir(tmp_path):
+    (tmp_path / "client").mkdir()
+    (tmp_path / "client" / "package.json").write_text('{"name": "c"}')
+    runner = execops.Runner("npm", "javascript", Path("client"))
+    with pytest.raises(ExecutionError):
+        execops._build_command(tmp_path, runner)
+
+
+def test_workdir_path_rebases_root_relative(tmp_path):
+    workdir = Path("client")
+    assert execops._workdir_path("client/src/a.test.js", workdir) == "src/a.test.js"
+    assert execops._workdir_path("server/x_test.go", workdir) == "../server/x_test.go"
+    assert execops._workdir_path("test_app.py", Path(".")) == "test_app.py"
 
 
 # --- Path validation ---------------------------------------------------------
@@ -645,3 +727,26 @@ def test_run_check_requires_ruff(tmp_path):
     # symlink already lacks the ruff binary; python -m ruff must fail.
     with pytest.raises(ExecutionError, match="ruff"):
         execops.run_check(root, mode="lint")
+
+
+# --- Live monorepo runs -------------------------------------------------------
+
+
+def _skip_if_no_npm():
+    if shutil.which("npm") is None:
+        pytest.skip("npm not on PATH")
+
+
+@pytest.mark.skipif(not PYTEST_AVAILABLE, reason="no venv pytest")
+def test_run_build_package_dir_live(tmp_path):
+    root = tmp_path / "mono"
+    (root / "client").mkdir(parents=True)
+    (root / "client" / "package.json").write_text(
+        '{"name": "c", "scripts": {"build": "echo built"}}'
+    )
+    _skip_if_no_npm()
+    result = execops.run_build(root, package_dir="client")
+    assert result["runner"] == "npm"
+    assert result["workdir"] == "client"
+    assert result["success"] is True
+    assert "built" in result["stdout"]

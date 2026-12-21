@@ -512,6 +512,7 @@ async def run_tests(
     ctx: Context[AppContext],
     file_path: str | None = None,
     test_name: str | None = None,
+    package_dir: str | None = None,
     project: str | None = None,
 ) -> str:
     """Run the project's test suite, optionally scoped to one file or test name.
@@ -520,16 +521,21 @@ async def run_tests(
     project files, package.json, pom.xml or build.gradle) and returns the
     exit code, pass/fail status, duration and stdout/stderr, each bounded to
     ``execution.MAX_OUTPUT_CHARS`` with ``truncated`` set when the cap cut
-    the output. The command runs in the project root and is killed on
-    timeout. ``test_name`` is a name-substring filter (pytest ``-k``, cargo
-    filter, go ``-run``, jest ``-t``; wildcard for maven/gradle), selecting
-    tests without naming a test file; it can combine with ``file_path``.
+    the output. The command runs in the package working directory and is
+    killed on timeout. ``test_name`` is a name-substring filter (pytest
+    ``-k``, cargo filter, go ``-run``, jest ``-t``; wildcard for
+    maven/gradle), selecting tests without naming a test file; it can
+    combine with ``file_path``. For monorepos: when the root carries no
+    manifest, a single subdirectory package is used; ``package_dir`` (a
+    directory relative to the project root carrying a manifest) runs the
+    suite inside a specific package, and is required when several
+    subdirectories carry manifests.
     """
 
     state = ctx.request_context.lifespan_context
     return await _execution_call(
         state, project, execops.run_tests, file_path=file_path,
-        test_name=test_name,
+        test_name=test_name, package_dir=package_dir,
     )
 
 
@@ -537,40 +543,50 @@ async def run_tests(
 async def run_test_for_file(
     ctx: Context[AppContext],
     file_path: str,
+    package_dir: str | None = None,
     project: str | None = None,
 ) -> str:
     """Run only the tests for one test file (path relative to the project root).
 
     Same detection, runner commands and output as ``run_tests``, scoped to a
-    single test file; the file must exist in the project.
+    single test file; the file must exist in the project. ``package_dir``
+    runs inside a specific package directory of a monorepo.
     """
 
     state = ctx.request_context.lifespan_context
     return await _execution_call(
-        state, project, execops.run_tests, file_path=file_path
+        state, project, execops.run_tests, file_path=file_path,
+        package_dir=package_dir,
     )
 
 
 @register
 async def run_build(
     ctx: Context[AppContext],
+    package_dir: str | None = None,
     project: str | None = None,
 ) -> str:
     """Compile/build the project without running its tests.
 
     Uses the detected runner (cargo check, go build, compileall, npm run
     build, mvn compile or gradle assemble) and reports exit status plus
-    full compiler output.
+    full compiler output. For monorepos: when the root carries no manifest,
+    a single subdirectory package is used; ``package_dir`` (a directory
+    relative to the project root carrying a manifest) builds a specific
+    package, and is required when several subdirectories carry manifests.
     """
 
     state = ctx.request_context.lifespan_context
-    return await _execution_call(state, project, execops.run_build)
+    return await _execution_call(
+        state, project, execops.run_build, package_dir=package_dir
+    )
 
 
 @register
 async def run_check(
     ctx: Context[AppContext],
     mode: str = "all",
+    package_dir: str | None = None,
     project: str | None = None,
 ) -> str:
     """Run the project's lint and format checks without modifying files.
@@ -581,20 +597,24 @@ async def run_check(
     go vet and gofmt -l, unformatted files failing the format check; npm: the
     package's lint script and the local prettier binary) selected by ``mode``
     (lint, format or all, default). Each check runs as a separate bounded
-    subprocess in the project root under the configured execution timeout;
-    ``checks`` reports per-check exit code, success and bounded output, and
-    the aggregate ``success`` is the conjunction of all non-skipped checks.
-    Maven and gradle projects have no defined checks yet.
+    subprocess in the package working directory under the configured
+    execution timeout; ``checks`` reports per-check exit code, success and
+    bounded output, and the aggregate ``success`` is the conjunction of all
+    non-skipped checks. ``package_dir`` checks a specific package directory
+    of a monorepo. Maven and gradle projects have no defined checks yet.
     """
 
     state = ctx.request_context.lifespan_context
-    return await _execution_call(state, project, execops.run_check, mode=mode)
+    return await _execution_call(
+        state, project, execops.run_check, mode=mode, package_dir=package_dir
+    )
 
 
 @register
 async def get_test_failures(
     ctx: Context[AppContext],
     file_path: str | None = None,
+    package_dir: str | None = None,
     limit: int = 100,
     offset: int = 0,
     project: str | None = None,
@@ -606,7 +626,8 @@ async def get_test_failures(
     failure carries the test name, source file and line where available, the
     failure type and a bounded message/details. pytest failures come from JUnit
     XML, go from ``go test -json``; cargo, jest, maven and gradle are parsed
-    from text output.
+    from text output. ``package_dir`` scopes the run to one package directory
+    of a monorepo.
     """
 
     state = ctx.request_context.lifespan_context
@@ -618,6 +639,7 @@ async def get_test_failures(
         offset=offset,
         total_key="failure_count",
         file_path=file_path,
+        package_dir=package_dir,
     )
 
 
@@ -625,6 +647,7 @@ async def get_test_failures(
 async def get_coverage(
     ctx: Context[AppContext],
     file_path: str | None = None,
+    package_dir: str | None = None,
     limit: int = 100,
     offset: int = 0,
     project: str | None = None,
@@ -634,7 +657,8 @@ async def get_coverage(
     Python (pytest) projects only; requires the ``coverage`` package in the
     project's Python environment. ``file_path`` optionally scopes the run
     and the reported per-file coverage to one file (a relative source or
-    test path; the report includes only that file's entry). ``files`` is
+    test path; the report includes only that file's entry). ``package_dir``
+    scopes the run to one package directory of a monorepo. ``files`` is
     paged with ``limit``/``offset``; the aggregate ``total`` and per-file
     line percentages plus uncovered line ranges are preserved.
     """
@@ -648,4 +672,5 @@ async def get_coverage(
         offset=offset,
         total_key="total_files",
         file_path=file_path,
+        package_dir=package_dir,
     )

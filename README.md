@@ -320,7 +320,7 @@ Runs the project's own test and build tooling (requires the relevant toolchain o
 | `get_test_failures` | Run the tests and return failing tests as structured entries (name, file, line, type, message). |
 | `get_coverage` | Run the Python test suite under coverage and report per-file line coverage (Python projects only; requires the `coverage` package). |
 
-The runner is detected from the project-root manifest (Cargo.toml, go.mod, Python project files, package.json, pom.xml or build.gradle). Commands run in the project root and are killed after the timeout (configurable via the `execution:` section of `indexing.yaml`); runner output is returned in full.
+The runner is detected from the project-root manifest (Cargo.toml, go.mod, Python project files, package.json, pom.xml or build.gradle); when the root carries no manifest, a single subdirectory package is used (monorepo support), and `package_dir` runs the tool inside a specific package directory — required when several subdirectories carry manifests. Commands run in the package working directory (the project root, or the selected package directory) and are killed after the timeout (configurable via the `execution:` section of `indexing.yaml`); runner output is returned in full, and results report the `workdir` they ran in.
 
 ### Database intelligence
 

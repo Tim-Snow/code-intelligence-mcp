@@ -2,11 +2,14 @@
 
 Runner commands are selected from a fixed set of templates based on the
 manifests present at the project root (``Cargo.toml``, ``go.mod``, Python
-markers, ``package.json``, ``pom.xml``, ``build.gradle``). Commands run in
-a subprocess constrained to the project root with a hard timeout (the whole
-process group is killed) and output bounded per stream (``MAX_OUTPUT_CHARS``;
-``truncated`` is set when the cap cut the output). Only a relative file
-path or test-name fragment can be supplied by the caller, so no shell
+markers, ``package.json``, ``pom.xml``, ``build.gradle``); when the root
+carries no manifest, a single subdirectory package is used so monorepos
+work, and ``package_dir`` selects a package directory explicitly. Commands
+run in a subprocess in the package working directory (the project root, or
+the selected package directory) with a hard timeout (the whole process group
+is killed) and output bounded per stream (``MAX_OUTPUT_CHARS``; ``truncated``
+is set when the cap cut the output). Only a relative file path, test-name
+fragment or package directory can be supplied by the caller, so no shell
 strings or arbitrary arguments can reach the process.
 """
 
@@ -53,6 +56,7 @@ class Runner:
 
     kind: str  # pytest | cargo | go | npm | maven | gradle | none
     language: str
+    workdir: Path = Path(".")  # package directory, relative to the project root
 
 
 _PYTHON_MARKERS = ("pyproject.toml", "setup.py", "setup.cfg", "pytest.ini", "tox.ini")
@@ -87,32 +91,103 @@ def _looks_like_python(root: Path) -> bool:
     return False
 
 
-def detect_runner(root: Path) -> Runner:
-    """Detect the test/build runner from manifests at the project root."""
-    if (root / "Cargo.toml").is_file():
+def _manifest_runner(directory: Path) -> Runner | None:
+    """Detect a runner from the manifests directly inside ``directory``."""
+    if (directory / "Cargo.toml").is_file():
         return Runner("cargo", "rust")
-    if (root / "go.mod").is_file():
+    if (directory / "go.mod").is_file():
         return Runner("go", "go")
-    if _looks_like_python(root):
+    if _looks_like_python(directory):
         return Runner("pytest", "python")
-    if (root / "package.json").is_file():
+    if (directory / "package.json").is_file():
         return Runner("npm", "javascript")
-    if (root / "pom.xml").is_file():
+    if (directory / "pom.xml").is_file():
         return Runner("maven", "java")
-    if any((root / marker).is_file() for marker in _GRADLE_MARKERS):
+    if any((directory / marker).is_file() for marker in _GRADLE_MARKERS):
         return Runner("gradle", "java")
+    return None
+
+
+def _subpackage_candidates(root: Path) -> list[tuple[str, Runner]]:
+    """Scan immediate subdirectories for package manifests (monorepos).
+
+    Hidden and excluded directories are skipped; the listing order is
+    deterministic (alphabetical) so detection is reproducible.
+    """
+    candidates: list[tuple[str, Runner]] = []
+    try:
+        children = sorted(root.iterdir())
+    except OSError:
+        return candidates
+    for child in children:
+        if not child.is_dir() or child.name in EXCLUDED_DIRS:
+            continue
+        if child.name.startswith("."):
+            continue
+        runner = _manifest_runner(child)
+        if runner is not None:
+            candidates.append((child.name, runner))
+    return candidates
+
+
+def detect_runner(root: Path) -> Runner:
+    """Detect the runner from root manifests, falling back to a single
+    subdirectory package so monorepos without a root manifest work.
+
+    When several subdirectories carry manifests the choice is ambiguous and
+    ``Runner("none", "")`` is returned; ``_require_runner`` then reports the
+    candidates and asks for ``package_dir``.
+    """
+    runner = _manifest_runner(root)
+    if runner is not None:
+        return runner
+    candidates = _subpackage_candidates(root)
+    if len(candidates) == 1:
+        name, runner = candidates[0]
+        return Runner(runner.kind, runner.language, Path(name))
     return Runner("none", "")
 
 
-def _require_runner(root: Path) -> Runner:
+def validate_package_dir(package_dir: str) -> Path:
+    """Validate a caller-supplied package directory (relative to the root)."""
+    relative = Path(str(package_dir).replace("\\", "/"))
+    if relative.is_absolute() or ".." in relative.parts:
+        raise ExecutionError("Package directory must be relative to the project root.")
+    posix = relative.as_posix()
+    if not posix or posix == ".":
+        raise ExecutionError("Package directory must not be empty.")
+    return relative
+
+
+def _require_runner(root: Path, package_dir: str | None = None) -> Runner:
+    if package_dir is not None:
+        relative = validate_package_dir(package_dir)
+        directory = root / relative
+        if not directory.is_dir():
+            raise ExecutionError(f"Package directory not found: {relative.as_posix()}")
+        runner = _manifest_runner(directory)
+        if runner is None:
+            raise ExecutionError(
+                f"No test/build manifest found in '{relative.as_posix()}' "
+                "(looked for Cargo.toml, go.mod, Python project files, "
+                "package.json, pom.xml or build.gradle)."
+            )
+        return Runner(runner.kind, runner.language, relative)
     runner = detect_runner(root)
-    if runner.kind == "none":
+    if runner.kind != "none":
+        return runner
+    candidates = _subpackage_candidates(root)
+    if len(candidates) > 1:
+        listed = ", ".join(f"{name} ({cand.kind})" for name, cand in candidates)
         raise ExecutionError(
-            "No recognised test/build runner found at the project root "
-            "(looked for Cargo.toml, go.mod, Python project files, "
-            "package.json, pom.xml or build.gradle)."
+            "No runner at the project root; several packages were found in "
+            f"subdirectories ({listed}). Pass package_dir to choose one."
         )
-    return runner
+    raise ExecutionError(
+        "No recognised test/build runner found at the project root or in "
+        "its immediate subdirectories (looked for Cargo.toml, go.mod, "
+        "Python project files, package.json, pom.xml or build.gradle)."
+    )
 
 
 def validate_file_path(path: str) -> str:
@@ -135,19 +210,30 @@ def validate_test_name(name: str) -> str:
     return text
 
 
+def _workdir_path(file_path: str, workdir: Path) -> str:
+    """Re-express a project-root-relative path relative to the package dir.
+
+    Runner commands execute in ``root/workdir`` while ``file_path`` is
+    validated against the project root, so paths handed to the runner must
+    be re-based; ``os.path.relpath`` yields ``..``-prefixed paths for files
+    outside the working directory, which pytest and jest resolve fine.
+    """
+    return Path(os.path.relpath(file_path, workdir)).as_posix()
+
+
 def _run(
-    root: Path,
+    cwd: Path,
     cmd: list[str],
     *,
     timeout: int,
 ) -> tuple[int, str, str]:
-    """Run a command in the project root; kill the whole group on timeout."""
+    """Run a command in the package working directory; kill the group on timeout."""
     full_env = dict(os.environ)
     full_env.update({"LC_ALL": "C", "NO_COLOR": "1", "CI": "1"})
     try:
         proc = subprocess.Popen(
             cmd,
-            cwd=str(root),
+            cwd=str(cwd),
             env=full_env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -209,7 +295,7 @@ def _test_command(
             "no:cacheprovider",
         ]
         if file_path:
-            cmd.append(file_path)
+            cmd.append(_workdir_path(file_path, runner.workdir))
         if test_name:
             cmd.extend(["-k", test_name])
     elif runner.kind == "cargo":
@@ -222,13 +308,17 @@ def _test_command(
         cmd = ["go", "test", "-count", "1"]
         if test_name:
             cmd.extend(["-run", test_name])
-        directory = str(Path(file_path).parent) if file_path else ""
+        directory = (
+            str(Path(_workdir_path(file_path, runner.workdir)).parent)
+            if file_path
+            else ""
+        )
         cmd.append(directory if directory else "./...")
     elif runner.kind == "npm":
         cmd = ["npm", "test", "--silent"]
         passthrough = ["--"] if file_path or test_name else []
         if file_path:
-            passthrough.append(file_path)
+            passthrough.append(_workdir_path(file_path, runner.workdir))
         if test_name:
             passthrough.extend(["-t", test_name])
         if passthrough:
@@ -289,10 +379,9 @@ def _build_command(root: Path, runner: Runner) -> list[str]:
     if runner.kind == "go":
         return ["go", "build", "./..."]
     if runner.kind == "npm":
+        manifest = root / runner.workdir / "package.json"
         try:
-            scripts = json.loads((root / "package.json").read_text(encoding="utf-8"))[
-                "scripts"
-            ]
+            scripts = json.loads(manifest.read_text(encoding="utf-8"))["scripts"]
         except (OSError, ValueError, KeyError):
             scripts = {}
         if "build" not in scripts:
@@ -331,12 +420,13 @@ def _execute(
     timeout: int,
 ) -> dict:
     started = time.monotonic()
-    returncode, stdout, stderr = _run(root, cmd, timeout=timeout)
+    returncode, stdout, stderr = _run(root / runner.workdir, cmd, timeout=timeout)
     duration = time.monotonic() - started
     stdout, stdout_truncated = _cap_output(stdout)
     stderr, stderr_truncated = _cap_output(stderr)
     return {
         "runner": runner.kind,
+        "workdir": runner.workdir.as_posix(),
         "command": cmd,
         "exit_code": returncode,
         "success": returncode == 0,
@@ -352,6 +442,7 @@ def run_tests(
     *,
     file_path: str | None = None,
     test_name: str | None = None,
+    package_dir: str | None = None,
     timeout: int = DEFAULT_TIMEOUT,
 ) -> dict:
     """Run the project's test suite, optionally scoped to one file or name.
@@ -359,8 +450,10 @@ def run_tests(
     ``test_name`` is a name-substring filter applied by the detected runner
     (pytest ``-k``, cargo filter, go ``-run``, jest ``-t``; wildcard for
     maven/gradle), so tests can be selected without naming a test file.
+    ``package_dir`` runs the suite inside one package directory of a
+    monorepo instead of the auto-detected location.
     """
-    runner = _require_runner(root)
+    runner = _require_runner(root, package_dir)
     if file_path:
         file_path = validate_file_path(file_path)
         if not (root / file_path).is_file():
@@ -374,10 +467,11 @@ def run_tests(
 def run_build(
     root: Path,
     *,
+    package_dir: str | None = None,
     timeout: int = DEFAULT_TIMEOUT,
 ) -> dict:
     """Compile/build the project without running its tests."""
-    runner = _require_runner(root)
+    runner = _require_runner(root, package_dir)
     cmd = _build_command(root, runner)
     result = _execute(root, cmd, runner=runner, timeout=timeout)
     if runner.kind == "pytest":
@@ -398,11 +492,11 @@ def _validate_check_mode(mode: str) -> str:
     return text
 
 
-def _npm_scripts(root: Path) -> dict:
+def _npm_scripts(root: Path, runner: Runner) -> dict:
     try:
-        scripts = json.loads((root / "package.json").read_text(encoding="utf-8"))[
-            "scripts"
-        ]
+        scripts = json.loads(
+            (root / runner.workdir / "package.json").read_text(encoding="utf-8")
+        )["scripts"]
     except (OSError, ValueError, KeyError):
         return {}
     return scripts if isinstance(scripts, dict) else {}
@@ -475,8 +569,8 @@ def _check_plan(
             )
         return plan
     if runner.kind == "npm":
-        scripts = _npm_scripts(root)
-        prettier = root / "node_modules" / ".bin" / "prettier"
+        scripts = _npm_scripts(root, runner)
+        prettier = root / runner.workdir / "node_modules" / ".bin" / "prettier"
         plan = []
         if mode in ("lint", "all"):
             if "lint" in scripts:
@@ -510,17 +604,19 @@ def run_check(
     root: Path,
     *,
     mode: str = "all",
+    package_dir: str | None = None,
     timeout: int = DEFAULT_TIMEOUT,
 ) -> dict:
     """Run the project's lint and format checks without modifying files.
 
     Checks are fixed per-runner command templates (ruff, cargo clippy and
     fmt, go vet and gofmt, npm lint script and local prettier), run as
-    separate bounded subprocesses in the project root, each under the same
-    hard timeout. ``mode`` selects ``lint``, ``format`` or ``all`` (default);
-    the aggregate ``success`` is the conjunction of all non-skipped checks.
+    separate bounded subprocesses in the package working directory, each
+    under the same hard timeout. ``mode`` selects ``lint``, ``format`` or
+    ``all`` (default); the aggregate ``success`` is the conjunction of all
+    non-skipped checks.
     """
-    runner = _require_runner(root)
+    runner = _require_runner(root, package_dir)
     mode = _validate_check_mode(mode)
     plan = _check_plan(root, runner, mode)
     runnable = [item for item in plan if item["cmd"] and not item.get("reason")]
@@ -593,6 +689,7 @@ def run_check(
 
     return {
         "runner": runner.kind,
+        "workdir": runner.workdir.as_posix(),
         "mode": mode,
         "success": success,
         "duration_s": round(time.monotonic() - started, 2),
@@ -605,6 +702,7 @@ def get_test_failures(
     root: Path,
     *,
     file_path: str | None = None,
+    package_dir: str | None = None,
     timeout: int = DEFAULT_TIMEOUT,
 ) -> dict:
     """Run the tests and parse failing tests into structured entries.
@@ -613,7 +711,7 @@ def get_test_failures(
     jest, surefire and gradle are parsed from their text output (best
     effort).
     """
-    runner = _require_runner(root)
+    runner = _require_runner(root, package_dir)
     if file_path:
         file_path = validate_file_path(file_path)
         if not (root / file_path).is_file():
@@ -638,13 +736,17 @@ def get_test_failures(
             except OSError:
                 pass
     elif runner.kind == "go":
-        directory = str(Path(file_path).parent) if file_path else ""
+        directory = (
+            str(Path(_workdir_path(file_path, runner.workdir)).parent)
+            if file_path
+            else ""
+        )
         cmd = ["go", "test", "-count", "1", "-json"]
         cmd.append(directory if directory else "./...")
         result = _execute(root, cmd, runner=runner, timeout=timeout)
         summary, failures = parse_go_json(result["stdout"] + result["stderr"])
     else:
-        result = run_tests(root, file_path=file_path, timeout=timeout)
+        result = run_tests(root, file_path=file_path, package_dir=package_dir, timeout=timeout)
         combined = (
             result["stdout"]
             + (("\n" if result["stdout"] and result["stderr"] else "")
@@ -657,6 +759,7 @@ def get_test_failures(
     failures = failures[:MAX_FAILURES]
     return {
         "runner": runner.kind,
+        "workdir": runner.workdir.as_posix(),
         "exit_code": result["exit_code"],
         "success": result["success"],
         "duration_s": result["duration_s"],
@@ -680,6 +783,7 @@ def get_coverage(
     root: Path,
     *,
     file_path: str | None = None,
+    package_dir: str | None = None,
     timeout: int = DEFAULT_TIMEOUT,
 ) -> dict:
     """Run the tests under ``coverage`` and report per-file coverage.
@@ -687,7 +791,7 @@ def get_coverage(
     Python (pytest) projects only. Requires the ``coverage`` package in the
     project's Python environment.
     """
-    runner = _require_runner(root)
+    runner = _require_runner(root, package_dir)
     if runner.kind != "pytest":
         raise ExecutionError(
             "Coverage is only supported for Python (pytest) projects; "
@@ -709,7 +813,7 @@ def get_coverage(
         )
     pytest_args = ["-m", "pytest", "-q", "-p", "no:cacheprovider"]
     if file_path:
-        pytest_args.append(file_path)
+        pytest_args.append(_workdir_path(file_path, runner.workdir))
     source = ",".join(_python_source_dirs(root))
     run_cmd = [
         *prefix,
@@ -740,13 +844,19 @@ def get_coverage(
     if files_data is None:
         raise ExecutionError("Coverage report could not be produced.")
 
+    workdir = runner.workdir
     entries = []
-    for path in sorted(files_data):
-        # Scope to the exact file (both are normalized relative paths);
-        # a directory-prefix match would wrongly include sibling files.
+    for reported in sorted(files_data):
+        # Coverage paths are relative to the run directory (the package
+        # workdir); report them project-root-relative so ``file_path``
+        # scoping matches. Scope to the exact file; a directory-prefix
+        # match would wrongly include sibling files.
+        path = (
+            reported if workdir == Path(".") else Path(workdir, reported).as_posix()
+        )
         if file_path and path != file_path:
             continue
-        info = files_data[path]
+        info = files_data[reported]
         stats = info.get("summary", info)
         statements = int(stats.get("num_statements", 0) or 0)
         covered = int(stats.get("covered_lines", 0) or 0)
@@ -767,6 +877,7 @@ def get_coverage(
     total_covered = sum(e["covered"] for e in entries)
     return {
         "language": "python",
+        "workdir": workdir.as_posix(),
         "scope": file_path or "project",
         "tests_success": run_result["success"],
         "summary": {

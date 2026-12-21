@@ -138,7 +138,7 @@ def test_get_coverage_total_files(state, monkeypatch):
         for i in range(250)
     ]
 
-    def fake(root, file_path=None, timeout=None):
+    def fake(root, file_path=None, package_dir=None, timeout=None):
         return {
             "language": "python",
             "scope": "project",
@@ -225,7 +225,7 @@ def test_get_test_failures_exact_total(state, monkeypatch):
         for i in range(150)
     ]
 
-    def fake(root, file_path=None, timeout=None):
+    def fake(root, file_path=None, package_dir=None, timeout=None):
         return {
             "success": False,
             "runner": "pytest",
@@ -250,7 +250,7 @@ def test_get_test_failures_exact_total(state, monkeypatch):
 def test_get_test_failures_offset_past_end(state, monkeypatch):
     failures = [f"test_{i}" for i in range(150)]
 
-    def fake(root, file_path=None, timeout=None):
+    def fake(root, file_path=None, package_dir=None, timeout=None):
         return {"success": False, "failures": failures, "failure_count": 150}
 
     monkeypatch.setattr(execops, "get_test_failures", fake)
