@@ -103,7 +103,9 @@ the dispatch/locking layer, the hybrid retriever, the lexical store and the watc
 
 ### P3 — Polish
 
-- Smaller default `graph_summary` output / `nodes_only` mode.
+- ✅ Smaller default `graph_summary` output / `nodes_only` mode (handler default
+  `edge_limit` 200 → 50; `nodes_only` omits the `edges` list; README/architecture
+  updated; 2 tests; full suite 824 passed).
 - Harmonise `total_available` heuristics across capped list tools.
 - Documentation: record the lock-scope convention ("resolve under `state.lock`,
   run outside it") in `docs/architecture.md` so new handlers follow it.

@@ -559,6 +559,50 @@ def test_graph_summary_forwards_edge_filter(monkeypatch):
     assert payload["edge_type"] == "call"
 
 
+def test_graph_summary_default_edge_limit_is_small(monkeypatch):
+    seen: dict = {}
+
+    def fake_nav(*args, **kwargs):
+        seen.update(kwargs)
+        return {
+            "nodes": ["main"],
+            "edges": [],
+            "node_count": 1,
+            "edge_count": 0,
+            "max_depth": kwargs.get("max_depth", 2),
+            "truncated": False,
+            "edge_type": kwargs.get("edge_type", "all"),
+            "edges_truncated": False,
+        }
+
+    monkeypatch.setattr(navigation, "graph_summary", fake_nav)
+    _payload(server.graph_summary, "main", _make_ctx())
+    assert seen["edge_limit"] == 50
+
+
+def test_graph_summary_nodes_only_omits_edges(monkeypatch):
+    nodes = [f"n{i}" for i in range(3)]
+    monkeypatch.setattr(
+        navigation,
+        "graph_summary",
+        lambda *a, **k: {
+            "nodes": nodes,
+            "edges": [{"src": "n0", "dst": "n1", "edge_type": "call"}],
+            "node_count": 3,
+            "edge_count": 1,
+            "max_depth": 2,
+            "truncated": False,
+            "edge_type": "all",
+            "edges_truncated": False,
+        },
+    )
+    payload = _payload(server.graph_summary, "main", _make_ctx(), nodes_only=True)
+    assert "edges" not in payload
+    assert payload["edge_count"] == 1
+    assert payload["nodes"] == nodes
+    _assert_envelope_fields(payload)
+
+
 def test_graph_summary_rejects_invalid_edge_type(monkeypatch):
     called = {"nav": False}
 

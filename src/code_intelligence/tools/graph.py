@@ -49,7 +49,8 @@ def graph_summary(
     limit: int = 100,
     offset: int = 0,
     edge_type: str = "all",
-    edge_limit: int = 200,
+    edge_limit: int = 50,
+    nodes_only: bool = False,
 ) -> str:
     """Export a bounded call/reference subgraph centered on a symbol.
 
@@ -59,11 +60,16 @@ def graph_summary(
     between them. ``edge_type`` restricts the walk to ``call`` or
     ``reference`` edges (default ``all``: call + reference). ``limit`` caps
     the total node count (bounded by 1000); ``edge_limit`` caps the returned
-    edge count during the walk (bounded by 2000) and ``edges_truncated`` is
-    true when that cap was the bound that cut the walk short. Nodes include
-    their definition files and kind when indexed, plus a ``defined`` flag:
-    names with ``defined=False`` are builtin or library targets with no local
+    edge count during the walk (bounded by 2000, default 50 to keep the
+    default payload small) and ``edges_truncated`` is true when that cap was
+    the bound that cut the walk short. Nodes include their definition files
+    and kind when indexed, plus a ``defined`` flag: names with
+    ``defined=False`` are builtin or library targets with no local
     definition and can be filtered out to reduce noise.
+
+    ``nodes_only`` omits the ``edges`` list from the response (the walk and
+    the ``edge_count`` are unchanged), for callers that only need the
+    reached symbol names.
 
     ``nodes`` is paged with ``limit``/``offset`` and the response carries
     ``count``, ``offset``, ``total_available`` and ``truncated``.
@@ -98,7 +104,7 @@ def graph_summary(
     nodes = result["nodes"]
     page = paginate(nodes, offset, limit)
     total_available = None if result["truncated"] else len(nodes)
-    return json_result({
+    payload = {
         "project": runtime.name,
         "symbol_name": symbol_name,
         "max_depth": result["max_depth"],
@@ -106,9 +112,13 @@ def graph_summary(
         "node_count": result["node_count"],
         "edge_count": result["edge_count"],
         "edges_truncated": result["edges_truncated"],
-        "edges": result["edges"],
-        **envelope(page, total_available, nodes=list(page.items)),
-    })
+    }
+    if not nodes_only:
+        payload["edges"] = result["edges"]
+    payload.update(
+        envelope(page, total_available, nodes=list(page.items))
+    )
+    return json_result(payload)
 
 
 @register
