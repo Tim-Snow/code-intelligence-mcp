@@ -16,6 +16,7 @@ Designed for local development with Ollama, Qdrant and SQLite. No cloud embeddin
 - **Persistent indexes** — stores vector and lexical indexes locally.
 - **Test and build execution** — runs the project's own tests and builds, with structured failure entries and per-file coverage.
 - **Runtime diagnostics** — service status, bounded in-memory log search (including per-call tool dispatch metrics), an error digest and process/system resource introspection.
+- **Agent memory** — a small per-project scratchpad of facts and progress notes (`memory_add`/`memory_list`/`memory_search`/`memory_remove`), so multi-session work can resume state without a separate harness store.
 - **MCP integration** — exposes code intelligence tools to compatible coding agents, including Cline.
 - **Bounded, paged results** — list-returning tools page their output with `limit`/`offset` and report `count`, `offset` and `total_available`, so callers can page inside the tool instead of the harness spilling a large result.
 
@@ -365,6 +366,19 @@ Inspection of the project source tree, constrained to the project root (paths th
 Paths are relative to the project root (an optional `project` argument selects it when several are loaded). Indexer-excluded directories (`.git`, `node_modules`, `venv`, …) are skipped, binary files are rejected, and every output is bounded with an explicit `truncated` flag. In `find_files`, patterns that already contain `**` are used as written. In `read_file`/`read_files`, `truncated` is true only when the requested `end_line` was clamped to the end of the file, and `more_after` is true when the file has content beyond the returned range. In `search_text`, at most `filesystem.max_scan_files` files are opened per search (default 2000); `scan_truncated` is true when that cap was reached.
 
 Search results are references to source code, not a replacement for reading the actual source files. Agents should inspect relevant code before making changes.
+
+### Agent memory
+
+A small per-project scratchpad of facts and progress notes, so multi-session work can resume state without a separate harness store. Notes are stored in `memory.db` inside the project's index directory — never parsed, embedded or reconciled with the code index.
+
+| Tool | Purpose |
+| --- | --- |
+| `memory_add` | Record one note; `kind` is one of `fact`, `progress`, `decision`, `note` (default `note`). Content is bounded (8000 chars). |
+| `memory_list` | List notes, newest first, optionally filtered by `kind`, paged with `limit`/`offset`. |
+| `memory_search` | Case-insensitive literal substring search over note content, paged. |
+| `memory_remove` | Delete one note by `id`. |
+
+The scratchpad stays small: the oldest notes are pruned when the total exceeds 1000 per project. Renaming a project resets its notes (a rename is treated as removal of the old name plus addition of the new one); disabling or removing a project retains them with its other index files.
 
 ## Automatic indexing
 

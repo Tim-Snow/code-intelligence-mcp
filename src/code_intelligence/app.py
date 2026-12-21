@@ -22,6 +22,7 @@ from code_intelligence.constants import DEFAULT_QDRANT_URL
 from code_intelligence.embedding import OllamaEmbedder
 from code_intelligence.retrieval.hybrid import HybridRetriever
 from code_intelligence.storage.lexical import LexicalStore
+from code_intelligence.storage.memory import MemoryStore
 from code_intelligence.storage.qdrant import CodeVectorStore
 from code_intelligence.watcher import ProjectWatcher
 
@@ -33,6 +34,7 @@ class ProjectRuntime:
     index_path: Path
     vector_store: CodeVectorStore
     lexical_store: LexicalStore
+    memory_store: MemoryStore
     retriever: HybridRetriever
     metrics_lock: threading.Lock = field(default_factory=threading.Lock)
     last_indexed_at: str | None = None

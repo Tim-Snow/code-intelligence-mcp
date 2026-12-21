@@ -44,6 +44,7 @@ class FakeQdrantClient:
 def make_runtime():
     return SimpleNamespace(
         lexical_store=Closeable(),
+        memory_store=Closeable(),
         vector_store=Closeable(),
     )
 
@@ -150,7 +151,7 @@ def test_renamed_project_reuses_index_path_after_resetting_generated_files(
     new_runtime = make_runtime()
     index_path = tmp_path / "indexes" / "old-name"
     index_path.mkdir(parents=True)
-    for filename in ("lexical.db", "file_manifest.json", "index_metadata.json"):
+    for filename in ("lexical.db", "memory.db", "file_manifest.json", "index_metadata.json"):
         (index_path / filename).write_text("generated")
 
     state = make_state(
@@ -177,6 +178,7 @@ def test_renamed_project_reuses_index_path_after_resetting_generated_files(
     assert old_runtime.vector_store.closed
     assert state.projects["new-name"] is new_runtime
     assert not (index_path / "lexical.db").exists()
+    assert not (index_path / "memory.db").exists()
     assert not (index_path / "file_manifest.json").exists()
     assert not (index_path / "index_metadata.json").exists()
     assert FakeQdrantClient.deleted == [registry.collection_name_for("old-name")]

@@ -169,6 +169,13 @@ from code_intelligence.tools.reports import (  # noqa: F401
     review_changes,
 )
 
+from code_intelligence.tools.memory import (  # noqa: F401
+    memory_add,
+    memory_list,
+    memory_search,
+    memory_remove,
+)
+
 
 def main() -> None:
     logging.basicConfig(

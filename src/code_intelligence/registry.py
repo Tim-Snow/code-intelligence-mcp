@@ -38,6 +38,7 @@ from code_intelligence.embedding import OllamaEmbedder
 from code_intelligence.question_maintainer import QuestionMaintainer
 from code_intelligence.retrieval.hybrid import HybridRetriever
 from code_intelligence.storage.lexical import LexicalStore
+from code_intelligence.storage.memory import MemoryStore
 from code_intelligence.storage.metadata import load_index_metadata
 from code_intelligence.storage.qdrant import (
     CodeVectorStore,
@@ -107,12 +108,20 @@ def initialize_project_index(
         vector_store.close()
         raise
 
+    try:
+        memory_store = MemoryStore(index_path / "memory.db")
+    except Exception:
+        lexical_store.close()
+        vector_store.close()
+        raise
+
     runtime = ProjectRuntime(
         name=name,
         root=root,
         index_path=index_path,
         vector_store=vector_store,
         lexical_store=lexical_store,
+        memory_store=memory_store,
         excluded_dirs=excluded_dirs,
         dimensions=dimensions,
         retriever=HybridRetriever(
@@ -145,18 +154,30 @@ def _project_paths(name: str, config: dict) -> tuple[str, str]:
 
 def _close_project_runtime(runtime: ProjectRuntime):
     try:
-        runtime.lexical_store.close()
+        runtime.memory_store.close()
     finally:
-        runtime.vector_store.close()
+        try:
+            runtime.lexical_store.close()
+        finally:
+            runtime.vector_store.close()
 
 
 def _reset_generated_index(index_path: Path):
-    """Remove only known generated index artifacts before a project rename."""
+    """Remove only known generated index artifacts before a project rename.
+
+    The agent memory scratchpad is also reset: a rename is treated as
+    removal of the old project name plus addition of the new one, so its
+    notes belong to the removed name.
+    """
     for filename in (
         "lexical.db",
         "lexical.db-wal",
         "lexical.db-shm",
         "lexical.db-journal",
+        "memory.db",
+        "memory.db-wal",
+        "memory.db-shm",
+        "memory.db-journal",
         "file_manifest.json",
         "index_metadata.json",
     ):
@@ -692,6 +713,7 @@ async def app_lifespan(
         indexer.shutdown(timeout=10)
 
         for project in projects.values():
+            project.memory_store.close()
             project.lexical_store.close()
             project.vector_store.close()
 

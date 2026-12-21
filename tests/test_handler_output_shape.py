@@ -1117,6 +1117,8 @@ def test_every_tool_module_is_registered_on_the_shared_server():
         "data_flow", "dataflow_trace",
         # reports
         "investigate_symbol", "review_changes",
+        # memory
+        "memory_add", "memory_list", "memory_search", "memory_remove",
     }
     assert names == expected
 
