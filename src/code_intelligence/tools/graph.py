@@ -91,6 +91,11 @@ def graph_summary(
                 "project": runtime.name,
                 "symbol_name": symbol_name,
             })
+
+    # Graph analysis runs outside ``state.lock``: the edge walk is
+    # per-runtime work guarded by ``runtime.index_lock``; unrelated tools
+    # must not stall behind the app lock.
+    with runtime.index_lock:
         result = nav.graph_summary(
             runtime.lexical_store,
             runtime.name,
@@ -149,6 +154,11 @@ def explain_module(
                 "error": "File path must be relative to the project root.",
                 "project": runtime.name,
             })
+
+    # The edge walk runs outside ``state.lock`` under ``runtime.index_lock``
+    # (same convention as entry_points/dead_code): unrelated tools must not
+    # stall behind the app lock.
+    with runtime.index_lock:
         result = nav.explain_module(
             runtime.lexical_store, runtime.name, relative_path, limit
         )
@@ -513,9 +523,13 @@ def impact(
                 "project": None if all_projects else selected[0].name,
             })
 
-        for runtime in selected:
-            if first_runtime is None:
-                first_runtime = runtime
+    # Graph analysis runs outside ``state.lock``: the edge walks are
+    # per-runtime work guarded by ``runtime.index_lock``; unrelated tools
+    # must not stall behind the app lock.
+    for runtime in selected:
+        if first_runtime is None:
+            first_runtime = runtime
+        with runtime.index_lock:
             result = nav.impact(
                 runtime.lexical_store,
                 runtime.name,
@@ -524,25 +538,25 @@ def impact(
                 limit=fetch_count,
                 symbol_id=symbol_id,
             )
-            if "error" in result:
-                # Keep every project's resolution failure; a success on one
-                # project must not hide another project's error.
-                resolution_errors.append({
-                    **result,
-                    **({"project": runtime.name} if all_projects else {}),
-                })
-                continue
-            truncated = truncated or result["truncated"]
-            ambiguous = ambiguous or result["ambiguous"]
-            if symbol_id and not resolution:
-                resolution = {
-                    "symbol_id": result["symbol_id"],
-                    "file_path": result["file_path"],
-                }
-            for node in result["nodes"]:
-                if all_projects:
-                    node = {**node, "project": runtime.name}
-                nodes.append(node)
+        if "error" in result:
+            # Keep every project's resolution failure; a success on one
+            # project must not hide another project's error.
+            resolution_errors.append({
+                **result,
+                **({"project": runtime.name} if all_projects else {}),
+            })
+            continue
+        truncated = truncated or result["truncated"]
+        ambiguous = ambiguous or result["ambiguous"]
+        if symbol_id and not resolution:
+            resolution = {
+                "symbol_id": result["symbol_id"],
+                "file_path": result["file_path"],
+            }
+        for node in result["nodes"]:
+            if all_projects:
+                node = {**node, "project": runtime.name}
+            nodes.append(node)
 
     if resolution_errors and not nodes:
         if len(resolution_errors) == 1:
@@ -619,6 +633,11 @@ def trace_symbol(
                 "error": depth_error,
                 "project": runtime.name,
             })
+
+    # Graph analysis runs outside ``state.lock``: the edge walk is
+    # per-runtime work guarded by ``runtime.index_lock``; unrelated tools
+    # must not stall behind the app lock.
+    with runtime.index_lock:
         result = nav.trace_symbol(
             runtime.lexical_store,
             runtime.name,
@@ -673,9 +692,13 @@ def callers(
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
 
-        for runtime in selected:
-            if first_runtime is None:
-                first_runtime = runtime
+    # Edge lookups run outside ``state.lock``: they are per-runtime work
+    # guarded by ``runtime.index_lock``; unrelated tools must not stall
+    # behind the app lock.
+    for runtime in selected:
+        if first_runtime is None:
+            first_runtime = runtime
+        with runtime.index_lock:
             edge_rows = nav.callers(
                 runtime.lexical_store, runtime.name, symbol_name, fetch_count
             )
@@ -739,6 +762,11 @@ def callees(
                 "error": "File path must be relative to the project root.",
                 "project": runtime.name,
             })
+
+    # The edge lookup runs outside ``state.lock`` under ``runtime.index_lock``
+    # (same convention as entry_points/dead_code): unrelated tools must not
+    # stall behind the app lock.
+    with runtime.index_lock:
         rows = nav.callees(
             runtime.lexical_store, runtime.name, relative_path, fetch_count
         )
@@ -790,9 +818,13 @@ def references_in(
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
 
-        for runtime in selected:
-            if first_runtime is None:
-                first_runtime = runtime
+    # Edge lookups run outside ``state.lock``: they are per-runtime work
+    # guarded by ``runtime.index_lock``; unrelated tools must not stall
+    # behind the app lock.
+    for runtime in selected:
+        if first_runtime is None:
+            first_runtime = runtime
+        with runtime.index_lock:
             edge_rows = nav.references_in(
                 runtime.lexical_store, runtime.name, symbol_name, fetch_count
             )
@@ -856,6 +888,11 @@ def references_out(
                 "error": "File path must be relative to the project root.",
                 "project": runtime.name,
             })
+
+    # The edge lookup runs outside ``state.lock`` under ``runtime.index_lock``
+    # (same convention as entry_points/dead_code): unrelated tools must not
+    # stall behind the app lock.
+    with runtime.index_lock:
         rows = nav.references_out(
             runtime.lexical_store, runtime.name, relative_path, fetch_count
         )
@@ -905,6 +942,11 @@ def importees(
                 "error": "File path must be relative to the project root.",
                 "project": runtime.name,
             })
+
+    # The edge lookup runs outside ``state.lock`` under ``runtime.index_lock``
+    # (same convention as entry_points/dead_code): unrelated tools must not
+    # stall behind the app lock.
+    with runtime.index_lock:
         rows = nav.importees(
             runtime.lexical_store, runtime.name, relative_path, fetch_count
         )
@@ -949,6 +991,11 @@ def importers(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
+
+    # The edge lookup runs outside ``state.lock`` under ``runtime.index_lock``
+    # (same convention as entry_points/dead_code): unrelated tools must not
+    # stall behind the app lock.
+    with runtime.index_lock:
         rows = nav.importers(runtime.lexical_store, runtime.name, target, fetch_count)
 
     page = paginate(rows, offset, limit)
@@ -1046,26 +1093,33 @@ async def navigate_traceback(
         texts.extend(failure.get("details") or failure.get("message") or "" for failure in failures)
 
     entries: list[dict[str, Any]] = []
-    # Frame resolution and caller traces run outside ``state.lock``: this is
-    # per-runtime work guarded by ``runtime.index_lock``; unrelated tools
-    # must not stall behind the app lock.
-    with runtime.index_lock:
-        for test_name, text in zip(tests, texts):
-            result = tnav.navigate(
-                runtime.lexical_store,
-                runtime.name,
-                text,
-                root=runtime.root,
-                max_depth=max_depth,
-                limit=limit,
-            )
-            entry = {"test": test_name, **result}
-            if not result["frames"]:
-                entry["error"] = (
-                    "No traceback frames parsed from the text; the failure "
-                    "output carries no recognized frame lines."
+    # Frame resolution and caller traces run in a worker thread that acquires
+    # ``runtime.index_lock`` itself: the lock is never held on the event-loop
+    # thread across the ``await``, so other coroutines are not blocked, and
+    # ``state.lock`` is not held across the walk either (same convention as
+    # entry_points/dead_code).
+    def _navigate() -> list[dict[str, Any]]:
+        walked: list[dict[str, Any]] = []
+        with runtime.index_lock:
+            for test_name, text in zip(tests, texts):
+                result = tnav.navigate(
+                    runtime.lexical_store,
+                    runtime.name,
+                    text,
+                    root=runtime.root,
+                    max_depth=max_depth,
+                    limit=limit,
                 )
-            entries.append(entry)
+                entry = {"test": test_name, **result}
+                if not result["frames"]:
+                    entry["error"] = (
+                        "No traceback frames parsed from the text; the failure "
+                        "output carries no recognized frame lines."
+                    )
+                walked.append(entry)
+        return walked
+
+    entries = await asyncio.to_thread(_navigate)
 
     page = paginate(entries, offset, limit)
     return json_result({

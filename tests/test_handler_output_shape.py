@@ -285,6 +285,12 @@ def test_get_file_structure_envelope_offset_past_end():
     assert payload["truncated"] is False
 
 
+def test_get_file_structure_absolute_path_error_carries_project():
+    payload = _payload(server.get_file_structure, "/etc/a.py", _make_ctx())
+    assert "relative" in payload["error"]
+    assert payload["project"] == "proj"
+
+
 # ─── Phase 2b: call-graph / dataflow envelope tests ──────────────────────────
 #
 # These handlers delegate row materialisation to the ``navigation`` and
@@ -1211,6 +1217,18 @@ def _readme_ctx(rows: list | None = None):
         configured_projects={},
     )
     return SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
+
+
+def test_get_readme_full_content_reports_truncation():
+    row = {**_README_ROWS[0], "source": "x" * 60_000}
+    payload = _payload(server.get_readme, _readme_ctx([row]), full=True)
+    assert payload["truncated"] is True
+    assert len(payload["content"]) == 50_000
+
+
+def test_get_readme_short_full_content_reports_not_truncated():
+    payload = _payload(server.get_readme, _readme_ctx(), full=True)
+    assert payload["truncated"] is False
 
 
 def test_get_readme_default_returns_section_index_without_content():

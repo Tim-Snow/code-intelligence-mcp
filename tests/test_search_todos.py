@@ -173,6 +173,27 @@ def test_search_todos_all_projects_merges_and_tags(store):
     assert {r["project"] for r in payload["results"]} == {"alpha", "beta"}
 
 
+def test_search_todos_scan_cap_truncates_and_flags(store, monkeypatch):
+    from code_intelligence.tools import search as search_tools
+
+    monkeypatch.setattr(search_tools, "_TODO_SCAN_CHUNK_CAP", 1)
+    store.rebuild([
+        _chunk("a.py", 1, "# TODO one\nx = 1\n"),
+        _chunk("b.py", 1, "# TODO two\ny = 2\n"),
+    ])
+    payload = _payload(server.search_todos, _make_ctx(store))
+    # Only the first chunk (by file path) is scanned; the cap overflow is
+    # reported so callers know the scan was cut short.
+    assert payload["scan_truncated"] is True
+    assert [r["file_path"] for r in payload["results"]] == ["a.py"]
+
+
+def test_search_todos_reports_scan_truncated_false_when_cap_not_hit(store):
+    store.rebuild([_chunk("a.py", 1, "# TODO one\nx = 1\n")])
+    payload = _payload(server.search_todos, _make_ctx(store))
+    assert payload["scan_truncated"] is False
+
+
 def test_search_todos_pages_results(store):
     source = "\n".join(f"# TODO item {i}" for i in range(5))
     store.rebuild([_chunk("a.py", 1, source)])

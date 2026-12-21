@@ -175,6 +175,14 @@ def _marker_pattern(markers: list[str]) -> re.Pattern:
     return re.compile("|".join(alternatives))
 
 
+# Per-project chunk cap for the ``search_todos`` scan: bounds the sources
+# loaded into memory on large indexes (regex mode loads every chunk), in the
+# spirit of ``filesystem.max_scan_files``. When the cap is reached the
+# response carries ``scan_truncated: true`` and only the first ``cap`` chunks
+# (by file path, then start line) are scanned.
+_TODO_SCAN_CHUNK_CAP = 20_000
+
+
 @register
 def search_todos(
     ctx: Context[AppContext],
@@ -199,7 +207,9 @@ def search_todos(
     across the full result set.
 
     Only text inside indexed chunks is scanned; comment lines outside any
-    indexed symbol are not covered.
+    indexed symbol are not covered. At most ``_TODO_SCAN_CHUNK_CAP`` chunks
+    per project are scanned; when the cap cut the scan short the response
+    carries ``scan_truncated: true``.
 
     ``results`` is paged with ``limit``/``offset`` and the response carries
     ``count``, ``offset``, ``total_available`` and ``truncated``.
@@ -213,6 +223,7 @@ def search_todos(
 
     matches: list[dict[str, Any]] = []
     first_runtime: ProjectRuntime | None = None
+    scan_truncated = False
 
     with state.lock:
         try:
@@ -295,9 +306,17 @@ def search_todos(
                     params.append(f"%{escaped}%")
                 sql += " AND (" + " OR ".join(like_clauses) + ")"
 
-            sql += " ORDER BY file_path, start_line"
+            sql += " ORDER BY file_path, start_line LIMIT ?"
+            # Fetch one row beyond the cap so overflow is detectable; only
+            # the first ``cap`` chunks are scanned.
+            params.append(_TODO_SCAN_CHUNK_CAP + 1)
 
-            for row in runtime.lexical_store.fetchall(sql, params):
+            rows = list(runtime.lexical_store.fetchall(sql, params))
+            if len(rows) > _TODO_SCAN_CHUNK_CAP:
+                scan_truncated = True
+                rows = rows[:_TODO_SCAN_CHUNK_CAP]
+
+            for row in rows:
                 for line_index, line in enumerate(row["source"].split("\n")):
                     found = match_re.search(line)
                     if found is None:
@@ -325,6 +344,7 @@ def search_todos(
             "all_projects": True,
             "pattern": pattern,
             "markers": None if pattern is not None else marker_list,
+            "scan_truncated": scan_truncated,
             "match_counts": match_counts,
             **envelope(page, len(matches), results=list(page.items)),
         })
@@ -333,6 +353,7 @@ def search_todos(
         "project": first_runtime.name,
         "pattern": pattern,
         "markers": None if pattern is not None else marker_list,
+        "scan_truncated": scan_truncated,
         "match_counts": match_counts,
         **envelope(page, len(matches), results=list(page.items)),
     })

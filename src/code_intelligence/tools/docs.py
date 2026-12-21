@@ -177,7 +177,8 @@ def get_readme(
     matched case-insensitively; a partial match is accepted when it is
     unique, otherwise the ambiguous candidates are reported. Repeated
     headings return all their chunks in file order. Pass ``full=True``
-    for the entire README.
+    for the entire README. ``section``/``full`` content is capped at 50 000
+    characters; ``truncated`` reports when the cap cut the content short.
     """
 
     state = ctx.request_context.lifespan_context
@@ -232,11 +233,13 @@ def get_readme(
             f"<!-- {row['symbol_name']} (lines {row['start_line']}-{row['end_line']}) -->\n{row['source']}"
             for row in sections
         ]
+        content = "\n\n".join(content_parts)
         return json_result({
             "project": runtime.name,
             "file_path": selected,
             "sections": len(sections),
-            "content": "\n\n".join(content_parts)[:50_000],
+            "content": content[:50_000],
+            "truncated": len(content) > 50_000,
             **others_field,
         })
 
@@ -269,14 +272,15 @@ def get_readme(
                 "available_sections": names,
                 **others_field,
             })
-        content = "\n\n".join(str(row["source"]) for row in matched)[:50_000]
+        content = "\n\n".join(str(row["source"]) for row in matched)
         return json_result({
             "project": runtime.name,
             "file_path": selected,
             "section": names[0],
             "start_line": matched[0]["start_line"],
             "end_line": matched[-1]["end_line"],
-            "content": content,
+            "content": content[:50_000],
+            "truncated": len(content) > 50_000,
             **others_field,
         })
 

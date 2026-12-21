@@ -45,10 +45,13 @@ async def memory_add(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        try:
-            note = await asyncio.to_thread(runtime.memory_store.add, kind, content)
-        except MemoryError as exc:
-            return json_result({"error": str(exc), "project": runtime.name})
+
+    # The store write runs outside ``state.lock`` so unrelated tools across
+    # other projects do not stall behind the app lock.
+    try:
+        note = await asyncio.to_thread(runtime.memory_store.add, kind, content)
+    except MemoryError as exc:
+        return json_result({"error": str(exc), "project": runtime.name})
 
     return json_result({"project": runtime.name, "note": note})
 
@@ -77,12 +80,15 @@ async def memory_update(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        try:
-            note = await asyncio.to_thread(
-                runtime.memory_store.update, note_id, content
-            )
-        except MemoryError as exc:
-            return json_result({"error": str(exc), "project": runtime.name})
+
+    # The store write runs outside ``state.lock`` so unrelated tools across
+    # other projects do not stall behind the app lock.
+    try:
+        note = await asyncio.to_thread(
+            runtime.memory_store.update, note_id, content
+        )
+    except MemoryError as exc:
+        return json_result({"error": str(exc), "project": runtime.name})
 
     return json_result({"project": runtime.name, "note": note})
 
@@ -115,13 +121,16 @@ async def memory_list(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        try:
-            notes, total = await asyncio.to_thread(
-                runtime.memory_store.list_notes, kind=kind,
-                offset=0, limit=fetch_count,
-            )
-        except MemoryError as exc:
-            return json_result({"error": str(exc), "project": runtime.name})
+
+    # The store read runs outside ``state.lock`` so unrelated tools across
+    # other projects do not stall behind the app lock.
+    try:
+        notes, total = await asyncio.to_thread(
+            runtime.memory_store.list_notes, kind=kind,
+            offset=0, limit=fetch_count,
+        )
+    except MemoryError as exc:
+        return json_result({"error": str(exc), "project": runtime.name})
 
     page = paginate(notes, offset, limit)
     return json_result({
@@ -158,12 +167,15 @@ async def memory_search(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        try:
-            notes, total = await asyncio.to_thread(
-                runtime.memory_store.search, query, 0, fetch_count,
-            )
-        except MemoryError as exc:
-            return json_result({"error": str(exc), "project": runtime.name})
+
+    # The store read runs outside ``state.lock`` so unrelated tools across
+    # other projects do not stall behind the app lock.
+    try:
+        notes, total = await asyncio.to_thread(
+            runtime.memory_store.search, query, 0, fetch_count,
+        )
+    except MemoryError as exc:
+        return json_result({"error": str(exc), "project": runtime.name})
 
     page = paginate(notes, offset, limit)
     return json_result({
@@ -193,6 +205,9 @@ async def memory_remove(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        deleted = await asyncio.to_thread(runtime.memory_store.remove, note_id)
+
+    # The store delete runs outside ``state.lock`` so unrelated tools across
+    # other projects do not stall behind the app lock.
+    deleted = await asyncio.to_thread(runtime.memory_store.remove, note_id)
 
     return json_result({"project": runtime.name, "note_id": note_id, "deleted": deleted})

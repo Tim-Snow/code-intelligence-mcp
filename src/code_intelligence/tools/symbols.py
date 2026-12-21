@@ -286,7 +286,9 @@ def query_symbol_edges(
 
     rows.sort(
         key=lambda r: (
-            {"call": 0, "reference": 1, "import": 2}[r["edge_type"]],
+            # Unknown edge types sort last instead of raising: a new stored
+            # edge type must not break the whole listing.
+            {"call": 0, "reference": 1, "import": 2}.get(r["edge_type"], 3),
             r["src_file"],
             r.get("src_line") or 0,
         )
@@ -334,16 +336,11 @@ def get_file_structure(
 
     state = ctx.request_context.lifespan_context
 
-    relative = Path(file_path.replace("\\", "/"))
-
-    if relative.is_absolute() or ".." in relative.parts:
-        return json_result({
-            "error": "File path must be relative to the project root."
-        })
-
-    relative_path = relative.as_posix()
     limit, offset = clamp(limit, offset, 200)
     fetch_count = offset + limit
+
+    relative = Path(file_path.replace("\\", "/"))
+    relative_path = relative.as_posix()
 
     symbols: list[dict[str, Any]] = []
     first_runtime: ProjectRuntime | None = None
@@ -354,6 +351,16 @@ def get_file_structure(
             selected = _selected_runtimes(state, project, all_projects)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
+
+        # Validation errors carry ``project`` like every other failure; in
+        # aggregated mode the error is not tied to one runtime, so it is None.
+        error_project = None if all_projects else selected[0].name
+
+        if relative.is_absolute() or ".." in relative.parts:
+            return json_result({
+                "error": "File path must be relative to the project root.",
+                "project": error_project,
+            })
 
         total_sum = 0
         count_reached_cap = False

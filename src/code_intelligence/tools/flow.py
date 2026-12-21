@@ -179,13 +179,14 @@ async def dataflow_trace(
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
 
-    # The trace runs in a worker thread under ``runtime.index_lock``: its
-    # lexical lookups, file reads and tree-sitter parses per hop must not
-    # stall the event loop or every other tool behind the app lock.
-    try:
+    # The trace runs in a worker thread that acquires ``runtime.index_lock``
+    # itself: its lexical lookups, file reads and tree-sitter parses per hop
+    # must not stall the event loop, and the lock must never be held on the
+    # loop thread across the ``await`` — other coroutines needing the same
+    # lock would block the whole loop until the worker finishes.
+    def _trace() -> dict:
         with runtime.index_lock:
-            result = await asyncio.to_thread(
-                dataflow.trace_data_flow,
+            return dataflow.trace_data_flow(
                 runtime.lexical_store,
                 runtime.name,
                 runtime.root,
@@ -194,6 +195,9 @@ async def dataflow_trace(
                 max_depth,
                 fetch_count,
             )
+
+    try:
+        result = await asyncio.to_thread(_trace)
     except ValueError as exc:
         return json_result(
             {

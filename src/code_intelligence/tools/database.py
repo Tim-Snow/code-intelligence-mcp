@@ -53,15 +53,19 @@ async def db_list_databases(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        try:
-            result = await asyncio.to_thread(
-                databaseops.discover_databases,
-                runtime.root,
-                runtime.excluded_dirs,
-                runtime.index_path,
-            )
-        except DatabaseError as exc:
-            return _db_error(exc, runtime.name)
+
+    # Discovery walks the project tree in a worker thread; it runs outside
+    # ``state.lock`` so unrelated tools across other projects do not stall
+    # behind the app lock (same convention as the search/graph handlers).
+    try:
+        result = await asyncio.to_thread(
+            databaseops.discover_databases,
+            runtime.root,
+            runtime.excluded_dirs,
+            runtime.index_path,
+        )
+    except DatabaseError as exc:
+        return _db_error(exc, runtime.name)
 
     databases = result["databases"]
     # Discovery is capped: when the cap was hit the true total is unknown,
@@ -95,16 +99,19 @@ async def db_inspect_schema(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        try:
-            result = await asyncio.to_thread(
-                databaseops.inspect_schema,
-                runtime.root,
-                database,
-                runtime.excluded_dirs,
-                runtime.index_path,
-            )
-        except DatabaseError as exc:
-            return _db_error(exc, runtime.name)
+
+    # The schema walk runs outside ``state.lock`` so unrelated tools across
+    # other projects do not stall behind the app lock.
+    try:
+        result = await asyncio.to_thread(
+            databaseops.inspect_schema,
+            runtime.root,
+            database,
+            runtime.excluded_dirs,
+            runtime.index_path,
+        )
+    except DatabaseError as exc:
+        return _db_error(exc, runtime.name)
 
     return json_result({"project": runtime.name, **result})
 
@@ -129,16 +136,19 @@ async def db_relationships(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        try:
-            result = await asyncio.to_thread(
-                databaseops.relationships,
-                runtime.root,
-                database,
-                runtime.excluded_dirs,
-                runtime.index_path,
-            )
-        except DatabaseError as exc:
-            return _db_error(exc, runtime.name)
+
+    # The relationship walk runs outside ``state.lock`` so unrelated tools
+    # across other projects do not stall behind the app lock.
+    try:
+        result = await asyncio.to_thread(
+            databaseops.relationships,
+            runtime.root,
+            database,
+            runtime.excluded_dirs,
+            runtime.index_path,
+        )
+    except DatabaseError as exc:
+        return _db_error(exc, runtime.name)
 
     return json_result({"project": runtime.name, **result})
 
@@ -167,15 +177,18 @@ async def db_migrations(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        try:
-            result = await asyncio.to_thread(
-                databaseops.find_migrations,
-                runtime.root,
-                runtime.excluded_dirs,
-                runtime.index_path,
-            )
-        except DatabaseError as exc:
-            return _db_error(exc, runtime.name)
+
+    # The migration scan runs outside ``state.lock`` so unrelated tools
+    # across other projects do not stall behind the app lock.
+    try:
+        result = await asyncio.to_thread(
+            databaseops.find_migrations,
+            runtime.root,
+            runtime.excluded_dirs,
+            runtime.index_path,
+        )
+    except DatabaseError as exc:
+        return _db_error(exc, runtime.name)
 
     migrations = result["migrations"]
     total_available = None if result["truncated"] else len(migrations)
@@ -216,19 +229,22 @@ async def db_search_sql(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        try:
-            result = await asyncio.to_thread(
-                databaseops.search_sql,
-                runtime.root,
-                query,
-                regex,
-                runtime.excluded_dirs,
-                runtime.index_path,
-                fetch_count,
-                state.db_max_scan_files,
-            )
-        except DatabaseError as exc:
-            return _db_error(exc, runtime.name)
+
+    # The SQL scan runs outside ``state.lock`` so unrelated tools across
+    # other projects do not stall behind the app lock.
+    try:
+        result = await asyncio.to_thread(
+            databaseops.search_sql,
+            runtime.root,
+            query,
+            regex,
+            runtime.excluded_dirs,
+            runtime.index_path,
+            fetch_count,
+            state.db_max_scan_files,
+        )
+    except DatabaseError as exc:
+        return _db_error(exc, runtime.name)
 
     matches = result["matches"]
     total_available = None if result["truncated"] else len(matches)
@@ -263,27 +279,31 @@ async def db_query(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        if max_rows is not None and max_rows < 1:
-            return json_result({
-                "error": "max_rows must be at least 1.",
-                "project": runtime.name,
-            })
-        rows_cap = min(
-            max(1, state.db_max_query_rows if max_rows is None else max_rows), 1000
+
+    if max_rows is not None and max_rows < 1:
+        return json_result({
+            "error": "max_rows must be at least 1.",
+            "project": runtime.name,
+        })
+    rows_cap = min(
+        max(1, state.db_max_query_rows if max_rows is None else max_rows), 1000
+    )
+
+    # The query runs outside ``state.lock`` so unrelated tools across other
+    # projects do not stall behind the app lock.
+    try:
+        result = await asyncio.to_thread(
+            databaseops.run_query,
+            runtime.root,
+            sql,
+            database,
+            rows_cap,
+            runtime.excluded_dirs,
+            runtime.index_path,
+            state.db_timeout,
         )
-        try:
-            result = await asyncio.to_thread(
-                databaseops.run_query,
-                runtime.root,
-                sql,
-                database,
-                rows_cap,
-                runtime.excluded_dirs,
-                runtime.index_path,
-                state.db_timeout,
-            )
-        except DatabaseError as exc:
-            return _db_error(exc, runtime.name)
+    except DatabaseError as exc:
+        return _db_error(exc, runtime.name)
 
     return json_result({"project": runtime.name, **result})
 
@@ -308,17 +328,20 @@ async def db_explain(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        try:
-            result = await asyncio.to_thread(
-                databaseops.explain_query,
-                runtime.root,
-                sql,
-                database,
-                runtime.excluded_dirs,
-                runtime.index_path,
-                state.db_timeout,
-            )
-        except DatabaseError as exc:
-            return _db_error(exc, runtime.name)
+
+    # The plan runs outside ``state.lock`` so unrelated tools across other
+    # projects do not stall behind the app lock.
+    try:
+        result = await asyncio.to_thread(
+            databaseops.explain_query,
+            runtime.root,
+            sql,
+            database,
+            runtime.excluded_dirs,
+            runtime.index_path,
+            state.db_timeout,
+        )
+    except DatabaseError as exc:
+        return _db_error(exc, runtime.name)
 
     return json_result({"project": runtime.name, **result})
