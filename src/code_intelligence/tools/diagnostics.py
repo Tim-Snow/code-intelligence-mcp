@@ -27,6 +27,70 @@ from code_intelligence.storage.metadata import load_index_metadata
 from code_intelligence.tools._shared import local_annotations, register
 
 
+def _repair_hints(
+    *,
+    vector_count: int,
+    lexical_count: int,
+    metadata: dict | None,
+    metadata_matches: bool,
+    unsynced_files: int,
+    recorded_files: int,
+    manifest_present: bool,
+    indexing_state: str,
+    last_error: str | None,
+) -> dict[str, Any]:
+    """Report which store diverges and the minimal repair action.
+
+    ``action`` is ``none`` when the stores agree, ``full`` when the recorded
+    state was cleared while store records remain (an interrupted full
+    rebuild: reconciliation would trust the empty state and skip files),
+    and ``reconcile`` otherwise — hash-based ``reindex_project`` repairs
+    cross-store divergence at the cost of one hash comparison per file.
+    Watcher retry queues self-heal via requeue and do not require repair.
+    """
+    diverged: list[str] = []
+    reasons: list[str] = []
+
+    if vector_count != lexical_count:
+        diverged.extend(["vector", "lexical"])
+        reasons.append(
+            f"vector store holds {vector_count} chunks, "
+            f"lexical store holds {lexical_count}"
+        )
+    if not metadata_matches:
+        diverged.append("metadata")
+        reasons.append(
+            f"metadata chunk_count {metadata.get('chunk_count') if metadata else None} "
+            f"disagrees with the vector count {vector_count}"
+        )
+    if unsynced_files:
+        reasons.append(
+            f"{unsynced_files} file(s) have a pending cross-store update"
+        )
+    if last_error is not None or indexing_state == "error":
+        reasons.append(f"last indexing error: {last_error}")
+
+    if not reasons:
+        return {
+            "needed": False,
+            "diverged_stores": [],
+            "action": "none",
+            "reason": None,
+        }
+
+    interrupted_rebuild = (
+        not manifest_present
+        and not recorded_files
+        and (vector_count or lexical_count) > 0
+    )
+    return {
+        "needed": True,
+        "diverged_stores": diverged,
+        "action": "full" if interrupted_rebuild else "reconcile",
+        "reason": "; ".join(reasons),
+    }
+
+
 @register
 def index_status(
     ctx: Context[AppContext],
@@ -38,8 +102,10 @@ def index_status(
     the stores agree with each other and with the persisted metadata
     ``chunk_count`` (``counts_match``/``metadata_matches``), files whose
     cross-store update is still pending (``unsynced_files``), a ``health``
-    verdict (``healthy``/``degraded``), indexing metrics and watcher queue
-    state. Omit ``project`` to report every loaded project.
+    verdict (``healthy``/``degraded``), ``repair`` hints naming the diverged
+    store(s) and the minimal repair action (``reconcile`` vs ``full`` via
+    ``reindex_project``), indexing metrics and watcher queue state.
+    Omit ``project`` to report every loaded project.
     """
 
     state = ctx.request_context.lifespan_context
@@ -65,13 +131,9 @@ def index_status(
             vector_count = runtime.vector_store.count()
             lexical_count = runtime.lexical_store.count(runtime.name)
             edge_count = runtime.lexical_store.edge_count(runtime.name)
-            unsynced_files = sum(
-                1
-                for digest in runtime.lexical_store.file_states(
-                    runtime.name
-                ).values()
-                if not digest
-            )
+            states = runtime.lexical_store.file_states(runtime.name)
+            unsynced_files = sum(1 for digest in states.values() if not digest)
+            recorded_files = sum(1 for digest in states.values() if digest)
         with runtime.metrics_lock:
             metrics = {
                 "last_indexed_at": runtime.last_indexed_at,
@@ -102,6 +164,17 @@ def index_status(
             or metrics["last_error"] is not None
             or bool(watcher_status and watcher_status["retrying_files"])
         )
+        repair = _repair_hints(
+            vector_count=vector_count,
+            lexical_count=lexical_count,
+            metadata=metadata,
+            metadata_matches=metadata_matches,
+            unsynced_files=unsynced_files,
+            recorded_files=recorded_files,
+            manifest_present=(runtime.index_path / MANIFEST_FILENAME).exists(),
+            indexing_state=metrics["state"],
+            last_error=metrics["last_error"],
+        )
 
         output.append({
             "project": runtime.name,
@@ -114,6 +187,7 @@ def index_status(
             "metadata_matches": metadata_matches,
             "unsynced_files": unsynced_files,
             "health": "degraded" if degraded else "healthy",
+            "repair": repair,
             "metadata": metadata,
             "indexing": metrics,
             "watcher": watcher_status,

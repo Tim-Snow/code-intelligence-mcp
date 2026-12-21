@@ -412,7 +412,7 @@ It is safe to run them while the server is running: a per-project file lock make
 
 The same operations are available over MCP as the `reindex_project` tool (reconcile/repair and `full` rebuild, with fire-and-forget or bounded-wait semantics).
 
-Startup and manual indexing compare Qdrant, SQLite and the source files, and repair only the files that differ. `index_status` reports `unsynced_files`: updates that started but have not reached both stores.
+Startup and manual indexing compare Qdrant, SQLite and the source files, and repair only the files that differ. `index_status` reports `unsynced_files`: updates that started but have not reached both stores. Its `repair` hints name the diverged store and the minimal repair action: `reconcile` for cross-store divergence, `full` only when the recorded state was cleared while store records remain.
 
 ## Running as a systemd user service
 
