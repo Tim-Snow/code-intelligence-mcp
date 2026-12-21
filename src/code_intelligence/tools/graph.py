@@ -271,6 +271,7 @@ def hotspots(
     project: str | None = None,
     limit: int = 20,
     offset: int = 0,
+    all_projects: bool = False,
 ) -> str:
     """List the most-referenced symbols in the project.
 
@@ -280,26 +281,56 @@ def hotspots(
     when the index carries no symbol attribution.
 
     ``hotspots`` is paged with ``limit``/``offset``; ``total_available`` is
-    ``None`` when the fetch cap cut the ranking short.
+    ``None`` when a fetch cap cut the ranking short.
+
+    When ``all_projects=True`` the ranking runs against every loaded project
+    and ``hotspots`` is the merged list (each entry carries a ``project``
+    field).
     """
     state = ctx.request_context.lifespan_context
 
     limit, offset = clamp(limit, offset)
     fetch_count = offset + limit
 
+    entries: list[dict[str, Any]] = []
+    capped = False
+    granularity: str | None = None
+    first_runtime: ProjectRuntime | None = None
+
     with state.lock:
         try:
-            runtime = resolve_project(state, project)
+            selected = _selected_runtimes(state, project, all_projects)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        result = nav.hotspots(runtime.lexical_store, runtime.name, fetch_count)
 
-    hotspots = result["hotspots"]
-    page = paginate(hotspots, offset, limit)
-    total_available = len(hotspots) if len(hotspots) < fetch_count else None
+        for runtime in selected:
+            if first_runtime is None:
+                first_runtime = runtime
+            result = nav.hotspots(runtime.lexical_store, runtime.name, fetch_count)
+            if granularity is None:
+                granularity = result["granularity"]
+            # A project whose ranking fills the fetch window can hide further
+            # entries, so the merged total is no longer exact.
+            if len(result["hotspots"]) >= fetch_count:
+                capped = True
+            for entry in result["hotspots"]:
+                if all_projects:
+                    entry = {**entry, "project": runtime.name}
+                entries.append(entry)
+
+    page = paginate(entries, offset, limit)
+    total_available = None if capped else len(entries)
+
+    if all_projects:
+        return json_result({
+            "all_projects": True,
+            "granularity": granularity,
+            **envelope(page, total_available, hotspots=list(page.items)),
+        })
+
     return json_result({
-        "project": runtime.name,
-        "granularity": result["granularity"],
+        "project": first_runtime.name,
+        "granularity": granularity,
         **envelope(page, total_available, hotspots=list(page.items)),
     })
 
@@ -310,6 +341,7 @@ def call_cycles(
     project: str | None = None,
     limit: int = 20,
     offset: int = 0,
+    all_projects: bool = False,
 ) -> str:
     """Find call cycles: sets of symbols that (transitively) call each other.
 
@@ -327,25 +359,54 @@ def call_cycles(
 
     ``cycles`` is paged with ``limit``/``offset`` and the response carries
     ``count``, ``offset``, ``total_available`` and ``truncated``.
+
+    When ``all_projects=True`` the search runs against every loaded project
+    and ``cycles`` is the merged list; each entry carries ``members`` (the
+    sorted symbol names of the cycle) and a ``project`` field.
     """
     state = ctx.request_context.lifespan_context
 
     limit, offset = clamp(limit, offset)
     fetch_count = offset + limit
 
+    cycles: list[Any] = []
+    truncated = False
+    granularity: str | None = None
+    first_runtime: ProjectRuntime | None = None
+
     with state.lock:
         try:
-            runtime = resolve_project(state, project)
+            selected = _selected_runtimes(state, project, all_projects)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        result = nav.call_cycles(runtime.lexical_store, runtime.name, fetch_count)
 
-    cycles = result["cycles"]
+        for runtime in selected:
+            if first_runtime is None:
+                first_runtime = runtime
+            result = nav.call_cycles(runtime.lexical_store, runtime.name, fetch_count)
+            truncated = truncated or result["truncated"]
+            if granularity is None:
+                granularity = result["granularity"]
+            for cycle in result["cycles"]:
+                if all_projects:
+                    # A cycle is a bare list of names; the aggregated list
+                    # needs a dict to carry the project field.
+                    cycle = {"members": cycle, "project": runtime.name}
+                cycles.append(cycle)
+
     page = paginate(cycles, offset, limit)
-    total_available = None if result["truncated"] else len(cycles)
+    total_available = None if truncated else len(cycles)
+
+    if all_projects:
+        return json_result({
+            "all_projects": True,
+            "granularity": granularity,
+            **envelope(page, total_available, cycles=list(page.items)),
+        })
+
     return json_result({
-        "project": runtime.name,
-        "granularity": result["granularity"],
+        "project": first_runtime.name,
+        "granularity": granularity,
         **envelope(page, total_available, cycles=list(page.items)),
     })
 
@@ -535,6 +596,7 @@ def callers(
     project: str | None = None,
     limit: int = 50,
     offset: int = 0,
+    all_projects: bool = False,
 ) -> str:
     """Find the files and lines that *call* the symbol ``symbol_name``.
 
@@ -542,25 +604,53 @@ def callers(
     Each result row carries the calling file, line and callee name.
 
     ``results`` is paged with ``limit``/``offset``; ``total_available`` is
-    ``None`` when the fetch cap cut the edge list short.
+    ``None`` when a fetch cap cut the edge list short.
+
+    When ``all_projects=True`` the lookup runs against every loaded project
+    and ``results`` is the merged list (each row carries a ``project``
+    field).
     """
     state = ctx.request_context.lifespan_context
 
     limit, offset = clamp(limit, offset)
     fetch_count = offset + limit
 
+    rows: list[dict[str, Any]] = []
+    capped = False
+    first_runtime: ProjectRuntime | None = None
+
     with state.lock:
         try:
-            runtime = resolve_project(state, project)
+            selected = _selected_runtimes(state, project, all_projects)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        rows = nav.callers(runtime.lexical_store, runtime.name, symbol_name, fetch_count)
+
+        for runtime in selected:
+            if first_runtime is None:
+                first_runtime = runtime
+            edge_rows = nav.callers(
+                runtime.lexical_store, runtime.name, symbol_name, fetch_count
+            )
+            if len(edge_rows) >= fetch_count:
+                capped = True
+            for row in edge_rows:
+                if all_projects:
+                    row = {**row, "project": runtime.name}
+                rows.append(row)
 
     page = paginate(rows, offset, limit)
-    total_available = len(rows) if len(rows) < fetch_count else None
+    total_available = None if capped else len(rows)
+
+    if all_projects:
+        return json_result({
+            "all_projects": True,
+            "symbol_name": symbol_name,
+            "edge_type": "call",
+            **envelope(page, total_available, results=list(page.items)),
+        })
 
     return json_result({
-        "project": runtime.name,
+        "project": first_runtime.name,
         "symbol_name": symbol_name,
         "edge_type": "call",
         **envelope(page, total_available, results=list(page.items)),
@@ -623,6 +713,7 @@ def references_in(
     project: str | None = None,
     limit: int = 50,
     offset: int = 0,
+    all_projects: bool = False,
 ) -> str:
     """Find the files and lines that *reference* the symbol ``symbol_name``.
 
@@ -630,27 +721,53 @@ def references_in(
     Each result row carries the referencing file, line and symbol name.
 
     ``results`` is paged with ``limit``/``offset``; ``total_available`` is
-    ``None`` when the fetch cap cut the edge list short.
+    ``None`` when a fetch cap cut the edge list short.
+
+    When ``all_projects=True`` the lookup runs against every loaded project
+    and ``results`` is the merged list (each row carries a ``project``
+    field).
     """
     state = ctx.request_context.lifespan_context
 
     limit, offset = clamp(limit, offset)
     fetch_count = offset + limit
 
+    rows: list[dict[str, Any]] = []
+    capped = False
+    first_runtime: ProjectRuntime | None = None
+
     with state.lock:
         try:
-            runtime = resolve_project(state, project)
+            selected = _selected_runtimes(state, project, all_projects)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        rows = nav.references_in(
-            runtime.lexical_store, runtime.name, symbol_name, fetch_count
-        )
+
+        for runtime in selected:
+            if first_runtime is None:
+                first_runtime = runtime
+            edge_rows = nav.references_in(
+                runtime.lexical_store, runtime.name, symbol_name, fetch_count
+            )
+            if len(edge_rows) >= fetch_count:
+                capped = True
+            for row in edge_rows:
+                if all_projects:
+                    row = {**row, "project": runtime.name}
+                rows.append(row)
 
     page = paginate(rows, offset, limit)
-    total_available = len(rows) if len(rows) < fetch_count else None
+    total_available = None if capped else len(rows)
+
+    if all_projects:
+        return json_result({
+            "all_projects": True,
+            "symbol_name": symbol_name,
+            "edge_type": "reference",
+            **envelope(page, total_available, results=list(page.items)),
+        })
 
     return json_result({
-        "project": runtime.name,
+        "project": first_runtime.name,
         "symbol_name": symbol_name,
         "edge_type": "reference",
         **envelope(page, total_available, results=list(page.items)),

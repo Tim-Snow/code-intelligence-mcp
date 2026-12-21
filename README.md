@@ -243,14 +243,14 @@ Search the project's documentation and configuration content — README files, M
 
 | Tool | Purpose |
 | --- | --- |
-| `search_docs` | Search documentation and configuration content; `kind` filters to `readme`, `api-spec`, `adr`, `guide` or `note`; `verbose=True` adds `symbol_id`. |
+| `search_docs` | Search documentation and configuration content; `kind` filters to `readme`, `api-spec`, `adr`, `guide` or `note`; `verbose=True` adds `symbol_id`; `all_projects=True` merges every loaded project. |
 | `get_readme` | Read the project README from the index; default returns a section index, `section` fetches one section, `file` selects among multiple indexed READMEs (others are listed as `other_readme_files`), `full=true` returns everything. |
 | `get_config` | Read the project's live configuration entry from `config/projects.yaml` (path, index path, enabled state, …). |
 | `get_doc_config` | List the project's indexed YAML/JSON configuration files, or read one by path or key. |
-| `search_adrs` | Search indexed Architecture Decision Records (ADRs); `verbose=True` adds `symbol_id`. |
+| `search_adrs` | Search indexed Architecture Decision Records (ADRs); `verbose=True` adds `symbol_id`; `all_projects=True` merges every loaded project. |
 | `lint_adr` | Validate a Markdown file against the MADR template without indexing it; reports missing/empty sections and unrecognized `Status` values. |
 | `explain_architecture` | Documentation-driven architecture overview: doc-kind stats, README section index, one row per ADR record and per guide (`max_items` caps listings). |
-| `find_related_decisions` | Hybrid-search ADRs for a topic/component; groups hits per record with MADR `status` extraction and top non-ADR `related_docs`; `verbose=True` adds `symbol_id`. |
+| `find_related_decisions` | Hybrid-search ADRs for a topic/component; groups hits per record with MADR `status` extraction and top non-ADR `related_docs`; `verbose=True` adds `symbol_id`; `all_projects=True` merges every loaded project. |
 | `list_docs` | List indexed documentation and configuration files, optionally by kind. |
 
 ### Code navigation
@@ -259,8 +259,8 @@ Read-only navigation over the precomputed symbol-edge index (best-effort; treat 
 
 | Tool | Purpose |
 | --- | --- |
-| `callers` | Files and lines that call a symbol. |
-| `references_in` | Files and lines that reference a symbol. |
+| `callers` | Files and lines that call a symbol; `all_projects=True` merges every loaded project. |
+| `references_in` | Files and lines that reference a symbol; `all_projects=True` merges every loaded project. |
 | `callees` | Symbols that a given file calls. |
 | `references_out` | Symbols that a given file references. |
 | `importers` | Files whose imports point at a module (dotted paths and from-import bindings; parent-package imports not over-reported). |
@@ -272,8 +272,8 @@ Read-only navigation over the precomputed symbol-edge index (best-effort; treat 
 | `review_changes` | Per-changed-symbol review digest for a changeset: for every indexed definition a changed diff line touches, its transitive dependents (impact walk) and calling files, to scope a review after an edit. Deleted and unindexed files are listed without a digest; `max_symbols` caps the digested definitions. |
 | `entry_points` | Code symbols or files with no incoming calls: graph entry points (CLI, `main`, tests). Doc sections excluded. |
 | `dead_code` | Dead-code candidates: defined symbols with no incoming call, reference or import edges and no entry-point role (dunder, `main`, test files). Name-based, so verify before deleting. |
-| `hotspots` | Most-referenced symbols by incoming call and reference edges. |
-| `call_cycles` | Groups of symbols that call each other (mutual recursion). |
+| `hotspots` | Most-referenced symbols by incoming call and reference edges; `all_projects=True` merges every loaded project. |
+| `call_cycles` | Groups of symbols that call each other (mutual recursion); `all_projects=True` merges every loaded project. |
 | `graph_summary` | Bounded call/reference subgraph around a symbol, in both directions: the reached symbols and the edges between them. `edge_type` restricts the walk to `call` or `reference` edges; `edge_limit` caps the returned edge count during the walk. |
 | `navigate_traceback` | Map an exception traceback (frames + line numbers) onto indexed symbols: each frame resolves to its smallest enclosing definition (with `symbol_id`), every resolved symbol gets a bounded static caller trace and a `call_chain`. Pass `test_file` to chain with `get_test_failures` and navigate each failing test's traceback. |
 | `data_flow` | Parameter and local-variable data flow inside one function: where each is used, passed as a call argument or returned. |

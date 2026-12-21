@@ -433,3 +433,147 @@ def test_impact_single_project_error_payload_unchanged(monkeypatch):
     assert payload["error"] == "Symbol not found: main"
     assert payload["project"] == "alpha"
     assert "nodes" not in payload
+
+
+# --- all_projects on docs/adr tools ---------------------------------------
+
+
+def test_search_docs_all_projects_merges_and_tags():
+    ctx = _make_ctx(["alpha", "beta"], {})
+    payload = _payload(server.search_docs, "q", ctx, all_projects=True)
+    assert payload["all_projects"] is True
+    assert payload["count"] == 2
+    projects = {row["project"] for row in payload["results"]}
+    assert projects == {"alpha", "beta"}
+
+
+def test_search_docs_single_project_passthrough_unchanged():
+    ctx = _make_ctx(["alpha"], {})
+    payload = _payload(server.search_docs, "q", ctx)
+    assert "all_projects" not in payload
+    assert payload["project"] == "alpha"
+    assert "project" not in payload["results"][0]
+
+
+def test_search_adrs_all_projects_merges_and_tags():
+    ctx = _make_ctx(["alpha", "beta"], {})
+    payload = _payload(server.search_adrs, "q", ctx, all_projects=True)
+    assert payload["all_projects"] is True
+    assert payload["count"] == 2
+    projects = {row["project"] for row in payload["results"]}
+    assert projects == {"alpha", "beta"}
+
+
+def test_find_related_decisions_all_projects_merges_and_tags():
+    ctx = _make_ctx(["alpha", "beta"], {})
+    payload = _payload(server.find_related_decisions, "q", ctx, all_projects=True)
+    assert payload["all_projects"] is True
+    assert {row["project"] for row in payload["decisions"]} == {"alpha", "beta"}
+    assert {row["project"] for row in payload["related_docs"]} == {"alpha", "beta"}
+
+
+def test_find_related_decisions_single_project_passthrough_unchanged():
+    ctx = _make_ctx(["alpha"], {})
+    payload = _payload(server.find_related_decisions, "q", ctx)
+    assert "all_projects" not in payload
+    assert payload["project"] == "alpha"
+    assert "project" not in payload["decisions"][0]
+    assert "project" not in payload["related_docs"][0]
+
+
+# --- all_projects on edge-list navigation tools ----------------------------
+
+
+def test_hotspots_all_projects_merges_and_tags(monkeypatch):
+    from code_intelligence import navigation
+
+    monkeypatch.setattr(
+        navigation,
+        "hotspots",
+        lambda store, project, limit: {
+            "granularity": "symbol",
+            "count": 1,
+            "hotspots": [{"symbol_name": f"hs_{project}"}],
+        },
+    )
+    ctx = _make_ctx(["alpha", "beta"], {})
+    payload = _payload(server.hotspots, ctx, all_projects=True)
+    assert payload["all_projects"] is True
+    assert payload["count"] == 2
+    assert {row["project"] for row in payload["hotspots"]} == {"alpha", "beta"}
+    assert payload["total_available"] == 2
+
+
+def test_call_cycles_all_projects_merges_and_tags(monkeypatch):
+    from code_intelligence import navigation
+
+    monkeypatch.setattr(
+        navigation,
+        "call_cycles",
+        lambda store, project, limit: {
+            "granularity": "symbol",
+            "count": 1,
+            "truncated": False,
+            "cycles": [[f"a_{project}", f"b_{project}"]],
+        },
+    )
+    ctx = _make_ctx(["alpha", "beta"], {})
+    payload = _payload(server.call_cycles, ctx, all_projects=True)
+    assert payload["all_projects"] is True
+    assert payload["count"] == 2
+    entries = payload["cycles"]
+    assert {row["project"] for row in entries} == {"alpha", "beta"}
+    assert all("members" in row for row in entries)
+
+
+def test_call_cycles_single_project_shape_unchanged(monkeypatch):
+    from code_intelligence import navigation
+
+    monkeypatch.setattr(
+        navigation,
+        "call_cycles",
+        lambda store, project, limit: {
+            "granularity": "symbol",
+            "count": 1,
+            "truncated": False,
+            "cycles": [["a", "b"]],
+        },
+    )
+    ctx = _make_ctx(["alpha"], {})
+    payload = _payload(server.call_cycles, ctx, project="alpha")
+    assert payload["cycles"] == [["a", "b"]]
+    assert "all_projects" not in payload
+
+
+def test_callers_all_projects_merges_and_tags(monkeypatch):
+    from code_intelligence import navigation
+
+    monkeypatch.setattr(
+        navigation,
+        "callers",
+        lambda store, project, name, limit: [
+            {"edge_type": "call", "src_file": f"{project}/x.py", "src_line": 1}
+        ],
+    )
+    ctx = _make_ctx(["alpha", "beta"], {})
+    payload = _payload(server.callers, "main", ctx, all_projects=True)
+    assert payload["all_projects"] is True
+    assert payload["count"] == 2
+    assert {row["project"] for row in payload["results"]} == {"alpha", "beta"}
+
+
+def test_references_in_all_projects_merges_and_tags(monkeypatch):
+    from code_intelligence import navigation
+
+    monkeypatch.setattr(
+        navigation,
+        "references_in",
+        lambda store, project, name, limit: [
+            {"edge_type": "reference", "src_file": f"{project}/x.py", "src_line": 2}
+        ],
+    )
+    ctx = _make_ctx(["alpha", "beta"], {})
+    payload = _payload(server.references_in, "main", ctx, all_projects=True)
+    assert payload["all_projects"] is True
+    assert payload["count"] == 2
+    assert {row["project"] for row in payload["results"]} == {"alpha", "beta"}

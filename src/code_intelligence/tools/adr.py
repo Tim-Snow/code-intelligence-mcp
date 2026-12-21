@@ -14,6 +14,7 @@ from code_intelligence.app import (
     AppContext,
     ProjectRuntime,
     _project_error_payload,
+    _selected_runtimes,
     json_result,
     resolve_project,
 )
@@ -26,6 +27,7 @@ from code_intelligence.discovery import DOC_LANGUAGES
 from code_intelligence.pagination import clamp, envelope, paginate
 from code_intelligence.tools._shared import register
 
+
 @register
 def search_adrs(
     query: str,
@@ -34,12 +36,18 @@ def search_adrs(
     limit: int = 10,
     offset: int = 0,
     verbose: bool = False,
+    all_projects: bool = False,
 ) -> str:
     """Search indexed Architecture Decision Records (ADRs).
 
     Each result returns the useful location fields: ``symbol_name``,
     ``file_path``, ``start_line``, ``end_line`` and ``preview``. Pass
     ``verbose=True`` to also include ``symbol_id``.
+
+    When ``all_projects=True`` the search runs against every loaded project
+    and ``results`` is the merged list: projects are interleaved round-robin
+    (each keeps its own ranked order) so no single project dominates the page
+    and each row carries a ``project`` field.
 
     ``results`` is paged with ``limit``/``offset`` and the response carries
     ``count``, ``offset``, ``total_available`` and ``truncated``.
@@ -50,48 +58,85 @@ def search_adrs(
     limit, offset = clamp(limit, offset, 30)
     fetch_count = offset + limit
 
-    try:
-        runtime = resolve_project(state, project)
-    except ValueError as exc:
-        return json_result(_project_error_payload(exc))
+    per_project: list[list[dict[str, Any]]] = []
+    first_runtime: ProjectRuntime | None = None
+    capped = False
+
+    with state.lock:
+        try:
+            selected = _selected_runtimes(state, project, all_projects)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
 
     # Retrieval runs outside ``state.lock``: the hybrid retriever performs
     # network I/O (embedding + Qdrant) and other tools must not stall behind
     # the app lock. ``runtime.index_lock`` guards store consistency.
-    with runtime.index_lock:
-        results = runtime.retriever.search(
-            query=query,
-            project=runtime.name,
-            limit=fetch_count,
-            candidate_limit=max(40, fetch_count * 4),
-            lexical_weight=state.lexical_weight,
-            kinds={"adr"},
-        )
+    for runtime in selected:
+        if first_runtime is None:
+            first_runtime = runtime
+        with runtime.index_lock:
+            results = runtime.retriever.search(
+                query=query,
+                project=runtime.name,
+                limit=fetch_count,
+                candidate_limit=max(40, fetch_count * 4),
+                lexical_weight=state.lexical_weight,
+                kinds={"adr"},
+            )
 
-    output = []
+        # A project whose results fill the fetch window can hide further
+        # matches, so the merged total is no longer exact (same guard as
+        # search_code).
+        if len(results) >= fetch_count:
+            capped = True
 
-    for result in results:
-        source = result.get("source", "")
+        rows: list[dict[str, Any]] = []
+        for result in results:
+            source = result.get("source", "")
 
-        row = {
-            "symbol_name": result.get("symbol_name"),
-            "file_path": result.get("file_path"),
-            "start_line": result.get("start_line"),
-            "end_line": result.get("end_line"),
-            "preview": source[:1200],
-        }
+            row = {
+                "symbol_name": result.get("symbol_name"),
+                "file_path": result.get("file_path"),
+                "start_line": result.get("start_line"),
+                "end_line": result.get("end_line"),
+                "preview": source[:1200],
+            }
 
-        if verbose:
-            row["symbol_id"] = result.get("symbol_id")
+            if verbose:
+                row["symbol_id"] = result.get("symbol_id")
 
-        output.append(row)
+            if all_projects:
+                row["project"] = runtime.name
+
+            rows.append(row)
+        per_project.append(rows)
+
+    if all_projects:
+        # Round-robin across projects so one project cannot dominate the
+        # merged page; each project keeps its own ranked order.
+        output: list[dict[str, Any]] = []
+        depth = 0
+        while any(depth < len(rows) for rows in per_project):
+            for rows in per_project:
+                if depth < len(rows):
+                    output.append(rows[depth])
+            depth += 1
+    else:
+        output = [row for rows in per_project for row in rows]
 
     page = paginate(output, offset, limit)
-    total_available = len(output) if len(output) < fetch_count else None
+    total_available = None if capped else len(output)
+
+    if all_projects:
+        return json_result({
+            "all_projects": True,
+            "query": query,
+            **envelope(page, total_available, results=list(page.items)),
+        })
 
     return json_result({
         "query": query,
-        "project": runtime.name,
+        "project": first_runtime.name,
         **envelope(page, total_available, results=list(page.items)),
     })
 
@@ -250,6 +295,7 @@ def find_related_decisions(
     limit: int = 10,
     offset: int = 0,
     verbose: bool = False,
+    all_projects: bool = False,
 ) -> str:
     """Find Architecture Decision Records related to a topic or component.
 
@@ -261,6 +307,11 @@ def find_related_decisions(
     documentation sections matching the same query (guides, notes, README,
     API specs). Pass ``verbose=True`` to include ``symbol_id``.
 
+    When ``all_projects=True`` the search runs against every loaded project:
+    ``decisions`` is interleaved round-robin across projects (each keeps its
+    own ranked order) and ``related_docs`` is the merged list; every row
+    carries a ``project`` field.
+
     ``decisions`` is paged with ``limit``/``offset`` and the response carries
     ``count``, ``offset``, ``total_available`` and ``truncated``.
     """
@@ -270,57 +321,102 @@ def find_related_decisions(
     limit, offset = clamp(limit, offset, 30)
     fetch_count = offset + limit
 
-    try:
-        runtime = resolve_project(state, project)
-    except ValueError as exc:
-        return json_result(_project_error_payload(exc))
+    per_project: list[list[dict[str, Any]]] = []
+    related_docs: list[dict[str, Any]] = []
+    first_runtime: ProjectRuntime | None = None
+    capped = False
+
+    with state.lock:
+        try:
+            selected = _selected_runtimes(state, project, all_projects)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
 
     # Retrieval runs outside ``state.lock``: the hybrid retriever performs
     # network I/O (embedding + Qdrant) and other tools must not stall behind
     # the app lock. ``runtime.index_lock`` guards store consistency.
-    with runtime.index_lock:
-        adr_results = runtime.retriever.search(
-            query=query,
-            project=runtime.name,
-            limit=fetch_count,
-            candidate_limit=max(40, fetch_count * 4),
-            lexical_weight=state.lexical_weight,
-            kinds={"adr"},
-        )
-        other_results = runtime.retriever.search(
-            query=query,
-            project=runtime.name,
-            limit=5,
-            candidate_limit=20,
-            lexical_weight=state.lexical_weight,
-            kinds=set(DOC_CHUNK_KINDS) - {"adr"},
-        )
+    for runtime in selected:
+        if first_runtime is None:
+            first_runtime = runtime
+        with runtime.index_lock:
+            adr_results = runtime.retriever.search(
+                query=query,
+                project=runtime.name,
+                limit=fetch_count,
+                candidate_limit=max(40, fetch_count * 4),
+                lexical_weight=state.lexical_weight,
+                kinds={"adr"},
+            )
+            other_results = runtime.retriever.search(
+                query=query,
+                project=runtime.name,
+                limit=5,
+                candidate_limit=20,
+                lexical_weight=state.lexical_weight,
+                kinds=set(DOC_CHUNK_KINDS) - {"adr"},
+            )
 
-    decisions = adr_record_rows(runtime, adr_results, verbose=verbose)
+        # A project whose ADR results fill the fetch window can hide further
+        # matches, so the merged total is no longer exact (same guard as
+        # search_code).
+        if len(adr_results) >= fetch_count:
+            capped = True
 
-    related_docs = []
+        decisions = adr_record_rows(runtime, adr_results, verbose=verbose)
+        if all_projects:
+            for row in decisions:
+                row["project"] = runtime.name
+        per_project.append(decisions)
 
-    for result in other_results:
-        row = {
-            "symbol_name": result.get("symbol_name"),
-            "symbol_kind": result.get("symbol_kind"),
-            "file_path": result.get("file_path"),
-            "start_line": result.get("start_line"),
-            "end_line": result.get("end_line"),
-            "preview": result.get("source", "")[:1200],
-        }
+        for result in other_results:
+            row = {
+                "symbol_name": result.get("symbol_name"),
+                "symbol_kind": result.get("symbol_kind"),
+                "file_path": result.get("file_path"),
+                "start_line": result.get("start_line"),
+                "end_line": result.get("end_line"),
+                "preview": result.get("source", "")[:1200],
+            }
 
-        if verbose:
-            row["symbol_id"] = result.get("symbol_id")
+            if verbose:
+                row["symbol_id"] = result.get("symbol_id")
 
-        related_docs.append(row)
+            if all_projects:
+                row["project"] = runtime.name
 
-    page = paginate(decisions, offset, limit)
-    total_available = len(decisions) if len(decisions) < fetch_count else None
+            related_docs.append(row)
+
+    if all_projects:
+        # Round-robin across projects so one project cannot dominate the
+        # merged page; each project keeps its own ranked order.
+        output: list[dict[str, Any]] = []
+        depth = 0
+        while any(depth < len(rows) for rows in per_project):
+            for rows in per_project:
+                if depth < len(rows):
+                    output.append(rows[depth])
+            depth += 1
+    else:
+        output = [row for rows in per_project for row in rows]
+
+    page = paginate(output, offset, limit)
+    total_available = None if capped else len(output)
+
+    if all_projects:
+        return json_result({
+            "all_projects": True,
+            "query": query,
+            **envelope(
+                page,
+                total_available,
+                decisions=list(page.items),
+                related_docs=related_docs,
+            ),
+        })
 
     return json_result({
         "query": query,
-        "project": runtime.name,
+        "project": first_runtime.name,
         **envelope(
             page,
             total_available,
