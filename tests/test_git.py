@@ -144,8 +144,11 @@ def test_diff_staged_and_base_rejected(repo):
 
 
 def test_diff_truncation(repo):
-    result = gitops.diff(repo)
-    assert "diff" in result
+    full = gitops.diff(repo)
+    assert full["truncated"] is False
+    capped = gitops.diff(repo, max_chars=40)
+    assert capped["truncated"] is True
+    assert len(capped["diff"]) == 40
 
 
 def test_log(repo):

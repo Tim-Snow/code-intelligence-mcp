@@ -19,6 +19,9 @@ from pathlib import Path
 
 DEFAULT_TIMEOUT = 30
 
+#: Default cap on the diff text returned by ``diff`` (character budget).
+MAX_DIFF_CHARS = 50_000
+
 
 _COMMIT_FIELDS = "%H%x1f%an%x1f%ae%x1f%ad%x1f%P%x1f%s"
 _BRANCH_FIELDS = (
@@ -221,9 +224,14 @@ def diff(
     file_path: str | None = None,
     staged: bool = False,
     base: str | None = None,
+    max_chars: int = MAX_DIFF_CHARS,
     timeout: int = DEFAULT_TIMEOUT,
 ) -> dict:
-    """Unified diff of the worktree, the index, or against a revision."""
+    """Unified diff of the worktree, the index, or against a revision.
+
+    The diff text is bounded to ``max_chars`` characters; ``truncated`` is
+    true when the cap cut the output short.
+    """
     if staged and base:
         raise GitError("base and staged are mutually exclusive.")
     args = ["diff", "-U3", "--no-color"]
@@ -234,11 +242,16 @@ def diff(
     if file_path:
         args.extend(["--", validate_relative_path(file_path)])
     output = _git(root, args, timeout=timeout)
+    max_chars = max(1, int(max_chars))
+    truncated = len(output) > max_chars
+    if truncated:
+        output = output[:max_chars]
     return {
         "staged": staged,
         "base": base,
         "path": validate_relative_path(file_path) if file_path else None,
         "diff": output,
+        "truncated": truncated,
     }
 
 

@@ -72,6 +72,7 @@ async def git_diff(
     file_path: str | None = None,
     staged: bool = False,
     base: str | None = None,
+    max_chars: int = gitops.MAX_DIFF_CHARS,
     project: str | None = None,
 ) -> str:
     """Show a unified diff of the worktree, the index, or against a revision.
@@ -81,6 +82,8 @@ async def git_diff(
     a revision (mutually exclusive with ``staged``); an optional ``file_path``
     (relative to the project root) scopes the diff to one file. Refs and paths
     are validated and the invocation runs under the configured git timeout.
+    The diff text is bounded to ``max_chars`` characters; ``truncated`` is
+    true when the cap cut the diff short.
     """
 
     state = ctx.request_context.lifespan_context
@@ -97,6 +100,7 @@ async def git_diff(
                 file_path=file_path,
                 staged=staged,
                 base=base,
+                max_chars=max_chars,
                 timeout=state.git_timeout,
             )
         except GitError as exc:

@@ -286,7 +286,7 @@ Inspection of the project's git repository (requires git on `PATH` and a reposit
 | Tool | Purpose |
 | --- | --- |
 | `git_status` | Current branch and changed files: staged, unstaged and untracked. Untracked directories are reported as a single entry, so `counts.untracked` counts directory entries, not every untracked file inside them. |
-| `git_diff` | Unified diff of the worktree or index, or between two revisions. |
+| `git_diff` | Unified diff of the worktree or index, or between two revisions. Bounded to `max_chars` (default 50000) with a `truncated` flag. |
 | `git_log` | Recent commits with author and date; optionally scoped to a file. |
 | `git_blame` | Per-line commit attribution for a file, collapsed into runs. |
 | `git_changed_files` | Files changed between two revisions, or a revision and the worktree (rename-aware). |
