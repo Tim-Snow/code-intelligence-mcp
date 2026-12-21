@@ -464,6 +464,71 @@ def test_edges_for_name_limit(store):
     assert len(store.edges_for_name(PROJECT, "n", "call", limit=3)) == 3
 
 
+def test_edges_for_name_src_file_filter(store):
+    store.replace_file_edges(
+        PROJECT,
+        "a.py",
+        [EdgeStub("a.py", 2, "helper", "call")],
+        [ImportStub("a.py", "helper", "helper", "python")],
+    )
+    store.replace_file_edges(
+        PROJECT,
+        "b.py",
+        [EdgeStub("b.py", 4, "helper", "call")],
+        [],
+    )
+    rows = store.edges_for_name(PROJECT, "helper", src_file="a.py")
+    assert {r["src_file"] for r in rows} == {"a.py"}
+    assert {r["edge_type"] for r in rows} == {"call", "import"}
+    # Without the filter, both files are reported.
+    assert {r["src_file"] for r in store.edges_for_name(PROJECT, "helper")} == {
+        "a.py",
+        "b.py",
+    }
+
+
+def test_definitions_for_name_lists_code_definitions(store):
+    from code_intelligence.chunking.ast import CodeChunk
+
+    def chunk(file, name, kind, start, end, symbol_id):
+        return CodeChunk(
+            project=PROJECT,
+            file_path=file,
+            language="python",
+            symbol_name=name,
+            symbol_kind=kind,
+            parent_context=None,
+            start_line=start,
+            end_line=end,
+            source=f"def {name}(): ...",
+            symbol_id=symbol_id,
+            qualified_name=f"mod.{name}",
+        )
+
+    store.replace_file(
+        PROJECT,
+        "a.py",
+        [
+            chunk("a.py", "helper", "function", 1, 2, "a.py:1:0"),
+            chunk("a.py", "main", "function", 4, 5, "a.py:4:0"),
+        ],
+    )
+    store.replace_file(
+        PROJECT,
+        "README.md",
+        [chunk("README.md", "helper", "note", 1, 3, "README.md:1:0")],
+    )
+
+    rows = store.definitions_for_name(PROJECT, "helper")
+    # Documentation kinds are excluded: only the code definition remains.
+    assert [r["file_path"] for r in rows] == ["a.py"]
+    assert rows[0]["symbol_kind"] == "function"
+    assert rows[0]["symbol_id"] == "a.py:1:0"
+    assert store.definitions_for_name(PROJECT, "main")
+    # Exact name only: no partial matching.
+    assert store.definitions_for_name(PROJECT, "help") == []
+
+
 def test_remove_file_edges_deletes_both_tables(store):
     store.replace_file_edges(
         PROJECT,

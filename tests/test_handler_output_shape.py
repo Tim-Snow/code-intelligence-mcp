@@ -1119,3 +1119,105 @@ def test_every_tool_module_is_registered_on_the_shared_server():
         "investigate_symbol", "review_changes",
     }
     assert names == expected
+
+
+# --- query_symbol_edges: same-name disambiguation, file filter, all_projects --
+
+
+_EDGE_ROWS = [
+    {"edge_type": "call", "src_file": "a.py", "src_line": 3, "src_symbol": "main", "detail": None},
+    {"edge_type": "reference", "src_file": "b.py", "src_line": 9, "src_symbol": None, "detail": None},
+]
+
+_DEFINITION_ROWS = [
+    {"file_path": "a.py", "symbol_id": "a.py:1:0", "qualified_name": "pkg.helper",
+     "symbol_kind": "function", "start_line": 1, "end_line": 2},
+    {"file_path": "c.py", "symbol_id": "c.py:1:0", "qualified_name": "other.helper",
+     "symbol_kind": "function", "start_line": 1, "end_line": 2},
+]
+
+
+def _make_edges_ctx(project_names=("proj",)):
+    """A fake ctx whose edge-store stub records how it was queried.
+
+    ``edges_for_name`` returns fresh copies so per-row ``project`` tagging
+    in aggregate mode cannot leak between projects.
+    """
+    calls: list[dict] = []
+
+    def edges_for_name(project, name, edge_type=None, limit=50, src_file=None):
+        calls.append(
+            {"project": project, "name": name, "edge_type": edge_type,
+             "limit": limit, "src_file": src_file}
+        )
+        return [dict(row) for row in _EDGE_ROWS]
+
+    def definitions_for_name(project, name, limit=200):
+        calls.append({"project": project, "definitions_for": name})
+        return [dict(row) for row in _DEFINITION_ROWS]
+
+    projects = {
+        name: SimpleNamespace(
+            name=name,
+            index_lock=threading.RLock(),
+            root="proj",
+            retriever=SimpleNamespace(search=lambda **_kwargs: []),
+            lexical_store=SimpleNamespace(
+                edges_for_name=edges_for_name,
+                definitions_for_name=definitions_for_name,
+            ),
+        )
+        for name in project_names
+    }
+    state = AppContext(
+        projects=projects,
+        embedder=object(),
+        lock=threading.RLock(),
+        configured_projects={},
+    )
+    ctx = SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
+    return ctx, calls
+
+
+def test_query_symbol_edges_reports_definitions_and_ambiguity():
+    ctx, _calls = _make_edges_ctx()
+    payload = _payload(server.query_symbol_edges, "helper", ctx)
+    assert payload["project"] == "proj"
+    assert payload["ambiguous"] is True
+    assert [d["file_path"] for d in payload["definitions"]] == ["a.py", "c.py"]
+    for key in ("file_path", "qualified_name", "symbol_kind", "start_line", "end_line"):
+        assert key in payload["definitions"][0], f"definition missing {key!r}"
+    _assert_envelope_fields(payload)
+    assert payload["count"] == 2
+    assert payload["total_available"] == 2
+
+
+def test_query_symbol_edges_passes_file_path_filter():
+    ctx, calls = _make_edges_ctx()
+    payload = _payload(
+        server.query_symbol_edges, "helper", ctx, file_path="pkg\\a.py"
+    )
+    assert payload["file_path"] == "pkg/a.py"
+    edge_call = next(c for c in calls if "src_file" in c)
+    assert edge_call["src_file"] == "pkg/a.py"
+
+
+def test_query_symbol_edges_rejects_non_relative_file_path():
+    ctx, _calls = _make_edges_ctx()
+    payload = _payload(server.query_symbol_edges, "helper", ctx, file_path="/etc/a.py")
+    assert "relative" in payload["error"]
+    payload = _payload(server.query_symbol_edges, "helper", ctx, file_path="a/../../b.py")
+    assert "relative" in payload["error"]
+
+
+def test_query_symbol_edges_all_projects_merges_and_tags():
+    ctx, _calls = _make_edges_ctx(("alpha", "beta"))
+    payload = _payload(
+        server.query_symbol_edges, "helper", ctx, all_projects=True
+    )
+    assert payload["all_projects"] is True
+    assert payload["count"] == 4
+    assert {row["project"] for row in payload["results"]} == {"alpha", "beta"}
+    assert {d["project"] for d in payload["definitions"]} == {"alpha", "beta"}
+    assert payload["ambiguous"] is True
+    _assert_envelope_fields(payload)

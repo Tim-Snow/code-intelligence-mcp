@@ -230,7 +230,7 @@ The server is intended for use on a trusted local network. Keep its network expo
 | --- | --- |
 | `search_code` | Search indexed source code using hybrid retrieval; tests rank below implementations, `exclude_tests=True` drops them; `verbose=True` adds `symbol_id`, `rrf_score`, `semantic_rank`, `lexical_rank`. |
 | `find_symbol` | Find a symbol by name; `verbose=True` adds `symbol_id` — a readable `path:line:col` / `path:line:end` locator. |
-| `query_symbol_edges` | Find call, reference and import edges that point at a symbol name. |
+| `query_symbol_edges` | Find call, reference and import edges that point at a symbol name; `definitions` lists every code definition of the name with an `ambiguous` flag for same-name disambiguation by file; `file_path` restricts edges to one source file; `all_projects=True` merges every loaded project. |
 | `get_symbol` | Retrieve a symbol and its source. |
 | `get_file_structure` | Inspect the structure of a source file. |
 | `index_status` | Inspect project indexing status, vector/lexical count consistency, health status, watcher queue depth and indexing metrics. |
@@ -561,9 +561,6 @@ The actual source tree may contain additional modules.
 - **Per-file index wait** — block until a written file is indexed (currently only
   `reindex_project` waits at whole-project granularity; single writes can report
   `reindexed: false` and leave timing to the watcher).
-- **Rename assistance** — list every definition, reference and edge touching a symbol
-  name across projects to prepare a safe rename, extending `query_symbol_edges` with
-  same-name disambiguation by file.
 - **ADR lint** — validate a record against the MADR template (`docs/adr/template.md`)
   and report missing sections before indexing.
 - **Agent memory** — a small task/decision scratchpad per project (facts and progress

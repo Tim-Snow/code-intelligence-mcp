@@ -188,6 +188,7 @@ class LexicalGraphQueries:
         name: str,
         edge_type: str | None = None,
         limit: int = 50,
+        src_file: str | None = None,
     ) -> list[dict]:
         """Call, reference and import edges that point at ``name``.
 
@@ -195,7 +196,9 @@ class LexicalGraphQueries:
         src_symbol, detail}`` with ``detail`` None. Import rows carry
         ``{edge_type, src_file, detail}`` where ``detail`` is the import
         path; imports are not attributed to a source line, so they carry
-        no ``src_line`` key.
+        no ``src_line`` key. When ``src_file`` is set, only edges that
+        originate in that file are returned (per-file disambiguation for
+        same-name lookups).
         """
         limit = max(1, min(limit, 1000))
         call_sql = (
@@ -210,11 +213,16 @@ class LexicalGraphQueries:
             "SELECT src_file, import_path, import_name FROM symbol_imports "
             "WHERE project = ? AND (import_name = ? OR import_path = ?)"
         )
+        file_filter = ""
+        file_params: tuple = ()
+        if src_file is not None:
+            file_filter = " AND src_file = ?"
+            file_params = (src_file,)
 
         results: list[dict] = []
 
         if edge_type in (None, "call"):
-            for row in self.fetchall(call_sql, (project, name)):
+            for row in self.fetchall(call_sql + file_filter, (project, name, *file_params)):
                 results.append({
                     "edge_type": "call",
                     "src_file": row["src_file"],
@@ -223,7 +231,7 @@ class LexicalGraphQueries:
                     "detail": None,
                 })
         if edge_type in (None, "reference"):
-            for row in self.fetchall(ref_sql, (project, name)):
+            for row in self.fetchall(ref_sql + file_filter, (project, name, *file_params)):
                 results.append({
                     "edge_type": "reference",
                     "src_file": row["src_file"],
@@ -232,7 +240,9 @@ class LexicalGraphQueries:
                     "detail": None,
                 })
         if edge_type in (None, "import"):
-            for row in self.fetchall(imp_sql, (project, name, name)):
+            for row in self.fetchall(
+                imp_sql + file_filter, (project, name, name, *file_params)
+            ):
                 results.append({
                     "edge_type": "import",
                     "src_file": row["src_file"],
@@ -247,6 +257,29 @@ class LexicalGraphQueries:
             )
         )
         return results[:limit]
+
+    def definitions_for_name(
+        self, project: str, name: str, limit: int = 200
+    ) -> list[dict]:
+        """Every indexed code definition of the exact symbol ``name``.
+
+        Documentation sections (readme, api-spec, adr, guide, note) are
+        excluded: they are not rename targets. Rows carry ``{file_path,
+        symbol_id, qualified_name, symbol_kind, start_line, end_line}``
+        ordered by file and start line. Callers use this to disambiguate
+        name-based edge results when several files define the same name.
+        """
+        limit = max(1, min(limit, 1000))
+        placeholders = ",".join("?" for _ in DOC_CHUNK_KINDS)
+        rows = self.fetchall(
+            "SELECT file_path, symbol_id, qualified_name, symbol_kind, "
+            "start_line, end_line FROM code_chunks_fts "
+            "WHERE project = ? AND symbol_name = ? "
+            f"AND symbol_kind NOT IN ({placeholders}) "
+            "ORDER BY file_path, start_line",
+            (project, name, *sorted(DOC_CHUNK_KINDS)),
+        )
+        return [dict(row) for row in rows][:limit]
 
     def edge_count(self, project: str) -> int:
         with self._lock:

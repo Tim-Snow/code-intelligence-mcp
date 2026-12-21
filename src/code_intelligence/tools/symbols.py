@@ -195,14 +195,25 @@ def query_symbol_edges(
     edge_type: str | None = None,
     limit: int = 50,
     offset: int = 0,
+    file_path: str | None = None,
+    all_projects: bool = False,
 ) -> str:
     """Find call, reference and import edges that point at a symbol name.
 
     Answers "where is this symbol used": call sites, identifier references
-    and imports across the project. ``edge_type`` optionally filters to
-    ``call``, ``reference`` or ``import``. ``results`` is paged with
-    ``limit``/``offset``; ``total_available`` is ``None`` when the fetch cap
-    cut the edge list short.
+    and imports across the project, alongside ``definitions`` — every indexed
+    code definition of the name (file, qualifier, kind and line range) with
+    an ``ambiguous`` flag when more than one definition shares the name, so
+    name-based edge results can be disambiguated per file before a rename.
+    ``edge_type`` optionally filters to ``call``, ``reference`` or ``import``;
+    ``file_path`` restricts the edges to those originating in one file (a
+    relative path). ``results`` is paged with ``limit``/``offset``;
+    ``total_available`` is ``None`` when the fetch cap cut the edge list
+    short. ``definitions`` is bounded (capped at 200) and not paged.
+
+    When ``all_projects=True`` the lookup runs against every loaded project
+    and ``results`` and ``definitions`` are the merged lists (each row
+    carries a ``project`` field).
     """
     state = ctx.request_context.lifespan_context
 
@@ -211,30 +222,78 @@ def query_symbol_edges(
             "error": "edge_type must be 'call', 'reference' or 'import'"
         })
 
+    source_file = None
+    if file_path is not None:
+        relative = Path(file_path.replace("\\", "/"))
+        if relative.is_absolute() or ".." in relative.parts:
+            return json_result({
+                "error": "File path must be relative to the project root."
+            })
+        source_file = relative.as_posix()
+
     limit, offset = clamp(limit, offset)
     fetch_count = offset + limit
 
+    rows: list[dict] = []
+    definitions: list[dict] = []
+    first_runtime: ProjectRuntime | None = None
+    capped = False
+
     with state.lock:
         try:
-            runtime = resolve_project(state, project)
+            selected = _selected_runtimes(state, project, all_projects)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        rows = runtime.lexical_store.edges_for_name(
-            runtime.name,
-            symbol_name,
-            edge_type=edge_type,
-            limit=fetch_count,
+
+        for runtime in selected:
+            if first_runtime is None:
+                first_runtime = runtime
+            edge_rows = runtime.lexical_store.edges_for_name(
+                runtime.name,
+                symbol_name,
+                edge_type=edge_type,
+                limit=fetch_count,
+                src_file=source_file,
+            )
+            if len(edge_rows) >= fetch_count:
+                capped = True
+            for row in edge_rows:
+                if all_projects:
+                    row["project"] = runtime.name
+                rows.append(row)
+            for definition in runtime.lexical_store.definitions_for_name(
+                runtime.name, symbol_name
+            ):
+                if all_projects:
+                    definition["project"] = runtime.name
+                definitions.append(definition)
+
+    rows.sort(
+        key=lambda r: (
+            {"call": 0, "reference": 1, "import": 2}[r["edge_type"]],
+            r["src_file"],
+            r.get("src_line") or 0,
         )
+    )
 
     page = paginate(rows, offset, limit)
-    total_available = len(rows) if len(rows) < fetch_count else None
+    total_available = None if capped else len(rows)
 
-    return json_result({
-        "project": runtime.name,
+    if all_projects:
+        result: dict[str, Any] = {"all_projects": True}
+    else:
+        result = {"project": first_runtime.name}
+    result.update({
         "symbol_name": symbol_name,
         "edge_type": edge_type,
-        **envelope(page, total_available, results=list(page.items)),
+        "ambiguous": len(definitions) > 1,
+        "definitions": definitions,
     })
+    if source_file is not None:
+        result["file_path"] = source_file
+    result.update(envelope(page, total_available, results=list(page.items)))
+
+    return json_result(result)
 
 
 @register
