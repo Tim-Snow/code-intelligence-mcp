@@ -141,6 +141,7 @@ from code_intelligence.tools.diagnostics import (  # noqa: F401
     run_tests,
     run_test_for_file,
     run_build,
+    run_check,
     get_test_failures,
     get_coverage,
 )

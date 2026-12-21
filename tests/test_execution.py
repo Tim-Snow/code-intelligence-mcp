@@ -174,6 +174,68 @@ def test_npm_build_requires_script(tmp_path):
         execops._build_command(tmp_path, runner)
 
 
+# --- run_check: lint/format plans -------------------------------------------
+
+
+def test_check_mode_rejected(tmp_path):
+    (tmp_path / "pyproject.toml").write_text("[project]\nname = \"demo\"\n")
+    with pytest.raises(ExecutionError):
+        execops.run_check(tmp_path, mode="styles")
+
+
+def test_check_plan_python_ruff_commands(python_project):
+    plan = execops._check_plan(python_project, execops.Runner("pytest", "python"), "all")
+    assert [item["name"] for item in plan] == ["lint", "format"]
+    assert plan[0]["cmd"][-1] == "check"
+    assert plan[1]["cmd"][-2:] == ["format", "--check"]
+    assert all("-m" in item["cmd"] and "ruff" in item["cmd"] for item in plan)
+
+
+def test_check_plan_python_lint_only(python_project):
+    plan = execops._check_plan(python_project, execops.Runner("pytest", "python"), "lint")
+    assert [item["name"] for item in plan] == ["lint"]
+
+
+def test_check_plan_cargo_commands(tmp_path):
+    plan = execops._check_plan(tmp_path, execops.Runner("cargo", "rust"), "all")
+    assert [item["name"] for item in plan] == ["lint", "format"]
+    assert plan[0]["cmd"][:3] == ["cargo", "clippy", "--color"]
+    assert "--" in plan[1]["cmd"] and plan[1]["cmd"][-1] == "--check"
+
+
+def test_check_plan_go_format_flags_unformatted(tmp_path):
+    plan = execops._check_plan(tmp_path, execops.Runner("go", "go"), "all")
+    fmt = next(item for item in plan if item["name"] == "format")
+    assert fmt["empty_output_is_success"] is True
+
+
+def test_check_plan_npm_requires_lint_and_prettier(tmp_path):
+    (tmp_path / "package.json").write_text('{"name": "x"}')
+    plan = execops._check_plan(
+        tmp_path, execops.Runner("npm", "javascript"), "all"
+    )
+    assert all(not item["cmd"] and item.get("reason") for item in plan)
+    with pytest.raises(ExecutionError, match="No lint/format checks"):
+        execops.run_check(tmp_path, mode="all")
+
+
+def test_check_plan_npm_lint_script(tmp_path):
+    (tmp_path / "package.json").write_text(
+        '{"name": "x", "scripts": {"lint": "eslint ."}}'
+    )
+    plan = execops._check_plan(
+        tmp_path, execops.Runner("npm", "javascript"), "lint"
+    )
+    assert plan[0]["cmd"][:4] == ["npm", "run", "lint", "--silent"]
+
+
+def test_check_plan_unsupported_runner(tmp_path):
+    with pytest.raises(ExecutionError):
+        execops._check_plan(tmp_path, execops.Runner("maven", "java"), "all")
+    with pytest.raises(ExecutionError):
+        execops._check_plan(tmp_path, execops.Runner("gradle", "java"), "all")
+
+
 # --- Parsers (pure) ----------------------------------------------------------
 
 
@@ -519,3 +581,67 @@ def test_timeout_kills_process(tmp_path):
     elapsed = time.monotonic() - started
     assert "timed out" in str(exc.value)
     assert elapsed < 15, f"timeout kill took too long ({elapsed:.1f}s)"
+
+
+# --- Live ruff checks ---------------------------------------------------------
+
+
+def _skip_if_no_ruff():
+    venv_ruff = REPO_VENV / "bin" / "ruff"
+    if venv_ruff.is_file():
+        return
+    import importlib.util
+
+    if importlib.util.find_spec("ruff") is None:
+        pytest.skip("ruff package not installed")
+
+
+@pytest.mark.skipif(not PYTEST_AVAILABLE, reason="no venv pytest")
+def test_run_check_python_live(tmp_path):
+    root = tmp_path / "clean"
+    root.mkdir()
+    (root / "pyproject.toml").write_text("[project]\nname = \"clean\"\n")
+    (root / "app.py").write_text("def add(a, b):\n    return a + b\n")
+    _link_venv(root)
+    _skip_if_no_ruff()
+    result = execops.run_check(root)
+    assert result["mode"] == "all"
+    assert result["success"] is True
+    assert [check["name"] for check in result["checks"]] == ["lint", "format"]
+    assert all(check["skipped"] is False for check in result["checks"])
+    assert all(check["exit_code"] == 0 for check in result["checks"])
+
+
+@pytest.mark.skipif(not PYTEST_AVAILABLE, reason="no venv pytest")
+def test_run_check_reports_findings(tmp_path):
+    root = tmp_path / "dirty"
+    root.mkdir()
+    (root / "pyproject.toml").write_text("[project]\nname = \"dirty\"\n")
+    # F401 (unused import) fails the lint check; the file is formatted fine.
+    (root / "app.py").write_text("import os\n\n\ndef add(a, b):\n    return a + b\n")
+    _link_venv(root)
+    _skip_if_no_ruff()
+    result = execops.run_check(root, mode="lint")
+    assert result["success"] is False
+    lint = result["checks"][0]
+    assert lint["name"] == "lint"
+    assert lint["skipped"] is False
+    assert lint["exit_code"] != 0
+    assert "F401" in lint["stdout"]
+
+
+@pytest.mark.skipif(not PYTEST_AVAILABLE, reason="no venv pytest")
+def test_run_check_requires_ruff(tmp_path):
+    root = tmp_path / "no_ruff"
+    root.mkdir()
+    (root / "pyproject.toml").write_text("[project]\nname = \"no_ruff\"\n")
+    (root / "app.py").write_text("def add(a, b):\n    return a + b\n")
+    _link_venv(root)
+    import importlib.util
+
+    if importlib.util.find_spec("ruff") is not None:
+        pytest.skip("ruff is importable; cannot test the missing-ruff path")
+    # Force the project python to a bare interpreter without ruff: the venv
+    # symlink already lacks the ruff binary; python -m ruff must fail.
+    with pytest.raises(ExecutionError, match="ruff"):
+        execops.run_check(root, mode="lint")

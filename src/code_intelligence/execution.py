@@ -386,6 +386,221 @@ def run_build(
     return result
 
 
+CHECK_MODES = ("lint", "format", "all")
+
+
+def _validate_check_mode(mode: str) -> str:
+    text = str(mode).strip().lower()
+    if text not in CHECK_MODES:
+        raise ExecutionError(
+            f"Unknown check mode '{mode}'. Use one of: {', '.join(CHECK_MODES)}."
+        )
+    return text
+
+
+def _npm_scripts(root: Path) -> dict:
+    try:
+        scripts = json.loads((root / "package.json").read_text(encoding="utf-8"))[
+            "scripts"
+        ]
+    except (OSError, ValueError, KeyError):
+        return {}
+    return scripts if isinstance(scripts, dict) else {}
+
+
+def _check_plan(
+    root: Path, runner: Runner, mode: str
+) -> list[dict]:
+    """Build the read-only lint/format check plan for the detected runner.
+
+    Each entry carries ``name`` (lint|format) and ``cmd`` (empty when the
+    check is statically unavailable, with ``reason``); ``probe`` optionally
+    verifies the tool exists before running (a failed probe either skips the
+    check with ``probe_skip_reason`` or raises ``probe_fail_message``);
+    ``empty_output_is_success`` marks tools that report findings by printing
+    them while exiting zero (``gofmt -l``).
+    """
+    if runner.kind == "pytest":
+        py = _python_prefix(root)
+        probe = [*py, "-m", "ruff", "--version"]
+        fail_message = (
+            "The 'ruff' package is not installed in the project's Python "
+            "environment. Install it with e.g. `.venv/bin/pip install ruff`."
+        )
+        plan = []
+        if mode in ("lint", "all"):
+            plan.append(
+                {
+                    "name": "lint",
+                    "cmd": [*py, "-m", "ruff", "check"],
+                    "probe": probe,
+                    "probe_fail_message": fail_message,
+                }
+            )
+        if mode in ("format", "all"):
+            plan.append(
+                {
+                    "name": "format",
+                    "cmd": [*py, "-m", "ruff", "format", "--check"],
+                    "probe": probe,
+                    "probe_fail_message": fail_message,
+                }
+            )
+        return plan
+    if runner.kind == "cargo":
+        plan = []
+        if mode in ("lint", "all"):
+            plan.append(
+                {
+                    "name": "lint",
+                    "cmd": ["cargo", "clippy", "--color", "never"],
+                    "probe": ["cargo", "clippy", "--version"],
+                    "probe_skip_reason": "clippy is not installed for this toolchain",
+                }
+            )
+        if mode in ("format", "all"):
+            plan.append({"name": "format", "cmd": ["cargo", "fmt", "--", "--check"]})
+        return plan
+    if runner.kind == "go":
+        plan = []
+        if mode in ("lint", "all"):
+            plan.append({"name": "lint", "cmd": ["go", "vet", "./..."]})
+        if mode in ("format", "all"):
+            plan.append(
+                {
+                    "name": "format",
+                    "cmd": ["gofmt", "-l", "."],
+                    "empty_output_is_success": True,
+                }
+            )
+        return plan
+    if runner.kind == "npm":
+        scripts = _npm_scripts(root)
+        prettier = root / "node_modules" / ".bin" / "prettier"
+        plan = []
+        if mode in ("lint", "all"):
+            if "lint" in scripts:
+                plan.append({"name": "lint", "cmd": ["npm", "run", "lint", "--silent"]})
+            else:
+                plan.append(
+                    {
+                        "name": "lint",
+                        "cmd": [],
+                        "reason": "package.json does not define a lint script",
+                    }
+                )
+        if mode in ("format", "all"):
+            if prettier.is_file():
+                plan.append({"name": "format", "cmd": [str(prettier), "--check", "."]})
+            else:
+                plan.append(
+                    {
+                        "name": "format",
+                        "cmd": [],
+                        "reason": "no local prettier binary (node_modules/.bin/prettier)",
+                    }
+                )
+        return plan
+    raise ExecutionError(
+        "No lint/format checks are defined for maven or gradle projects yet."
+    )
+
+
+def run_check(
+    root: Path,
+    *,
+    mode: str = "all",
+    timeout: int = DEFAULT_TIMEOUT,
+) -> dict:
+    """Run the project's lint and format checks without modifying files.
+
+    Checks are fixed per-runner command templates (ruff, cargo clippy and
+    fmt, go vet and gofmt, npm lint script and local prettier), run as
+    separate bounded subprocesses in the project root, each under the same
+    hard timeout. ``mode`` selects ``lint``, ``format`` or ``all`` (default);
+    the aggregate ``success`` is the conjunction of all non-skipped checks.
+    """
+    runner = _require_runner(root)
+    mode = _validate_check_mode(mode)
+    plan = _check_plan(root, runner, mode)
+    runnable = [item for item in plan if item["cmd"] and not item.get("reason")]
+    if not runnable:
+        reasons = "; ".join(item["reason"] for item in plan if item.get("reason"))
+        raise ExecutionError(f"No lint/format checks are available: {reasons}.")
+
+    started = time.monotonic()
+    checks = []
+    success = True
+    truncated_any = False
+    for item in plan:
+        if not item["cmd"] or item.get("reason"):
+            checks.append(
+                {
+                    "name": item["name"],
+                    "command": item["cmd"],
+                    "skipped": True,
+                    "reason": item.get("reason"),
+                    "exit_code": None,
+                    "success": None,
+                    "duration_s": 0.0,
+                    "stdout": "",
+                    "stderr": "",
+                    "truncated": False,
+                }
+            )
+            continue
+        if item.get("probe"):
+            probe = _execute(root, item["probe"], runner=runner, timeout=timeout)
+            if not probe["success"]:
+                if item.get("probe_skip_reason"):
+                    checks.append(
+                        {
+                            "name": item["name"],
+                            "command": item["cmd"],
+                            "skipped": True,
+                            "reason": item["probe_skip_reason"],
+                            "exit_code": None,
+                            "success": None,
+                            "duration_s": 0.0,
+                            "stdout": "",
+                            "stderr": "",
+                            "truncated": False,
+                        }
+                    )
+                    continue
+                raise ExecutionError(item["probe_fail_message"])
+        result = _execute(root, item["cmd"], runner=runner, timeout=timeout)
+        check_success = result["success"]
+        if item.get("empty_output_is_success"):
+            # gofmt -l lists unformatted files and still exits zero.
+            check_success = check_success and not result["stdout"].strip()
+        success = success and check_success
+        truncated_any = truncated_any or result["truncated"]
+        checks.append(
+            {
+                "name": item["name"],
+                "command": item["cmd"],
+                "skipped": False,
+                "reason": None,
+                "exit_code": result["exit_code"],
+                "success": check_success,
+                "duration_s": result["duration_s"],
+                "stdout": result["stdout"],
+                "stderr": result["stderr"],
+                "truncated": result["truncated"],
+            }
+        )
+
+    return {
+        "runner": runner.kind,
+        "mode": mode,
+        "success": success,
+        "duration_s": round(time.monotonic() - started, 2),
+        "checks": checks,
+        "truncated": truncated_any,
+    }
+
+
 def get_test_failures(
     root: Path,
     *,

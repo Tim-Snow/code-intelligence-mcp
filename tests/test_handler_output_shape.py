@@ -1568,7 +1568,8 @@ def test_every_tool_module_is_registered_on_the_shared_server():
         "index_status", "reindex_project", "get_service_status",
         "get_recent_logs", "search_logs", "get_application_errors",
         "inspect_process", "get_system_resources", "run_tests",
-        "run_test_for_file", "run_build", "get_test_failures", "get_coverage",
+        "run_test_for_file", "run_build", "run_check",
+        "get_test_failures", "get_coverage",
         # graph
         "graph_summary", "explain_module", "entry_points", "dead_code",
         "hotspots",

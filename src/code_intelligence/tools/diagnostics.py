@@ -568,6 +568,30 @@ async def run_build(
 
 
 @register
+async def run_check(
+    ctx: Context[AppContext],
+    mode: str = "all",
+    project: str | None = None,
+) -> str:
+    """Run the project's lint and format checks without modifying files.
+
+    Uses fixed per-runner command templates (Python: ruff check and ruff
+    format --check, requires ruff in the project environment; Rust: cargo
+    clippy, skipped when clippy is not installed, and cargo fmt --check; Go:
+    go vet and gofmt -l, unformatted files failing the format check; npm: the
+    package's lint script and the local prettier binary) selected by ``mode``
+    (lint, format or all, default). Each check runs as a separate bounded
+    subprocess in the project root under the configured execution timeout;
+    ``checks`` reports per-check exit code, success and bounded output, and
+    the aggregate ``success`` is the conjunction of all non-skipped checks.
+    Maven and gradle projects have no defined checks yet.
+    """
+
+    state = ctx.request_context.lifespan_context
+    return await _execution_call(state, project, execops.run_check, mode=mode)
+
+
+@register
 async def get_test_failures(
     ctx: Context[AppContext],
     file_path: str | None = None,
