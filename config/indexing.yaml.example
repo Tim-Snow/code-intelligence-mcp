@@ -49,7 +49,8 @@ qdrant:
 # git:
 #   timeout: 30            # seconds per git invocation
 #   # Opt in to the write-side git tools (git_stage, git_commit,
-#   # git_checkout). Off by default; the read-only tools are unaffected.
+#   # git_checkout, git_restore). Off by default; the read-only
+#   # tools are unaffected.
 #   write:
 #     enabled: false
 

@@ -5,8 +5,8 @@ project root. Only a fixed set of subcommands is ever invoked and
 user-supplied refs and paths are validated before use, so no arbitrary
 git arguments or shell strings can reach the process. The read-only
 queries are always available; the write operations (``stage``, ``commit``,
-``checkout``) are exposed to MCP callers only when ``git.write.enabled``
-is set in ``indexing.yaml``.
+``checkout``, ``restore``) are exposed to MCP callers only when
+``git.write.enabled`` is set in ``indexing.yaml``.
 """
 
 from __future__ import annotations
@@ -677,6 +677,25 @@ def commit(
         raise GitError("No staged changes; stage files first with git_stage.")
     _git(root, ["commit", "-m", message], timeout=timeout)
     return commit_summary(root, revision="HEAD", timeout=timeout)
+
+
+def restore(
+    root: Path,
+    paths: list[str],
+    *,
+    timeout: int = DEFAULT_TIMEOUT,
+) -> dict:
+    """Discard worktree changes for ``paths`` and report the resulting status.
+
+    Write-side counterpart of ``stage``: restores each path to its staged
+    (index) version via ``git checkout -- <paths>``. Staged changes stay in
+    the index and untracked files are untouched.
+    """
+    validated = [validate_relative_path(path) for path in (paths or [])]
+    if not validated:
+        raise GitError("Provide paths to restore.")
+    _git(root, ["checkout", "--", *validated], timeout=timeout)
+    return status(root, limit=1000, timeout=timeout)
 
 
 def checkout(

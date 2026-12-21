@@ -195,7 +195,7 @@ qdrant:
 | `server.allowed_hosts` | Host headers accepted by DNS rebinding protection (default `localhost:<port>` and `127.0.0.1:<port>`; add the LAN address clients use). |
 | `server.allowed_origins` | Origin headers accepted in addition to allowed hosts (default none). |
 | `git.timeout` | Timeout in seconds per git tool invocation (default 30). |
-| `git.write.enabled` | Enables the write-side git tools (`git_stage`, `git_commit`, `git_checkout`); default `false`. The read-only git tools are unaffected. |
+| `git.write.enabled` | Enables the write-side git tools (`git_stage`, `git_commit`, `git_checkout`, `git_restore`); default `false`. The read-only git tools are unaffected. |
 | `commit_message.model` | Ollama chat model that reads the diff and writes the Conventional Commits message for `generate_conventional_commit_message`; unset or unreachable falls back to the built-in heuristic (named in `fallback_reason`). |
 | `commit_message.base_url` | Ollama endpoint for commit message drafting (default `http://localhost:11434`). |
 | `commit_message.timeout` | Request timeout in seconds for commit message drafting (default 60). |
@@ -296,9 +296,10 @@ Inspection of the project's git repository (requires git on `PATH` and a reposit
 | `generate_conventional_commit_message` | Draft a Conventional Commits message from staged, unstaged or base changes (LLM-drafted, heuristic fallback); nothing is committed. |
 | `git_stage` | Stage files (`paths` list, or `all: true` for every change) and report the resulting status. Disabled unless `git.write.enabled` is set. |
 | `git_commit` | Commit the staged changes with a message and return the commit summary; unstaged and untracked changes are untouched. Disabled unless `git.write.enabled` is set. |
+| `git_restore` | Discard worktree changes for the given paths, restoring them to their staged version (`git checkout -- <paths>`) and reporting the resulting status; staged and untracked files are untouched. Disabled unless `git.write.enabled` is set. |
 | `git_checkout` | Switch branches (`create: true` creates a new one at HEAD); the watcher reconciles the index afterwards. Disabled unless `git.write.enabled` is set. |
 
-All refs and paths are validated, output is bounded, and each invocation runs under a fixed timeout (configurable via the `git:` section of `indexing.yaml`). The three write tools are off by default; enable them with `git.write.enabled: true` under the same section and restart the server. All three declare MCP tool annotations (plus `openWorldHint: false`): `git_stage` is non-destructive and idempotent, `git_commit` is destructive and non-idempotent, `git_checkout` is destructive and idempotent.
+All refs and paths are validated, output is bounded, and each invocation runs under a fixed timeout (configurable via the `git:` section of `indexing.yaml`). The four write tools are off by default; enable them with `git.write.enabled: true` under the same section and restart the server. All four declare MCP tool annotations (plus `openWorldHint: false`): `git_stage` is non-destructive and idempotent, `git_commit` is destructive and non-idempotent, `git_checkout` and `git_restore` are destructive and idempotent.
 
 ### Test and build execution
 

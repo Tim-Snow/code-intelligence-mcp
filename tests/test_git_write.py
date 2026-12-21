@@ -1,4 +1,5 @@
-"""Tests for the write-side git operations (stage, commit, checkout).
+"""Tests for the write-side git operations (stage, commit, checkout,
+restore).
 
 Covers the gitops functions on a real repository and the MCP handler
 gating on ``git_write_enabled``. Runs without Qdrant/Ollama.
@@ -98,6 +99,37 @@ def test_commit_creates(repo):
     assert by_path == {"a.py": " M", "u.py": "??"}
 
 
+def test_restore_discards_worktree_changes(repo):
+    result = gitops.restore(repo, paths=["a.py"])
+    by_path = {f["path"]: f["status"] for f in result["files"]}
+    # a.py is back to its committed version, so it drops out of the status.
+    assert "a.py" not in by_path
+    assert result["counts"]["unstaged"] == 0
+    # The staged d.py and the untracked u.py are untouched.
+    assert result["counts"]["staged"] == 1
+    assert result["counts"]["untracked"] == 1
+
+
+def test_restore_keeps_staged_version(repo):
+    _run(repo, "add", "a.py")
+    (repo / "a.py").write_text("def one():\n    return 100\n")
+    result = gitops.restore(repo, paths=["a.py"])
+    assert (repo / "a.py").read_text() == "def one():\n    return 99\n"
+    by_path = {f["path"]: f["status"] for f in result["files"]}
+    # Only the staged version remains as a change.
+    assert by_path["a.py"] == "M "
+
+
+def test_restore_requires_paths(repo):
+    with pytest.raises(GitError, match="paths"):
+        gitops.restore(repo, paths=[])
+
+
+def test_restore_rejects_traversal(repo):
+    with pytest.raises(GitError, match="relative"):
+        gitops.restore(repo, paths=["../outside.py"])
+
+
 def test_checkout_creates_branch(repo):
     result = gitops.checkout(repo, "feature/x", create=True)
     assert result["branch"] == "feature/x"
@@ -167,6 +199,14 @@ def test_handler_commit_enabled(repo):
     result = _call(git_handlers.git_commit, state, message="feat: add d.py")
     assert result["subject"] == "feat: add d.py"
     assert result["files"][0]["path"] == "d.py"
+
+
+def test_handler_restore_enabled(repo):
+    state = _make_state(repo, write_enabled=True)
+    result = _call(git_handlers.git_restore, state, paths=["a.py"])
+    assert result["project"] == "proj"
+    by_path = {f["path"]: f["status"] for f in result["files"]}
+    assert "a.py" not in by_path
 
 
 def test_handler_checkout_enabled(repo):

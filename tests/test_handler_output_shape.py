@@ -1389,7 +1389,7 @@ def test_every_tool_module_is_registered_on_the_shared_server():
         # git
         "git_status", "git_diff", "git_log", "git_blame", "git_changed_files",
         "git_commit_summary", "git_branch_context", "git_stage", "git_commit",
-        "git_checkout", "generate_conventional_commit_message",
+        "git_restore", "git_checkout", "generate_conventional_commit_message",
         # database
         "db_list_databases", "db_inspect_schema", "db_relationships",
         "db_migrations", "db_search_sql", "db_query", "db_explain",

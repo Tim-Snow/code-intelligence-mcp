@@ -23,6 +23,8 @@ _EXPECTED = {
                    "idempotentHint": False, "openWorldHint": False},
     "git_checkout": {"readOnlyHint": False, "destructiveHint": True,
                      "idempotentHint": True, "openWorldHint": False},
+    "git_restore": {"readOnlyHint": False, "destructiveHint": True,
+                    "idempotentHint": True, "openWorldHint": False},
     "reindex_project": {"readOnlyHint": False, "destructiveHint": False,
                         "idempotentHint": True, "openWorldHint": False},
     "memory_add": {"readOnlyHint": False, "destructiveHint": False,

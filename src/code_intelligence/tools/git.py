@@ -448,6 +448,45 @@ async def git_commit(
 @register(
     annotations=local_annotations(destructive=True, idempotent=True)
 )
+async def git_restore(
+    ctx: Context[AppContext],
+    paths: list[str],
+    project: str | None = None,
+) -> str:
+    """Discard worktree changes for ``paths`` and report the resulting status.
+
+    Restores each path (relative to the project root) to its staged
+    (index) version (``git checkout -- <paths>``). Staged changes stay in
+    the index and untracked files are untouched. Disabled unless
+    ``git.write.enabled`` is set in ``indexing.yaml``.
+    """
+
+    state = ctx.request_context.lifespan_context
+    disabled = _write_gate(state)
+    if disabled:
+        return json_result(disabled)
+
+    with state.lock:
+        try:
+            runtime = resolve_project(state, project)
+        except ValueError as exc:
+            return json_result(_project_error_payload(exc))
+        try:
+            result = await asyncio.to_thread(
+                gitops.restore,
+                runtime.root,
+                paths,
+                timeout=state.git_timeout,
+            )
+        except GitError as exc:
+            return json_result({"error": str(exc), "project": runtime.name})
+
+    return json_result({"project": runtime.name, **result})
+
+
+@register(
+    annotations=local_annotations(destructive=True, idempotent=True)
+)
 async def git_checkout(
     ctx: Context[AppContext],
     ref: str,
