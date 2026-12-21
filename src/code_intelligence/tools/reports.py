@@ -58,16 +58,20 @@ def investigate_symbol(
 
     state = ctx.request_context.lifespan_context
 
-    with state.lock:
-        try:
-            runtime = resolve_project(state, project)
-        except ValueError as exc:
-            return json_result(_project_error_payload(exc))
+    try:
+        runtime = resolve_project(state, project)
+    except ValueError as exc:
+        return json_result(_project_error_payload(exc))
 
-        report: dict[str, Any] = {
-            "project": runtime.name,
-            "symbol_name": symbol_name,
-        }
+    # Store reads and retrieval run outside ``state.lock``: the hybrid
+    # retriever performs network I/O (embedding + Qdrant) and other tools
+    # must not stall behind the app lock. ``runtime.index_lock`` guards
+    # store consistency against this project's indexing.
+    report: dict[str, Any] = {
+        "project": runtime.name,
+        "symbol_name": symbol_name,
+    }
+    with runtime.index_lock:
         placeholders = ", ".join("?" for _ in DOC_CHUNK_KINDS)
         definition_rows = runtime.lexical_store.fetchall(
             "SELECT symbol_id, symbol_kind, language, file_path, start_line, end_line "
@@ -119,48 +123,47 @@ def investigate_symbol(
                 "nodes": impact_result["nodes"],
             }
 
-        with runtime.index_lock:
-            if include_tests:
-                candidate_rows = runtime.lexical_store.search(
-                    query=symbol_name,
-                    project=runtime.name,
-                    limit=_INVESTIGATE_TEST_LIMIT * 4,
-                )
-                test_rows = [
-                    row
-                    for row in candidate_rows
-                    if is_test_chunk(row["file_path"], row["symbol_name"])
-                ]
-                report["tests"] = {
-                    "count": min(len(test_rows), _INVESTIGATE_TEST_LIMIT),
-                    "truncated": len(test_rows) > _INVESTIGATE_TEST_LIMIT,
-                    "results": [
-                        {
-                            "symbol_name": row["symbol_name"],
-                            "symbol_kind": row["symbol_kind"],
-                            "language": row["language"],
-                            "file_path": row["file_path"],
-                            "start_line": row["start_line"],
-                            "end_line": row["end_line"],
-                        }
-                        for row in test_rows[:_INVESTIGATE_TEST_LIMIT]
-                    ],
-                }
+        if include_tests:
+            candidate_rows = runtime.lexical_store.search(
+                query=symbol_name,
+                project=runtime.name,
+                limit=_INVESTIGATE_TEST_LIMIT * 4,
+            )
+            test_rows = [
+                row
+                for row in candidate_rows
+                if is_test_chunk(row["file_path"], row["symbol_name"])
+            ]
+            report["tests"] = {
+                "count": min(len(test_rows), _INVESTIGATE_TEST_LIMIT),
+                "truncated": len(test_rows) > _INVESTIGATE_TEST_LIMIT,
+                "results": [
+                    {
+                        "symbol_name": row["symbol_name"],
+                        "symbol_kind": row["symbol_kind"],
+                        "language": row["language"],
+                        "file_path": row["file_path"],
+                        "start_line": row["start_line"],
+                        "end_line": row["end_line"],
+                    }
+                    for row in test_rows[:_INVESTIGATE_TEST_LIMIT]
+                ],
+            }
 
-            if include_decisions:
-                adr_results = runtime.retriever.search(
-                    query=symbol_name,
-                    project=runtime.name,
-                    limit=_INVESTIGATE_DECISION_LIMIT,
-                    candidate_limit=max(20, _INVESTIGATE_DECISION_LIMIT * 4),
-                    lexical_weight=state.lexical_weight,
-                    kinds={"adr"},
-                )
-                decision_rows = adr_record_rows(runtime, adr_results)
-                report["decisions"] = {
-                    "count": len(decision_rows),
-                    "records": decision_rows,
-                }
+        if include_decisions:
+            adr_results = runtime.retriever.search(
+                query=symbol_name,
+                project=runtime.name,
+                limit=_INVESTIGATE_DECISION_LIMIT,
+                candidate_limit=max(20, _INVESTIGATE_DECISION_LIMIT * 4),
+                lexical_weight=state.lexical_weight,
+                kinds={"adr"},
+            )
+            decision_rows = adr_record_rows(runtime, adr_results)
+            report["decisions"] = {
+                "count": len(decision_rows),
+                "records": decision_rows,
+            }
 
     return json_result(report)
 

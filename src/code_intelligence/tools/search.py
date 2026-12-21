@@ -73,55 +73,59 @@ def search_code(
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
 
-        for runtime in selected:
-            if first_runtime is None:
-                first_runtime = runtime
-            with runtime.index_lock:
-                results = runtime.retriever.search(
-                    query=query,
-                    project=runtime.name,
-                    limit=fetch_count,
-                    candidate_limit=max(40, fetch_count * 4),
-                    lexical_weight=state.lexical_weight,
-                    kinds=kind_set,
-                    exclude_tests=exclude_tests,
-                )
+    # Retrieval runs outside ``state.lock``: the hybrid retriever performs
+    # network I/O (embedding + Qdrant) and other tools across unrelated
+    # projects must not stall behind the app lock. ``runtime.index_lock``
+    # still serializes each search against that project's indexing.
+    for runtime in selected:
+        if first_runtime is None:
+            first_runtime = runtime
+        with runtime.index_lock:
+            results = runtime.retriever.search(
+                query=query,
+                project=runtime.name,
+                limit=fetch_count,
+                candidate_limit=max(40, fetch_count * 4),
+                lexical_weight=state.lexical_weight,
+                kinds=kind_set,
+                exclude_tests=exclude_tests,
+            )
 
-            # A project whose results fill the fetch window can hide further
-            # matches, so the merged total is no longer exact (same guard as
-            # find_symbol). Per-project capping cannot be inferred from the
-            # merged length: one capped project still leaves len(output) below
-            # fetch_count when fewer rows survive fusion in other projects.
-            if len(results) >= fetch_count:
-                capped = True
+        # A project whose results fill the fetch window can hide further
+        # matches, so the merged total is no longer exact (same guard as
+        # find_symbol). Per-project capping cannot be inferred from the
+        # merged length: one capped project still leaves len(output) below
+        # fetch_count when fewer rows survive fusion in other projects.
+        if len(results) >= fetch_count:
+            capped = True
 
-            rows: list[dict[str, Any]] = []
-            for result in results:
-                source = result.get("source", "")
+        rows: list[dict[str, Any]] = []
+        for result in results:
+            source = result.get("source", "")
 
-                row = {
-                    "symbol_name": result.get("symbol_name"),
-                    "qualified_name": result.get("qualified_name"),
-                    "symbol_kind": result.get("symbol_kind"),
-                    "language": result.get("language"),
-                    "file_path": result.get("file_path"),
-                    "start_line": result.get("start_line"),
-                    "end_line": result.get("end_line"),
-                    "parent_context": result.get("parent_context"),
-                    "preview": source[:1200],
-                }
+            row = {
+                "symbol_name": result.get("symbol_name"),
+                "qualified_name": result.get("qualified_name"),
+                "symbol_kind": result.get("symbol_kind"),
+                "language": result.get("language"),
+                "file_path": result.get("file_path"),
+                "start_line": result.get("start_line"),
+                "end_line": result.get("end_line"),
+                "parent_context": result.get("parent_context"),
+                "preview": source[:1200],
+            }
 
-                if verbose:
-                    row["symbol_id"] = result.get("symbol_id")
-                    row["rrf_score"] = result.get("rrf_score")
-                    row["semantic_rank"] = result.get("semantic_rank")
-                    row["lexical_rank"] = result.get("lexical_rank")
+            if verbose:
+                row["symbol_id"] = result.get("symbol_id")
+                row["rrf_score"] = result.get("rrf_score")
+                row["semantic_rank"] = result.get("semantic_rank")
+                row["lexical_rank"] = result.get("lexical_rank")
 
-                if all_projects:
-                    row["project"] = runtime.name
+            if all_projects:
+                row["project"] = runtime.name
 
-                rows.append(row)
-            per_project.append(rows)
+            rows.append(row)
+        per_project.append(rows)
 
     if all_projects:
         # Round-robin across projects so one project cannot dominate the

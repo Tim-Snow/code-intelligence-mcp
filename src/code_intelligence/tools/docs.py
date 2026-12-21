@@ -58,21 +58,23 @@ def search_docs(
     else:
         kind_set = set(DOC_CHUNK_KINDS)
 
-    with state.lock:
-        try:
-            runtime = resolve_project(state, project)
-        except ValueError as exc:
-            return json_result(_project_error_payload(exc))
+    try:
+        runtime = resolve_project(state, project)
+    except ValueError as exc:
+        return json_result(_project_error_payload(exc))
 
-        with runtime.index_lock:
-            results = runtime.retriever.search(
-                query=query,
-                project=runtime.name,
-                limit=fetch_count,
-                candidate_limit=max(40, fetch_count * 4),
-                lexical_weight=state.lexical_weight,
-                kinds=kind_set,
-            )
+    # Retrieval runs outside ``state.lock``: the hybrid retriever performs
+    # network I/O (embedding + Qdrant) and other tools must not stall behind
+    # the app lock. ``runtime.index_lock`` guards store consistency.
+    with runtime.index_lock:
+        results = runtime.retriever.search(
+            query=query,
+            project=runtime.name,
+            limit=fetch_count,
+            candidate_limit=max(40, fetch_count * 4),
+            lexical_weight=state.lexical_weight,
+            kinds=kind_set,
+        )
 
     output = []
 
