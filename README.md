@@ -307,7 +307,7 @@ Runs the project's own test and build tooling (requires the relevant toolchain o
 
 | Tool | Purpose |
 | --- | --- |
-| `run_tests` | Run the project's test suite, optionally scoped to one test file. |
+| `run_tests` | Run the project's test suite, optionally scoped to one test file (`file_path`) or filtered by test-name substring (`test_name`, e.g. pytest `-k`). |
 | `run_test_for_file` | Run only the tests for one test file (path relative to the project root). |
 | `run_build` | Compile/build the project without running its tests. |
 | `get_test_failures` | Run the tests and return failing tests as structured entries (name, file, line, type, message). |

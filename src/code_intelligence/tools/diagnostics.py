@@ -433,19 +433,24 @@ def get_system_resources(ctx: Context[AppContext]) -> str:
 async def run_tests(
     ctx: Context[AppContext],
     file_path: str | None = None,
+    test_name: str | None = None,
     project: str | None = None,
 ) -> str:
-    """Run the project's test suite, optionally scoped to one test file.
+    """Run the project's test suite, optionally scoped to one file or test name.
 
     Detects the runner from the project root (Cargo.toml, go.mod, Python
     project files, package.json, pom.xml or build.gradle) and returns the
     exit code, pass/fail status, duration and full stdout/stderr. The
-    command runs in the project root and is killed on timeout.
+    command runs in the project root and is killed on timeout. ``test_name``
+    is a name-substring filter (pytest ``-k``, cargo filter, go ``-run``,
+    jest ``-t``; wildcard for maven/gradle), selecting tests without
+    naming a test file; it can combine with ``file_path``.
     """
 
     state = ctx.request_context.lifespan_context
     return await _execution_call(
-        state, project, execops.run_tests, file_path=file_path
+        state, project, execops.run_tests, file_path=file_path,
+        test_name=test_name,
     )
 
 

@@ -110,6 +110,12 @@ def test_missing_test_file_rejected(python_project):
         execops.run_tests(python_project, file_path="nope.py")
 
 
+@pytest.mark.parametrize("bad", ["", "   ", "a\x00b"])
+def test_empty_test_name_rejected(python_project, bad):
+    with pytest.raises(ExecutionError):
+        execops.run_tests(python_project, test_name=bad)
+
+
 # --- Command construction ----------------------------------------------------
 
 
@@ -117,6 +123,48 @@ def test_pytest_command(python_project):
     runner = execops.Runner("pytest", "python")
     cmd = execops._test_command(python_project, runner, "test_app.py")
     assert "pytest" in cmd and "test_app.py" in cmd
+
+
+def test_pytest_command_with_test_name(python_project):
+    runner = execops.Runner("pytest", "python")
+    cmd = execops._test_command(python_project, runner, None, "test_ok")
+    assert "-k" in cmd and cmd[cmd.index("-k") + 1] == "test_ok"
+    assert not any(part.endswith(".py") for part in cmd[cmd.index("-k") + 1:])
+
+
+def test_cargo_command_with_test_name(tmp_path):
+    cmd = execops._test_command(tmp_path, execops.Runner("cargo", "rust"), None, "parses_input")
+    assert cmd[-1] == "parses_input"
+
+
+def test_go_command_with_test_name(tmp_path):
+    cmd = execops._test_command(tmp_path, execops.Runner("go", "go"), None, "TestAdd")
+    assert cmd[cmd.index("-run") + 1] == "TestAdd"
+    assert cmd[-1] == "./..."
+
+
+def test_npm_command_with_test_name(tmp_path):
+    cmd = execops._test_command(tmp_path, execops.Runner("npm", "javascript"), None, "parses input")
+    assert cmd[:3] == ["npm", "test", "--silent"]
+    assert "--" in cmd and "-t" in cmd
+    assert cmd[cmd.index("-t") + 1] == "parses input"
+
+
+def test_maven_command_with_test_name(tmp_path):
+    cmd = execops._test_command(tmp_path, execops.Runner("maven", "java"), None, "testAdd")
+    assert "-Dtest=*testAdd*" in cmd
+
+
+def test_maven_command_file_plus_test_name(tmp_path):
+    cmd = execops._test_command(
+        tmp_path, execops.Runner("maven", "java"), "src/test/java/AddTest.java", "testAdd"
+    )
+    assert "-Dtest=AddTest#*testAdd*" in cmd
+
+
+def test_gradle_command_with_test_name(tmp_path):
+    cmd = execops._test_command(tmp_path, execops.Runner("gradle", "java"), None, "testAdd")
+    assert cmd[cmd.index("--tests") + 1] == "*testAdd*"
 
 
 def test_npm_build_requires_script(tmp_path):
@@ -317,6 +365,16 @@ def test_run_test_for_file_live(python_project):
     result = execops.run_tests(python_project, file_path="test_only_ok.py")
     assert result["success"] is True
     assert "test_bad" not in result["stdout"]
+
+
+@pytest.mark.skipif(not PYTEST_AVAILABLE, reason="no venv pytest")
+def test_run_tests_test_name_live(python_project):
+    _link_venv(python_project)
+    result = execops.run_tests(python_project, test_name="test_ok")
+    assert result["runner"] == "pytest"
+    assert result["success"] is True
+    assert "test_bad" not in result["stdout"]
+    assert "1 passed" in result["stdout"]
 
 
 @pytest.mark.skipif(not PYTEST_AVAILABLE, reason="no venv pytest")

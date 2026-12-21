@@ -120,6 +120,16 @@ def validate_file_path(path: str) -> str:
     return posix
 
 
+def validate_test_name(name: str) -> str:
+    """Validate a test-name filter (substring; regex/wildcard per runner)."""
+    text = str(name).strip()
+    if not text:
+        raise ExecutionError("Test name filter must not be empty.")
+    if "\x00" in text:
+        raise ExecutionError("Test name filter must not contain NUL bytes.")
+    return text
+
+
 def _run(
     root: Path,
     cmd: list[str],
@@ -177,7 +187,12 @@ def _gradle_prefix(root: Path) -> list[str]:
     return [str(wrapper)] if wrapper.is_file() else ["gradle"]
 
 
-def _test_command(root: Path, runner: Runner, file_path: str | None) -> list[str]:
+def _test_command(
+    root: Path,
+    runner: Runner,
+    file_path: str | None,
+    test_name: str | None = None,
+) -> list[str]:
     if runner.kind == "pytest":
         cmd = [
             *_python_prefix(root),
@@ -190,26 +205,43 @@ def _test_command(root: Path, runner: Runner, file_path: str | None) -> list[str
         ]
         if file_path:
             cmd.append(file_path)
+        if test_name:
+            cmd.extend(["-k", test_name])
     elif runner.kind == "cargo":
         cmd = ["cargo", "test", "--color", "never"]
         if file_path:
             cmd.append(Path(file_path).stem)
+        if test_name:
+            cmd.append(test_name)
     elif runner.kind == "go":
         cmd = ["go", "test", "-count", "1"]
+        if test_name:
+            cmd.extend(["-run", test_name])
         directory = str(Path(file_path).parent) if file_path else ""
         cmd.append(directory if directory else "./...")
     elif runner.kind == "npm":
         cmd = ["npm", "test", "--silent"]
+        passthrough = ["--"] if file_path or test_name else []
         if file_path:
-            cmd.extend(["--", file_path])
+            passthrough.append(file_path)
+        if test_name:
+            passthrough.extend(["-t", test_name])
+        if passthrough:
+            cmd.extend(passthrough)
     elif runner.kind == "maven":
         cmd = [_mvn_prefix(root), "-q", "test"]
-        if file_path:
+        if file_path and test_name:
+            cmd.append(f"-Dtest={Path(file_path).stem}#*{test_name}*")
+        elif file_path:
             cmd.append(f"-Dtest={Path(file_path).stem}")
+        elif test_name:
+            cmd.append(f"-Dtest=*{test_name}*")
     elif runner.kind == "gradle":
         cmd = [_gradle_prefix(root), "test", "--console", "plain"]
         if file_path:
             cmd.extend(["--tests", f"*{Path(file_path).stem}*"])
+        if test_name:
+            cmd.extend(["--tests", f"*{test_name}*"])
     else:
         raise ExecutionError("Unknown test runner.")
     return cmd
@@ -296,15 +328,23 @@ def run_tests(
     root: Path,
     *,
     file_path: str | None = None,
+    test_name: str | None = None,
     timeout: int = DEFAULT_TIMEOUT,
 ) -> dict:
-    """Run the project's test suite, optionally scoped to one file."""
+    """Run the project's test suite, optionally scoped to one file or name.
+
+    ``test_name`` is a name-substring filter applied by the detected runner
+    (pytest ``-k``, cargo filter, go ``-run``, jest ``-t``; wildcard for
+    maven/gradle), so tests can be selected without naming a test file.
+    """
     runner = _require_runner(root)
     if file_path:
         file_path = validate_file_path(file_path)
         if not (root / file_path).is_file():
             raise ExecutionError(f"File not found in project: {file_path}")
-    cmd = _test_command(root, runner, file_path)
+    if test_name is not None:
+        test_name = validate_test_name(test_name)
+    cmd = _test_command(root, runner, file_path, test_name)
     return _execute(root, cmd, runner=runner, timeout=timeout)
 
 
