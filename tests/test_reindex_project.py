@@ -109,6 +109,26 @@ def test_reindex_full_resets_state(tmp_path):
     assert not (state.projects["proj"].index_path / "file_manifest.json").exists()
 
 
+def test_reindex_full_busy_lock_not_queued(tmp_path):
+    """A held project lock aborts the full rebuild after a bounded wait."""
+    import fcntl
+
+    state, recorded = _make_state(tmp_path)
+    lock_path = state.projects["proj"].index_path / "index.lock"
+    handle = lock_path.open("a")
+    fcntl.flock(handle, fcntl.LOCK_EX)
+    try:
+        payload = _call(state, full=True, timeout=0.2)
+        assert payload["queued"] is False
+        assert "lock" in payload["error"]
+        assert recorded["submitted"] == []
+        assert recorded["reset"] is False
+        assert recorded["rebuilt"] is False
+        assert recorded["waited"] == []
+    finally:
+        handle.close()
+
+
 def test_reindex_unknown_project(tmp_path):
     state, recorded = _make_state(tmp_path)
     payload = _call(state, project="nope")

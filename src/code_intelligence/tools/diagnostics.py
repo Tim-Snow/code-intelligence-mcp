@@ -20,7 +20,7 @@ from code_intelligence.app import (
 )
 from code_intelligence.diagnostics import DiagnosticsError
 from code_intelligence.dispatch import _execution_call, _execution_call_paged
-from code_intelligence.locking import project_lock
+from code_intelligence.locking import IndexBusy, project_lock
 from code_intelligence.pagination import clamp, envelope, paginate
 from code_intelligence.reconcile import MANIFEST_FILENAME
 from code_intelligence.storage.metadata import load_index_metadata
@@ -138,7 +138,10 @@ async def reindex_project(
     so every source file is re-embedded. ``wait=True`` (default) blocks until
     the job finishes or ``timeout`` seconds elapse; when ``wait`` is false, or
     the wait times out, the job keeps running and ``index_status`` reports its
-    progress. A job already queued or running for the project is reused.
+    progress. A job already queued or running for the project is reused. For
+    ``full=True`` the state reset also waits up to ``timeout`` seconds for the
+    exclusive project lock; if another writer still holds it, nothing is
+    submitted and ``queued`` is false.
     """
 
     state = ctx.request_context.lifespan_context
@@ -156,11 +159,29 @@ async def reindex_project(
     if full:
         # Forget recorded state under the exclusive lock so an interrupted
         # rebuild cannot be mistaken for a complete index (same semantics as
-        # `index_project --full`).
-        with project_lock(runtime.index_path, exclusive=True):
-            (runtime.index_path / MANIFEST_FILENAME).unlink(missing_ok=True)
-            runtime.lexical_store.rebuild([])
-            runtime.vector_store.reset()
+        # `index_project --full`). Runs in a worker thread: the bounded lock
+        # wait, the lexical rebuild and the vector reset are blocking and must
+        # not stall the event loop.
+        def _forget_state() -> None:
+            with project_lock(
+                runtime.index_path, exclusive=True, timeout=timeout
+            ):
+                (runtime.index_path / MANIFEST_FILENAME).unlink(missing_ok=True)
+                runtime.lexical_store.rebuild([])
+                runtime.vector_store.reset()
+
+        try:
+            await asyncio.to_thread(_forget_state)
+        except IndexBusy:
+            return json_result({
+                "project": name,
+                "requested": "full",
+                "queued": False,
+                "error": (
+                    "Another writer holds the project lock; the full rebuild "
+                    f"was not queued (still locked after waiting {timeout:g}s)."
+                ),
+            })
 
     runtime.index_state = "indexing"
     runtime.index_error = None
