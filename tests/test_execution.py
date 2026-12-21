@@ -492,6 +492,18 @@ def test_get_coverage_rejects_non_python(tmp_path):
 
 
 @pytest.mark.skipif(not PYTEST_AVAILABLE, reason="no venv pytest")
+def test_get_coverage_file_scoping(python_project):
+    _link_venv(python_project)
+    _skip_if_no_coverage()
+    # A sibling source file in the same package must not leak into the
+    # scoped report (the old directory-prefix match included it).
+    (python_project / "pkg" / "util.py").write_text("def helper():\n    return 0\n")
+    result = execops.get_coverage(python_project, file_path="pkg/app.py")
+    assert result["scope"] == "pkg/app.py"
+    assert {entry["file"] for entry in result["files"]} == {"pkg/app.py"}
+
+
+@pytest.mark.skipif(not PYTEST_AVAILABLE, reason="no venv pytest")
 def test_timeout_kills_process(tmp_path):
     root = tmp_path / "slow"
     root.mkdir()

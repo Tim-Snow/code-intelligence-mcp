@@ -530,10 +530,11 @@ async def get_coverage(
     """Run the Python test suite under coverage and report per-file coverage.
 
     Python (pytest) projects only; requires the ``coverage`` package in the
-    project's Python environment. ``file_path`` optionally scopes the test run
-    to one test file. ``files`` is paged with ``limit``/``offset``; the
-    aggregate ``total`` and per-file line percentages plus uncovered line
-    ranges are preserved.
+    project's Python environment. ``file_path`` optionally scopes the run
+    and the reported per-file coverage to one file (a relative source or
+    test path; the report includes only that file's entry). ``files`` is
+    paged with ``limit``/``offset``; the aggregate ``total`` and per-file
+    line percentages plus uncovered line ranges are preserved.
     """
 
     state = ctx.request_context.lifespan_context

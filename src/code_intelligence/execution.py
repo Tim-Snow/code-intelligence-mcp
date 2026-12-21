@@ -527,7 +527,9 @@ def get_coverage(
 
     entries = []
     for path in sorted(files_data):
-        if file_path and not path.startswith(file_path.rsplit("/", 1)[0] + "/"):
+        # Scope to the exact file (both are normalized relative paths);
+        # a directory-prefix match would wrongly include sibling files.
+        if file_path and path != file_path:
             continue
         info = files_data[path]
         stats = info.get("summary", info)
