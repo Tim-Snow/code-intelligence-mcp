@@ -24,6 +24,9 @@ from code_intelligence.discovery import EXCLUDED_DIRS, MAX_FILE_SIZE
 
 MAX_SCAN_FILES = 2000
 
+MAX_BATCH_FILES = 50
+MAX_BATCH_BYTES = 512 * 1024  # total returned content across a read_files batch
+
 _BINARY_PROBE_SIZE = 8192
 
 
@@ -256,8 +259,33 @@ def read_file(
     }
 
 
+def _trim_to_byte_budget(text: str, budget: int) -> tuple[str, int] | None:
+    """Trim ``text`` to at most ``budget`` UTF-8 bytes on line boundaries.
+
+    Returns the trimmed text and the number of kept lines, or ``None`` when
+    not even the first line fits within the budget.
+    """
+    kept: list[str] = []
+    used = 0
+    for line in text.split("\n"):
+        extra = len(line.encode("utf-8")) + (1 if kept else 0)
+        if used + extra > budget:
+            break
+        kept.append(line)
+        used += extra
+    if not kept:
+        return None
+    return "\n".join(kept), len(kept)
+
+
 def read_files(root: Path, files: list) -> dict:
     """Read several files; each entry is ``{path, start_line?, end_line?}``.
+
+    The batch is bounded: at most ``MAX_BATCH_FILES`` entries (an oversized
+    batch is rejected) and ``MAX_BATCH_BYTES`` of returned content in total.
+    When the byte budget runs out mid-file, the content is trimmed to whole
+    lines and the entry is marked ``more_after``; remaining entries are
+    reported as skipped and the batch is marked ``truncated``.
 
     Failures on individual files do not abort the batch: each result
     carries either file content or an ``error`` key. Batch-level
@@ -266,13 +294,24 @@ def read_files(root: Path, files: list) -> dict:
     """
     if not isinstance(files, list) or not files:
         raise FilesystemError("files must be a non-empty list.")
+    if len(files) > MAX_BATCH_FILES:
+        raise FilesystemError(
+            f"Batch exceeds maximum of {MAX_BATCH_FILES} files: {len(files)} given."
+        )
 
     results: list[dict] = []
+    budget = MAX_BATCH_BYTES
+    skipped = False
     for spec in files:
         if not isinstance(spec, dict) or "path" not in spec:
             results.append({"path": str(spec), "error": "Each entry needs a 'path'."})
             continue
         path = str(spec["path"])
+        if skipped:
+            results.append(
+                {"path": path, "error": f"Batch byte limit ({MAX_BATCH_BYTES} bytes) exhausted; file skipped."}
+            )
+            continue
         try:
             result = read_file(
                 root,
@@ -283,12 +322,30 @@ def read_files(root: Path, files: list) -> dict:
         except FilesystemError as exc:
             results.append({"path": path, "error": str(exc)})
             continue
+        content = result["content"]
+        content_bytes = len(content.encode("utf-8"))
+        if content_bytes > budget:
+            trimmed = _trim_to_byte_budget(content, budget)
+            if trimmed is None:
+                results.append(
+                    {"path": path, "error": f"Batch byte limit ({MAX_BATCH_BYTES} bytes) exhausted; file skipped."}
+                )
+                skipped = True
+                continue
+            kept_text, kept_lines = trimmed
+            result["content"] = kept_text
+            result["end_line"] = result["start_line"] + kept_lines - 1
+            result["more_after"] = True
+            skipped = True
+            results.append(result)
+            continue
+        budget -= content_bytes
         results.append(result)
 
     return {
         "files": results,
         "count": len(results),
-        "truncated": any(r.get("truncated") for r in results),
+        "truncated": any(r.get("truncated") for r in results) or skipped,
         "more_after": any(r.get("more_after") for r in results),
     }
 

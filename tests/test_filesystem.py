@@ -217,6 +217,42 @@ def test_read_files_propagates_flags(project):
     assert result["more_after"] is True
 
 
+def test_read_files_too_many_entries_rejected(project):
+    batch = [{"path": f"src/app.py"} for _ in range(fstools.MAX_BATCH_FILES + 1)]
+    with pytest.raises(FilesystemError, match=f"maximum of {fstools.MAX_BATCH_FILES}"):
+        fstools.read_files(project, batch)
+
+
+def test_read_files_byte_budget_trims_and_skips(project, monkeypatch):
+    monkeypatch.setattr(fstools, "MAX_BATCH_BYTES", 40)
+    result = fstools.read_files(
+        project,
+        [
+            {"path": "src/app.py"},  # 10 lines of "line N"; exceeds 40 bytes
+            {"path": "README.md"},  # must be skipped entirely
+        ],
+    )
+    assert result["truncated"] is True
+    first, second = result["files"]
+    assert first["content"].count("\n") + 1 < 10
+    assert len(first["content"].encode("utf-8")) <= 40
+    assert first["end_line"] == first["start_line"] + first["content"].count("\n")
+    assert first["more_after"] is True
+    assert "skipped" in second["error"]
+
+
+def test_read_files_total_content_within_budget(project, monkeypatch):
+    monkeypatch.setattr(fstools, "MAX_BATCH_BYTES", 500)
+    result = fstools.read_files(
+        project, [{"path": "README.md"}, {"path": "src/lib/util.py"}]
+    )
+    total = sum(
+        len(entry["content"].encode("utf-8")) for entry in result["files"] if "content" in entry
+    )
+    assert total <= 500
+    assert result["truncated"] is False
+
+
 def test_get_file_info(project):
     result = fstools.get_file_info(project, "README.md")
     assert result["type"] == "file"

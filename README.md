@@ -352,7 +352,7 @@ Inspection of the project source tree, constrained to the project root (paths th
 | --- | --- |
 | `list_directory` | Directory contents, optionally recursive with a depth bound. |
 | `read_file` | File content, optionally a 1-based inclusive line range. |
-| `read_files` | Read several files in one request; per-file errors do not abort the batch. |
+| `read_files` | Read several files in one request (at most 50 entries and 512 KB of returned content in total); per-file errors do not abort the batch. |
 | `get_file_info` | Size, type, timestamps and word/line/character counts. |
 | `find_files` | Glob-based file discovery; wildcards match at any depth by default (`recursive=True`), set `recursive=False` to limit matches to one directory level. |
 | `search_text` | Line-based literal or regular expression search. |

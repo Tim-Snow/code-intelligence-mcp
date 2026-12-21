@@ -179,6 +179,11 @@ async def read_files(
 ) -> str:
     """Read several files in one request; each entry is {path, start_line?, end_line?}.
 
+    Bounded batches: at most 50 entries (an oversized batch is rejected) and
+    512 KB of returned content in total. When the byte budget runs out
+    mid-file, content is trimmed to whole lines and remaining entries are
+    reported as skipped with the batch marked ``truncated``.
+
     ``truncated`` marks a range clamped to EOF and ``more_after`` marks
     content beyond the returned range, per entry and aggregated at the
     batch level.
