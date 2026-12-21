@@ -582,6 +582,30 @@ def test_graph_summary_rejects_invalid_edge_type(monkeypatch):
     assert called["nav"] is False
 
 
+def test_graph_summary_rejects_invalid_max_depth(monkeypatch):
+    called = {"nav": False}
+
+    def fake_nav(*args, **kwargs):
+        called["nav"] = True
+        return {
+            "nodes": ["main"],
+            "edges": [],
+            "node_count": 1,
+            "edge_count": 0,
+            "max_depth": 2,
+            "truncated": False,
+            "edge_type": "all",
+            "edges_truncated": False,
+        }
+
+    monkeypatch.setattr(navigation, "graph_summary", fake_nav)
+    payload = _payload(server.graph_summary, "main", _make_ctx(), max_depth=0)
+    assert payload["error"] == "max_depth must be at least 1."
+    assert payload["project"] == "proj"
+    assert payload["symbol_name"] == "main"
+    assert called["nav"] is False
+
+
 def test_explain_module_rejects_absolute_path(monkeypatch):
     called = {"nav": False}
 
@@ -751,6 +775,27 @@ def test_navigate_traceback_combined_mode_counts_explicit_traceback(monkeypatch)
     assert data["total_available"] == 3
     assert data["truncated"] is False
     assert data["results"][0]["test"] == "test_b"
+
+
+def test_navigate_traceback_rejects_invalid_max_depth(monkeypatch):
+    from code_intelligence.tools import graph as graph_tools
+
+    called = {"nav": False}
+
+    def fake_navigate(*args, **kwargs):
+        called["nav"] = True
+        return _navigation_result([{"file": "a.py", "line": 1}], [])
+
+    monkeypatch.setattr(graph_tools.tnav, "navigate", fake_navigate)
+    payload = asyncio.run(
+        server.navigate_traceback(
+            _traceback_ctx(), traceback="Traceback:\n  ...", max_depth=0
+        )
+    )
+    data = json.loads(payload)
+    assert data["error"] == "max_depth must be at least 1."
+    assert data["project"] == "proj"
+    assert called["nav"] is False
 
 
 def test_navigate_traceback_rejects_absolute_test_file():

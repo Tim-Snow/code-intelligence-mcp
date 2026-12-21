@@ -21,6 +21,25 @@ from code_intelligence import execution as execops
 from code_intelligence.execution import ExecutionError
 from code_intelligence.pagination import clamp, envelope, paginate
 from code_intelligence.tools._shared import register
+
+_EDGE_TYPES = ("all", "call", "reference")
+
+
+def _walk_arguments_error(max_depth: int, edge_type: str | None = None) -> str | None:
+    """Validate the shared graph-walk arguments; return an error message.
+
+    ``max_depth`` must be at least 1 at the handler level (navigation still
+    clamps values above 10 internally). ``edge_type`` must name a supported
+    walk edge type when the handler accepts one. Returns ``None`` when both
+    arguments are acceptable so every handler rejects bad values identically.
+    """
+    if max_depth < 1:
+        return "max_depth must be at least 1."
+    if edge_type is not None and edge_type not in _EDGE_TYPES:
+        return "edge_type must be 'all', 'call' or 'reference'."
+    return None
+
+
 @register
 def graph_summary(
     symbol_name: str,
@@ -59,9 +78,10 @@ def graph_summary(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        if edge_type not in ("all", "call", "reference"):
+        error = _walk_arguments_error(max_depth, edge_type)
+        if error is not None:
             return json_result({
-                "error": "edge_type must be 'all', 'call' or 'reference'.",
+                "error": error,
                 "project": runtime.name,
                 "symbol_name": symbol_name,
             })
@@ -476,9 +496,10 @@ def impact(
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
 
-        if max_depth < 1:
+        depth_error = _walk_arguments_error(max_depth)
+        if depth_error is not None:
             return json_result({
-                "error": "max_depth must be at least 1.",
+                "error": depth_error,
                 "project": None if all_projects else selected[0].name,
             })
 
@@ -582,9 +603,10 @@ def trace_symbol(
             runtime = resolve_project(state, project)
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
-        if max_depth < 1:
+        depth_error = _walk_arguments_error(max_depth)
+        if depth_error is not None:
             return json_result({
-                "error": "max_depth must be at least 1.",
+                "error": depth_error,
                 "project": runtime.name,
             })
         result = nav.trace_symbol(
@@ -970,6 +992,12 @@ async def navigate_traceback(
         if not traceback and not test_file:
             return json_result({
                 "error": "Provide traceback text or test_file to run the tests and navigate their failures.",
+                "project": runtime.name,
+            })
+        depth_error = _walk_arguments_error(max_depth)
+        if depth_error is not None:
+            return json_result({
+                "error": depth_error,
                 "project": runtime.name,
             })
 
