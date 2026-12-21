@@ -217,6 +217,18 @@ def test_composite_expression_argument_maps_by_position():
         assert flow["keyword"] is None
 
 
+def test_composite_argument_reports_operator():
+    source = "def run(a, b):\n    return process(a + b, extra=a)\n"
+    flows, truncated = function_flows("python", source, "a")
+    assert truncated is False
+    composite = next(
+        flow for flow in flows if flow["keyword"] is None
+    )
+    assert composite["composite_operator"] == "+"
+    direct = next(flow for flow in flows if flow["keyword"] == "extra")
+    assert direct["composite_operator"] is None
+
+
 def test_composite_labeled_argument_maps_by_keyword():
     source = "def run(a):\n    return process(extra=a * 2)\n"
     flows, truncated = function_flows("python", source, "a")
@@ -258,6 +270,48 @@ def test_nested_scope_closure_read_is_captured():
     assert {(flow["src"], flow["dst_kind"]) for flow in flows} == {
         ("total", "return"),
     }
+
+
+def test_alias_chain_is_followed_for_traced_variable():
+    source = (
+        "def run(a):\n"
+        "    b = a\n"
+        "    c = b\n"
+        "    return c + 1\n"
+    )
+    flows, truncated = function_flows("python", source, "a")
+    assert truncated is False
+    assert {(flow["src"], flow["src_kind"], flow["dst_kind"], flow["alias"])
+            for flow in flows} == {
+        ("a", "param", "use", None),    # the ``b = a`` copy line
+        ("a", "alias", "use", "b"),     # ``c = b`` reads the copy
+        ("a", "alias", "return", "c"),  # the return reads the second copy
+    }
+
+
+def test_alias_following_does_not_change_full_listing():
+    source = (
+        "def run(a):\n"
+        "    b = a\n"
+        "    return b\n"
+    )
+    flows, truncated = function_flows("python", source)
+    assert truncated is False
+    assert {(flow["src"], flow["dst_kind"], flow["alias"]) for flow in flows} == {
+        ("a", "use", None),
+        ("b", "return", None),
+    }
+
+
+def test_dynamic_scope_variable_is_traced_when_requested():
+    source = "def run():\n    return SETTINGS + 1\n"
+    flows, truncated = function_flows("python", source, "SETTINGS")
+    assert truncated is False
+    assert [(flow["src"], flow["src_kind"], flow["dst_kind"])
+            for flow in flows] == [("SETTINGS", "dynamic", "return")]
+    # Without a variable filter, undefined names are still ignored.
+    flows, _ = function_flows("python", source)
+    assert flows == []
 
 
 def test_function_parameters_supported_languages():

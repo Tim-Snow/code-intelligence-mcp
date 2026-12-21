@@ -272,7 +272,7 @@ Read-only navigation over the precomputed symbol-edge index (best-effort; treat 
 | `call_cycles` | Groups of symbols that call each other (mutual recursion). |
 | `graph_summary` | Bounded call/reference subgraph around a symbol, in both directions: the reached symbols and the edges between them. `edge_type` restricts the walk to `call` or `reference` edges; `edge_limit` caps the returned edge count during the walk. |
 | `data_flow` | Parameter and local-variable data flow inside one function: where each is used, passed as a call argument or returned. |
-| `dataflow_trace` | Trace a parameter or local variable forward through call boundaries: where it is passed as an argument, how it maps onto the callee's parameter (keyword, then position), and where it is used or returned inside the callee. |
+| `dataflow_trace` | Trace a parameter or local variable forward through call boundaries: where it is passed as an argument, how it maps onto the callee's parameter (keyword, then position), and where it is used or returned inside the callee. Plain copies (`b = a`) are followed as aliases and names not defined in a function body are traced as best-effort dynamic-scope reads. |
 
 ### Git intelligence
 
@@ -540,10 +540,6 @@ code-intelligence/
 The actual source tree may contain additional modules.
 
 ## Roadmap
-
-### Analysis quality
-
-- Data-flow limits: model operators inside composite arguments; resolve dynamic scoping and aliasing (best-effort today).
 
 ### Languages
 

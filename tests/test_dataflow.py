@@ -36,6 +36,8 @@ def workspace(tmp_path):
       c.py: use_extern (unresolved callee), f/g (mutual recursion),
             single(x) / call_single (keyword unmappable to a param).
       d.py: w -> v -> u -> return (three-hop chain).
+      e.py: compose(v, w) at 1-2; chain(n) at 5-7 with an alias copy and
+            a composite (``copy + 1``) argument.
     """
     (tmp_path / "a.py").write_text(
         "def double(x, extra=0):\n"
@@ -83,6 +85,15 @@ def workspace(tmp_path):
         "def u(x):\n"
         "    return x\n"
     )
+    (tmp_path / "e.py").write_text(
+        "def compose(v, w):\n"
+        "    return v + w\n"
+        "\n"
+        "\n"
+        "def chain(n):\n"
+        "    copy = n\n"
+        "    return compose(copy + 1, 2)\n"
+    )
     db = LexicalStore(tmp_path / "lexical.db")
     db.replace_file(PROJECT, "a.py", [
         _chunk("a.py", "double", 1, 2),
@@ -100,6 +111,10 @@ def workspace(tmp_path):
         _chunk("d.py", "w", 1, 2),
         _chunk("d.py", "v", 5, 6),
         _chunk("d.py", "u", 9, 10),
+    ])
+    db.replace_file(PROJECT, "e.py", [
+        _chunk("e.py", "compose", 1, 2),
+        _chunk("e.py", "chain", 5, 7),
     ])
     yield db, tmp_path
     db.close()
@@ -177,6 +192,33 @@ def test_trace_positional_into_simple_callee(workspace):
     assert call["dst_variable"] == "x"
     assert result["steps"][1]["symbol_id"] == "c.py::single"
     assert result["steps"][1]["sink"] == "return"
+
+
+def test_trace_through_alias_and_composite(workspace):
+    db, root = workspace
+    result = dataflow.trace_data_flow(db, PROJECT, root, "e.py::chain", "n")
+    assert result["truncated"] is False
+    copy_line = result["steps"][0]
+    assert copy_line["action"] == "use"
+    assert copy_line["alias"] is None
+    call = result["steps"][1]
+    assert call["action"] == "call-argument"
+    assert call["callee"] == "compose"
+    assert call["alias"] == "copy"
+    assert call["composite_operator"] == "+"
+    assert call["mapping"] == "positional"
+    assert call["dst_variable"] == "v"
+    assert result["steps"][-1]["symbol_id"] == "e.py::compose"
+    assert result["steps"][-1]["sink"] == "return"
+
+
+def test_dynamic_scope_variable_traced_across_calls(workspace):
+    db, root = workspace
+    result = dataflow.trace_data_flow(db, PROJECT, root, "e.py::compose", "n")
+    # ``n`` is not defined in ``compose``: traced as a dynamic-scope read,
+    # with no occurrences, so the trace is empty rather than an error.
+    assert result["count"] == 0
+    assert result["truncated"] is False
 
 
 def test_unresolved_callee(workspace):

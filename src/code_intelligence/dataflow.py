@@ -11,9 +11,13 @@ Read-only, bounded and best-effort:
 - Callee resolution uses the lexical index definitions of the callee
   name: the same file as the call site wins, then file path and line
   order. Unchosen candidates are reported as ``ambiguous`` candidates.
-- Variables embedded in composite expressions still map to their argument
-  (by position, or by keyword when labeled); the exact value depends on the
-  operator, so downstream steps are best-effort.
+- Variables embedded in composite arguments map to their argument (by
+  position, or by keyword when labeled); the step reports the operator that
+  combines them (``composite_operator``), though the exact value depends on
+  the operator, so downstream steps remain best-effort.
+- Plain copies (``b = a``) inside a traced function are followed as aliases
+  of the traced variable, and a requested name that is not defined in a
+  function body is traced there as a best-effort dynamic-scope read.
 - ``max_depth`` is bounded to 1..10, ``limit`` caps the number of steps
   (bounded to 500), and a cycle guard on ``(symbol_id, variable)``
   prevents infinite mutual recursion. The result carries a
@@ -202,6 +206,8 @@ def trace_data_flow(
                     "callee": edge["dst"] if edge["dst_kind"] == "call-argument" else None,
                     "argument_position": edge["argument_position"],
                     "keyword": edge["keyword"],
+                    "composite_operator": edge.get("composite_operator"),
+                    "alias": edge.get("alias"),
                     "dst_symbol_id": None,
                     "dst_symbol": None,
                     "dst_file": None,

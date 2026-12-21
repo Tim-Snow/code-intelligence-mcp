@@ -5,7 +5,11 @@ parameters and locally assigned variables are read (plain uses), passed as
 call arguments, or returned. Nested function and class bodies are traversed:
 an occurrence inside a nested scope counts only when that scope does not
 define the same name itself (shadowed occurrences are skipped), so closure
-reads of outer names are captured. The result is always bounded by ``limit``.
+reads of outer names are captured. When a single variable is requested, plain
+copies (``b = a``) are followed as aliases of it, and a name that is not
+defined in the function body is traced as a best-effort dynamic-scope read.
+Occurrences inside composite arguments carry a ``composite_operator``
+descriptor (best-effort). The result is always bounded by ``limit``.
 """
 
 from dataclasses import dataclass
@@ -231,24 +235,123 @@ def _definition_names(spec: _LangSpec, node) -> list:
     return list(_names_in(spec, source))
 
 
-def _argument_binding(spec: _LangSpec, container, occurrence) -> tuple[int | None, str | None]:
+def _definition_rhs(spec: _LangSpec, node, name_node) -> object | None:
+    """Best-effort right-hand-side node of a definition, or None.
+
+    Probes ``right``/``value``/``initializer`` fields on the definition node
+    and, when the value is wrapped in a declarator-like child, one level into
+    that child. Only nodes outside the assigned-name subtree are returned.
+    """
+    for field in ("right", "value", "initializer"):
+        candidate = node.child_by_field_name(field)
+        if candidate is not None and not _ranges_overlap(candidate, name_node):
+            return candidate
+    for child in node.named_children:
+        if _ranges_overlap(child, name_node):
+            for field in ("value", "initializer", "right"):
+                candidate = child.child_by_field_name(field)
+                if candidate is not None and not _ranges_overlap(
+                    candidate, name_node
+                ):
+                    return candidate
+    return None
+
+
+def _copy_definitions(spec: _LangSpec, root) -> dict[str, tuple[str, object]]:
+    """Single-identifier copy assignments as ``dest -> (source_name, dest_node)``.
+
+    Only plain copies (``b = a``) are recognized: one assigned name and a
+    right-hand side that is exactly one identifier. Detection is best-effort
+    per language and depends on the grammar exposing the value fields probed
+    by ``_definition_rhs``.
+    """
+    copies: dict[str, tuple[str, object]] = {}
+    for node in _iter_nodes(root):
+        if node.type not in spec.def_nodes or not _in_scope(spec, node):
+            continue
+        names = _definition_names(spec, node)
+        if len(names) != 1:
+            continue
+        name_node = names[0]
+        rhs = _definition_rhs(spec, node, name_node)
+        if rhs is None or rhs.type not in spec.name_identifiers:
+            continue
+        dest = name_node.text.decode()
+        source = rhs.text.decode()
+        if source != dest:
+            copies.setdefault(dest, (source, name_node))
+    return copies
+
+
+def _alias_closure(
+    copies: dict[str, tuple[str, object]], variable: str
+) -> dict[str, object]:
+    """``dest -> dest_name_node`` for every name that copies from ``variable``.
+
+    Follows transitive chains (``c = b``; ``b = a``) and is cycle-safe.
+    """
+    resolved: dict[str, object] = {}
+    frontier = [
+        dest for dest, (source, _) in copies.items() if source == variable
+    ]
+    while frontier:
+        dest = frontier.pop()
+        if dest in resolved:
+            continue
+        resolved[dest] = copies[dest][1]
+        frontier.extend(
+            other
+            for other, (source, _) in copies.items()
+            if source == dest and other not in resolved
+        )
+    return resolved
+
+
+def _ranges_overlap(a, b) -> bool:
+    return a.start_byte < b.end_byte and b.start_byte < a.end_byte
+
+
+def _composite_operator(spec: _LangSpec, child, occurrence) -> str:
+    """Describe how ``occurrence`` is combined inside argument ``child``.
+
+    Returns the operator token of the nearest operator-bearing node on the
+    path from ``occurrence`` up to ``child`` (e.g. ``"+"`` for ``a + b``), or
+    the argument's own node type when no single operator node is found (e.g.
+    a nested call or a literal). Best-effort: the mapped argument is still
+    identifiable, but the exact value depends on the operator.
+    """
+    node = child
+    operator = node.child_by_field_name("operator")
+    if operator is not None and operator.type not in spec.name_identifiers:
+        return operator.text.decode()
+    node = occurrence.parent
+    while node is not None and node.id != child.id:
+        operator = node.child_by_field_name("operator")
+        if operator is not None and operator.type not in spec.name_identifiers:
+            return operator.text.decode()
+        node = node.parent
+    return child.type
+
+
+def _argument_binding(spec: _LangSpec, container, occurrence) -> tuple[int | None, str | None, str | None]:
     """Locate ``occurrence`` inside the argument container.
 
-    Returns ``(position, keyword)`` where ``position`` is the 0-based index
-    of the argument the occurrence reaches, ``keyword`` is the named-argument
-    label when the argument is labeled (e.g. Python ``f(extra=a)``), and both
-    are None when the variable is not inside any argument. An occurrence
-    nested inside a composite argument expression (``f(a + b)``,
-    ``f(extra=a * 2)``) still maps to that argument: by position when
-    unlabeled, by keyword when labeled — the variable reaches the argument,
-    though the exact value depends on the operator.
+    Returns ``(position, keyword, composite_operator)`` where ``position`` is
+    the 0-based index of the argument the occurrence reaches, ``keyword`` is
+    the named-argument label when the argument is labeled (e.g. Python
+    ``f(extra=a)``), and all values are None when the variable is not inside
+    any argument. An occurrence nested inside a composite argument expression
+    (``f(a + b)``, ``f(extra=a * 2)``) still maps to that argument: by
+    position when unlabeled, by keyword when labeled — the variable reaches
+    the argument, and ``composite_operator`` describes the operator that
+    combines it (None when the argument is the occurrence itself).
     """
     for index, child in enumerate(container.named_children):
         if not (child.start_byte <= occurrence.start_byte
                 and occurrence.end_byte <= child.end_byte):
             continue
         if child.id == occurrence.id:
-            return index, None
+            return index, None, None
         keyword = None
         for field_name in ("name", "field"):
             label = child.child_by_field_name(field_name)
@@ -260,9 +363,11 @@ def _argument_binding(spec: _LangSpec, container, occurrence) -> tuple[int | Non
             if value is None:
                 children = child.named_children
                 value = children[-1] if children else None
-            return None, keyword
-        return index, None
-    return None, None
+            if value is not None and value.id == occurrence.id:
+                return None, keyword, None
+            return None, keyword, _composite_operator(spec, child, occurrence)
+        return index, None, _composite_operator(spec, child, occurrence)
+    return None, None, None
 
 
 def _callee_name(spec: _LangSpec, args_node) -> str | None:
@@ -321,12 +426,20 @@ def function_flows(
 
     Returns ``(flows, truncated)`` where each flow is
     ``{"src", "src_kind", "dst", "dst_kind", "line", "argument_position",
-    "keyword"}``. ``src_kind`` is ``"param"`` or ``"assign"``; ``dst_kind`` is
-    ``"use"``, ``"call-argument"`` (``dst`` is the callee name) or
-    ``"return"``. ``argument_position`` is the 0-based argument index and
-    ``keyword`` the named-argument label for call-arguments (both None for
-    other kinds; an occurrence inside a composite argument expression maps to
-    that argument by position or keyword).
+    "keyword", "alias", "composite_operator"}``. ``src_kind`` is ``"param"``,
+    ``"assign"``, ``"alias"`` or ``"dynamic"``; ``dst_kind`` is ``"use"``,
+    ``"call-argument"`` (``dst`` is the callee name) or ``"return"``.
+    ``argument_position`` is the 0-based argument index and ``keyword`` the
+    named-argument label for call-arguments.
+
+    When ``variable`` is given, ``src`` is always that name: plain copies
+    (``b = a``) are followed as aliases (``alias`` names the copy) and a name
+    not defined in the function body is traced as a best-effort dynamic-scope
+    read (``src_kind`` ``"dynamic"``). An occurrence inside a composite
+    argument expression maps to that argument by position or keyword, and
+    ``composite_operator`` describes the operator that combines it (the
+    argument's node type when no single operator node is found); the exact
+    value depends on the operator, so downstream use is best-effort.
 
     Raises ``KeyError`` when the language has no flow spec.
     """
@@ -352,10 +465,19 @@ def function_flows(
     }
     known.update({name: ("assign", node) for name, node in assign_names.items() if name not in known})
 
-    if variable is not None:
-        if variable not in known:
-            return [], False
-        known = {variable: known[variable]}
+    tracked = variable is not None
+    if tracked:
+        if variable in known:
+            known = {variable: known[variable]}
+            for dest, name_node in _alias_closure(
+                _copy_definitions(spec, root), variable
+            ).items():
+                known[dest] = ("alias", name_node)
+        else:
+            # Not defined in this function: when explicitly requested, trace
+            # it as a best-effort dynamic-scope name (a global or an outer
+            # binding) instead of dropping the trace.
+            known = {variable: ("dynamic", None)}
 
     edges: list[dict] = []
     seen: set[tuple] = set()
@@ -367,7 +489,7 @@ def function_flows(
         if name not in known:
             continue
         src_kind, def_node = known[name]
-        if node.id == def_node.id:
+        if def_node is not None and node.id == def_node.id:
             continue
         nested_scope = _innermost_nested_scope(spec, node)
         if nested_scope is not None and _defines_name_in_scope(
@@ -398,8 +520,11 @@ def function_flows(
 
         argument_position = None
         keyword = None
+        composite_operator = None
         if dst_kind == "call-argument" and args_node is not None:
-            argument_position, keyword = _argument_binding(spec, args_node, node)
+            argument_position, keyword, composite_operator = _argument_binding(
+                spec, args_node, node
+            )
 
         key = (name, dst_kind, dst, node.start_point[0], argument_position, keyword)
         if key in seen:
@@ -407,13 +532,15 @@ def function_flows(
         seen.add(key)
 
         edges.append({
-            "src": name,
+            "src": variable if tracked else name,
             "src_kind": src_kind,
             "dst": dst,
             "dst_kind": dst_kind,
             "line": node.start_point[0] + 1,
             "argument_position": argument_position,
             "keyword": keyword,
+            "alias": name if src_kind == "alias" else None,
+            "composite_operator": composite_operator,
         })
 
     edges.sort(key=lambda e: (e["line"], e["src"], e["dst"]))

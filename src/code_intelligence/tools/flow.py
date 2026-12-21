@@ -31,7 +31,10 @@ def data_flow(
     Parses the indexed symbol's source and reports, as an ordered edge list,
     where each parameter and local assignment is used: plain ``use``,
     passed as a ``call-argument`` (``dst`` is the callee name) or ``return``ed.
-    ``variable`` restricts the result to one variable. Line numbers are
+    ``variable`` restricts the result to one variable; plain copies (``b = a``)
+    of it are then followed as aliases, and a name not defined in the function
+    is traced as a best-effort dynamic-scope read. Occurrences inside composite
+    arguments carry the combining ``composite_operator``. Line numbers are
     absolute (relative to the file start). The symbol must come from
     :func:`get_file_structure` or :func:`find_symbol`.
     """
@@ -148,10 +151,13 @@ def dataflow_trace(
     ``project`` is required only when multiple projects are registered.
 
     Read-only and best-effort: callee resolution is name-based (same-file
-    definitions preferred, alternates flagged ``ambiguous``) and variables
-    inside composite argument expressions map to their argument by position
-    or keyword. The result carries a ``truncated`` flag when a bound cut off
-    the trace.
+    definitions preferred, alternates flagged ``ambiguous``); variables inside
+    composite argument expressions map to their argument by position or
+    keyword and the step reports the combining ``composite_operator``; plain
+    copies (``b = a``) are followed as aliases of the traced variable, and a
+    name not defined in a function body is traced as a best-effort
+    dynamic-scope read. The result carries a ``truncated`` flag when a bound
+    cut off the trace.
     """
     state = ctx.request_context.lifespan_context
     limit, offset = clamp(limit, offset, 500)
