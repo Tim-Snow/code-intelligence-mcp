@@ -18,6 +18,7 @@ from code_intelligence.tools import (
     graph,
     memory,
     reports,
+    resources,
     search,
     symbols,
 )
@@ -33,6 +34,7 @@ __all__ = [
     "graph",
     "memory",
     "reports",
+    "resources",
     "search",
     "symbols",
 ]

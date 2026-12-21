@@ -17,6 +17,7 @@ Designed for local development with Ollama, Qdrant and SQLite. No cloud embeddin
 - **Test and build execution** — runs the project's own tests and builds, with structured failure entries and per-file coverage.
 - **Runtime diagnostics** — service status, bounded in-memory log search (including per-call tool dispatch metrics), an error digest and process/system resource introspection.
 - **Agent memory** — a small per-project scratchpad of facts and progress notes (`memory_add`/`memory_update`/`memory_list`/`memory_search`/`memory_remove`), so multi-session work can resume state without a separate harness store.
+- **MCP resources and prompts** — documentation indexes, ADR records and templates are exposed as readable `ci://` resources for durable, search-free context, plus a `project_task` prompt template.
 - **MCP integration** — exposes code intelligence tools to compatible coding agents, including Cline.
 - **Bounded, paged results** — list-returning tools page their output with `limit`/`offset` and report `count`, `offset` and `total_available`, so callers can page inside the tool instead of the harness spilling a large result.
 
@@ -389,6 +390,18 @@ A small per-project scratchpad of facts and progress notes, so multi-session wor
 | `memory_remove` | Delete one note by `id`. |
 
 The scratchpad stays small: the oldest notes are pruned when the total exceeds 1000 per project. Renaming a project resets its notes (a rename is treated as removal of the old name plus addition of the new one); disabling or removing a project retains them with its other index files.
+
+### Resources and prompts
+
+Documentation, ADRs and templates are also exposed as MCP resources, so a client can read durable context via `resources/list`/`resources/read` without search or embedding queries. Content is assembled from the indexed documentation chunks in the lexical store (registrations in `tools/resources.py`).
+
+| Resource | Purpose |
+| --- | --- |
+| `ci://projects` | JSON list of the loaded projects and a guide to the documentation templates. |
+| `ci://docs/{project}` | Markdown documentation index: one line per indexed file with its kind, section count and line range, plus each ADR's MADR status. |
+| `ci://docs/{project}/{path}` | Full content of one indexed documentation file (README, guide, note, ADR record, template), assembled from the index; capped at 50 000 characters. |
+
+One prompt is registered: `project_task(project, task)` templates a coding task so the agent grounds itself in the project's documentation index and related ADRs before implementing.
 
 ## Automatic indexing
 

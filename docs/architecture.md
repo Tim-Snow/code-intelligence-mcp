@@ -345,6 +345,10 @@ Kinds are `fact`, `progress`, `decision` and `note` (the default). Content is ca
 
 Because a rename is treated as removal of the old project name plus addition of the new one, `_reset_generated_index` also removes the `memory.db` artifacts, so a rename starts the scratchpad fresh. Disabling or removing a project retains the notes with its other index files; removing a project deletes only the Qdrant collection.
 
+## MCP resources and prompts
+
+`tools/resources.py` registers MCP resources and one prompt so documentation context is reachable without search. The `ci://projects` template (a bare URI, with an optional `{?project}` query variable — the SDK injects `Context` only into template resources) lists the loaded projects. `ci://docs/{project}` returns a Markdown index built from the lexical store's `code_chunks` (grouped per file by documentation kind, with each ADR's MADR status extracted from its Status chunk), and `ci://docs/{project}/{+path}` returns one file's full content assembled from its chunks, capped at 50 000 characters. The `{+path}` reserved-expansion variable carries multi-segment project-relative paths; the SDK's path-security policy rejects traversal and absolute paths in extracted parameters. Unknown projects and unindexed paths raise `ResourceError` with the available options. The `project_task(project, task)` prompt embeds the resource URIs and a grounding checklist (docs index, related ADRs, repository conventions) into a task message.
+
 ## MCP tool results
 
 Every MCP tool handler lives in `code_intelligence/tools/` (one module per domain: search, docs, adr, symbols, filesystem, git, database, diagnostics, graph, flow, reports, memory) and is annotated `-> str`, returning a JSON string built by `json_result`. All 86 tools are registered as **unstructured** tools: `@mcp.tool(structured_output=False)`.

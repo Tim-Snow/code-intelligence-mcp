@@ -183,6 +183,11 @@ from code_intelligence.tools.memory import (  # noqa: F401
     memory_remove,
 )
 
+# Import for registration side effects: MCP resources (ci://projects,
+# ci://docs/...) and the project_task prompt.
+from code_intelligence.tools import resources as _resources  # noqa: F401
+from code_intelligence.tools.resources import project_task  # noqa: F401
+
 
 def main() -> None:
     logging.basicConfig(
