@@ -1223,3 +1223,91 @@ def test_query_symbol_edges_all_projects_merges_and_tags():
     assert {d["project"] for d in payload["definitions"]} == {"alpha", "beta"}
     assert payload["ambiguous"] is True
     _assert_envelope_fields(payload)
+
+
+# ---------------------------------------------------------------------------
+# Offset paging regression: the offset must be applied exactly once.
+# ---------------------------------------------------------------------------
+
+
+def _paging_ctx(rows_per_project: int = 5):
+    """Fake ctx whose lexical store serves deterministic numbered rows.
+
+    ``fetchall`` returns rows named ``row_0``..``row_{n-1}`` honouring the
+    SQL ``LIMIT`` parameter only (no ``OFFSET`` in the SQL any more), so a
+    handler that re-applied the offset in SQL would surface duplicate or
+    skipped rows in the page. The COUNT stub stays below the handler's
+    fetch window so the exact total is reported.
+    """
+
+    def fetchall(_sql, params):
+        limit = params[-1]
+        return [
+            {
+                "symbol_id": f"row_{i}:1:0",
+                "symbol_name": f"row_{i}",
+                "qualified_name": f"pkg.row_{i}",
+                "symbol_kind": "function",
+                "language": "python",
+                "file_path": "a.py",
+                "start_line": i + 1,
+                "end_line": i + 1,
+            }
+            for i in range(min(limit, rows_per_project))
+        ]
+
+    lexical_store = SimpleNamespace(
+        fetchall=fetchall,
+        fetchone=lambda _sql, _params: {"total": rows_per_project},
+    )
+    runtime = SimpleNamespace(
+        name="proj",
+        index_lock=threading.RLock(),
+        root="proj",
+        retriever=SimpleNamespace(search=lambda **_kwargs: []),
+        lexical_store=lexical_store,
+    )
+    state = AppContext(
+        projects={"proj": runtime},
+        embedder=object(),
+        lock=threading.RLock(),
+        configured_projects={},
+    )
+    return SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
+
+
+def test_find_symbol_offset_applied_once():
+    payload = _payload(
+        server.find_symbol, "row", _paging_ctx(), limit=1, offset=2
+    )
+    names = [row["symbol_name"] for row in payload["results"]]
+    # Window [2:3] of the fetched rows exactly once — a double-applied
+    # offset would have skipped to row_4 (or returned nothing).
+    assert names == ["row_2"]
+    assert payload["offset"] == 2
+    # Total 5 fills the fetch window (offset+limit=3), so the exact total
+    # is capped to None; the page content is what proves single offset.
+    assert payload["total_available"] is None
+
+
+def test_get_file_structure_offset_applied_once():
+    payload = _payload(
+        server.get_file_structure, "a.py", _paging_ctx(), limit=1, offset=2
+    )
+    names = [row["symbol_name"] for row in payload["symbols"]]
+    assert names == ["row_2"]
+    assert payload["offset"] == 2
+    assert payload["total_available"] is None
+
+
+def test_find_symbol_offset_exact_total_below_fetch_window():
+    # COUNT total below the fetch window (offset+limit=3) keeps the exact
+    # total. Only 2 indexed rows exist, so the [2:3] window is past the end
+    # and the page is empty — a double-applied offset would instead have
+    # hidden the exact total behind the cap heuristic.
+    payload = _payload(
+        server.find_symbol, "row", _paging_ctx(rows_per_project=2), limit=1, offset=2
+    )
+    assert payload["results"] == []
+    assert payload["offset"] == 2
+    assert payload["total_available"] == 2

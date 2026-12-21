@@ -109,14 +109,15 @@ def find_symbol(
             END,
             start_line
         LIMIT ?
-        OFFSET ?
     """
 
+    # The SQL fetches the whole window from row 0; ``paginate`` applies the
+    # caller's offset once on the merged rows. Passing ``offset`` here too
+    # would skip the offset twice.
     query_params: list[Any] = where_params + [
         normalized,
         normalized,
         fetch_count,
-        offset,
     ]
 
     results: list[dict[str, Any]] = []
@@ -141,10 +142,12 @@ def find_symbol(
             row = runtime.lexical_store.fetchone(count_sql, count_params)
             project_total = row["total"] if row else 0
             total_sum += project_total
-            if project_total >= fetch_count:
+            # A project whose match count reaches the fetch window can hide
+            # further matches, so the summed total is no longer exact.
+            if total_sum >= fetch_count:
                 count_reached_cap = True
 
-            # Main query: [project, *where_params, normalized, normalized, fetch_count, offset]
+            # Main query: [project, *where_params, normalized, normalized, fetch_count]
             main_params = [runtime.name] + query_params
             rows = runtime.lexical_store.fetchall(sql, main_params)
 
@@ -375,9 +378,8 @@ def get_file_structure(
                 WHERE project = ? AND file_path = ?
                 ORDER BY start_line ASC, end_line DESC
                 LIMIT ?
-                OFFSET ?
                 """,
-                (runtime.name, relative_path, fetch_count, offset),
+                (runtime.name, relative_path, fetch_count),
             )
 
             for row in rows:
