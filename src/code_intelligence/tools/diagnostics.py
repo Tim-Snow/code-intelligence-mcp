@@ -595,7 +595,8 @@ async def run_check(
     format --check, requires ruff in the project environment; Rust: cargo
     clippy, skipped when clippy is not installed, and cargo fmt --check; Go:
     go vet and gofmt -l, unformatted files failing the format check; npm: the
-    package's lint script and the local prettier binary) selected by ``mode``
+    package's lint and typecheck scripts when defined, plus the local
+    prettier binary) selected by ``mode``
     (lint, format or all, default). Each check runs as a separate bounded
     subprocess in the package working directory under the configured
     execution timeout; ``checks`` reports per-check exit code, success and

@@ -507,7 +507,7 @@ def _check_plan(
 ) -> list[dict]:
     """Build the read-only lint/format check plan for the detected runner.
 
-    Each entry carries ``name`` (lint|format) and ``cmd`` (empty when the
+    Each entry carries ``name`` (lint|typecheck|format) and ``cmd`` (empty when the
     check is statically unavailable, with ``reason``); ``probe`` optionally
     verifies the tool exists before running (a failed probe either skips the
     check with ``probe_skip_reason`` or raises ``probe_fail_message``);
@@ -583,6 +583,10 @@ def _check_plan(
                         "reason": "package.json does not define a lint script",
                     }
                 )
+            if "typecheck" in scripts:
+                plan.append(
+                    {"name": "typecheck", "cmd": ["npm", "run", "typecheck", "--silent"]}
+                )
         if mode in ("format", "all"):
             if prettier.is_file():
                 plan.append({"name": "format", "cmd": [str(prettier), "--check", "."]})
@@ -610,7 +614,8 @@ def run_check(
     """Run the project's lint and format checks without modifying files.
 
     Checks are fixed per-runner command templates (ruff, cargo clippy and
-    fmt, go vet and gofmt, npm lint script and local prettier), run as
+    fmt, go vet and gofmt, npm lint and typecheck scripts when defined plus
+    local prettier), run as
     separate bounded subprocesses in the package working directory, each
     under the same hard timeout. ``mode`` selects ``lint``, ``format`` or
     ``all`` (default); the aggregate ``success`` is the conjunction of all

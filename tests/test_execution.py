@@ -311,6 +311,29 @@ def test_check_plan_npm_lint_script(tmp_path):
     assert plan[0]["cmd"][:4] == ["npm", "run", "lint", "--silent"]
 
 
+def test_check_plan_npm_typecheck_script(tmp_path):
+    (tmp_path / "package.json").write_text(
+        '{"name": "x", "scripts": {"typecheck": "tsc --noEmit"}}'
+    )
+    plan = execops._check_plan(
+        tmp_path, execops.Runner("npm", "javascript"), "lint"
+    )
+    typecheck = next(item for item in plan if item["name"] == "typecheck")
+    assert typecheck["cmd"][:4] == ["npm", "run", "typecheck", "--silent"]
+    lint = next(item for item in plan if item["name"] == "lint")
+    assert not lint["cmd"] and lint.get("reason")
+
+
+def test_check_plan_npm_typecheck_omitted_in_format_mode(tmp_path):
+    (tmp_path / "package.json").write_text(
+        '{"name": "x", "scripts": {"typecheck": "tsc --noEmit"}}'
+    )
+    plan = execops._check_plan(
+        tmp_path, execops.Runner("npm", "javascript"), "format"
+    )
+    assert all(item["name"] != "typecheck" for item in plan)
+
+
 def test_check_plan_unsupported_runner(tmp_path):
     with pytest.raises(ExecutionError):
         execops._check_plan(tmp_path, execops.Runner("maven", "java"), "all")

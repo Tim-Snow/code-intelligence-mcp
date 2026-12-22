@@ -316,7 +316,7 @@ Runs the project's own test and build tooling (requires the relevant toolchain o
 | `run_tests` | Run the project's test suite, optionally scoped to one test file (`file_path`) or filtered by test-name substring (`test_name`, e.g. pytest `-k`). |
 | `run_test_for_file` | Run only the tests for one test file (path relative to the project root). |
 | `run_build` | Compile/build the project without running its tests. |
-| `run_check` | Run the project's lint/format checks without modifying files (`mode`: `lint`, `format` or `all`): ruff for Python, clippy/rustfmt for Rust, go vet/gofmt for Go, the lint script and local prettier for npm projects. |
+| `run_check` | Run the project's lint/format checks without modifying files (`mode`: `lint`, `format` or `all`): ruff for Python, clippy/rustfmt for Rust, go vet/gofmt for Go, the lint and typecheck scripts (when defined) and local prettier for npm projects. |
 | `get_test_failures` | Run the tests and return failing tests as structured entries (name, file, line, type, message). |
 | `get_coverage` | Run the Python test suite under coverage and report per-file line coverage (Python projects only; requires the `coverage` package). |
 
