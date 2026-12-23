@@ -87,7 +87,10 @@ class OllamaEmbedder:
                     json={
                         "model": self.model,
                         "input": texts,
-                        "truncate": False,
+                        # truncate=true so oversized chunks are truncated by
+                        # Ollama instead of failing the whole batch with 400
+                        # "input length exceeds the context length".
+                        "truncate": True,
                     },
                 )
                 break
