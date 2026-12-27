@@ -122,7 +122,7 @@ def _split_path(text: str, sep: str) -> tuple[str, str]:
     idx = text.rfind(sep)
     if idx <= 0:
         return "", text
-    return text[:idx], text[idx + len(sep):]
+    return text[:idx], text[idx + len(sep) :]
 
 
 def _receiver_prefix(callee_text: str, name: str) -> str:
@@ -242,19 +242,21 @@ def _ts_import_edges(node) -> list[tuple[str, str]]:
     return pairs
 
 
-_TS_DECL_PARENTS = frozenset({
-    "function_declaration",
-    "class_declaration",
-    "interface_declaration",
-    "type_alias_declaration",
-    "enum_declaration",
-    "enum_assignment",
-    "variable_declarator",
-    "required_parameter",
-    "optional_parameter",
-    "type_parameter",
-    "object_assignment_pattern",
-})
+_TS_DECL_PARENTS = frozenset(
+    {
+        "function_declaration",
+        "class_declaration",
+        "interface_declaration",
+        "type_alias_declaration",
+        "enum_declaration",
+        "enum_assignment",
+        "variable_declarator",
+        "required_parameter",
+        "optional_parameter",
+        "type_parameter",
+        "object_assignment_pattern",
+    }
+)
 
 
 def _ts_is_reference(node) -> bool:
@@ -282,8 +284,13 @@ def _rs_is_reference(node) -> bool:
         return pattern is None or pattern.id != node.id
     # Item names (fn / struct / enum / trait / impl / mod / type).
     if parent.type in (
-        "function_item", "trait_item", "impl_item", "mod_item",
-        "struct_item", "enum_item", "type_item",
+        "function_item",
+        "trait_item",
+        "impl_item",
+        "mod_item",
+        "struct_item",
+        "enum_item",
+        "type_item",
     ):
         name = parent.child_by_field_name("name")
         return name is None or name.id != node.id
@@ -313,19 +320,21 @@ def _go_import_edges(node) -> list[tuple[str, str]]:
     return pairs
 
 
-_GO_DECL_PARENTS = frozenset({
-    "package_clause",
-    "function_declaration",
-    "type_declaration",
-    "type_spec",
-    "var_declaration",
-    "var_spec",
-    "short_var_declaration",
-    "parameter_list",
-    "parameter_declaration",
-    "field_declaration",
-    "field_declaration_list",
-})
+_GO_DECL_PARENTS = frozenset(
+    {
+        "package_clause",
+        "function_declaration",
+        "type_declaration",
+        "type_spec",
+        "var_declaration",
+        "var_spec",
+        "short_var_declaration",
+        "parameter_list",
+        "parameter_declaration",
+        "field_declaration",
+        "field_declaration_list",
+    }
+)
 
 
 def _go_is_reference(node) -> bool:
@@ -356,15 +365,17 @@ def _java_import_edges(node) -> list[tuple[str, str]]:
     return []
 
 
-_JAVA_DECL_PARENTS = frozenset({
-    "class_declaration",
-    "interface_declaration",
-    "enum_declaration",
-    "method_declaration",
-    "constructor_declaration",
-    "variable_declarator",
-    "formal_parameter",
-})
+_JAVA_DECL_PARENTS = frozenset(
+    {
+        "class_declaration",
+        "interface_declaration",
+        "enum_declaration",
+        "method_declaration",
+        "constructor_declaration",
+        "variable_declarator",
+        "formal_parameter",
+    }
+)
 
 
 def _java_is_reference(node) -> bool:
@@ -386,21 +397,25 @@ def _kt_callee_node(node):
     """Kotlin attaches the callee as the first callee-shaped child."""
     for child in node.children:
         if child.type in (
-            "simple_identifier", "navigation_expression", "call_expression",
+            "simple_identifier",
+            "navigation_expression",
+            "call_expression",
         ):
             return child
     return node
 
 
-_KT_DECL_PARENTS = frozenset({
-    "variable_declaration",
-    "function_declaration",
-    "parameter",
-    "class_declaration",
-    "object_declaration",
-    "type_alias",
-    "import_header",
-})
+_KT_DECL_PARENTS = frozenset(
+    {
+        "variable_declaration",
+        "function_declaration",
+        "parameter",
+        "class_declaration",
+        "object_declaration",
+        "type_alias",
+        "import_header",
+    }
+)
 
 
 def _kt_is_reference(node) -> bool:
@@ -461,9 +476,7 @@ _SPECS: dict[str, _LangSpec] = {
 # chunker's symbol and closure lists so edge attribution and chunking
 # disagree only on languages neither supports.
 _DEFINITION_TYPES: dict[str, frozenset[str]] = {
-    language: frozenset(
-        SYMBOL_TYPES[language] | CLOSURE_TYPES.get(language, frozenset())
-    )
+    language: frozenset(SYMBOL_TYPES[language] | CLOSURE_TYPES.get(language, frozenset()))
     for language in SYMBOL_TYPES
 }
 
@@ -566,9 +579,7 @@ def extract_edges(
 
     for node in import_nodes:
         for path, name in spec.import_edges(node):
-            imports.append(
-                ImportEdge(src_file, path, name, _ALIASES.get(language, language))
-            )
+            imports.append(ImportEdge(src_file, path, name, _ALIASES.get(language, language)))
 
     for node in _walk(root):
         if node.type not in name_types:
@@ -588,4 +599,3 @@ def extract_edges(
         )
 
     return edges, imports
-

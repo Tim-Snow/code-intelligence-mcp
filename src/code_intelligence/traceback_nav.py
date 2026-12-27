@@ -16,6 +16,7 @@ silently shortened.
 Everything here is pure over a :class:`LexicalStore`: no MCP server, no
 network, no mutation of the index.
 """
+
 from __future__ import annotations
 
 import re
@@ -180,11 +181,7 @@ def navigate(
             indexed_cache[file_rel] = _file_is_indexed(store, project, file_rel)
         indexed = indexed_cache[file_rel]
 
-        symbol = (
-            _enclosing_definition(store, project, file_rel, frame["line"])
-            if indexed
-            else None
-        )
+        symbol = _enclosing_definition(store, project, file_rel, frame["line"]) if indexed else None
 
         entry: dict = {
             "file": file_rel,
@@ -197,9 +194,7 @@ def navigate(
         if symbol is not None:
             name = symbol["symbol_name"]
             if name not in caller_cache:
-                trace = nav.trace_symbol(
-                    store, project, name, max_depth=max_depth, limit=limit
-                )
+                trace = nav.trace_symbol(store, project, name, max_depth=max_depth, limit=limit)
                 caller_cache[name] = {
                     "hops": trace["hops"],
                     "truncated": trace["truncated"],

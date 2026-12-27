@@ -1,4 +1,5 @@
 """git MCP tool handlers."""
+
 from __future__ import annotations
 
 import asyncio
@@ -58,15 +59,17 @@ async def git_status(
 
     files = result["files"]
     page = paginate(files, offset, limit)
-    return json_result({
-        "project": name,
-        "branch": result["branch"],
-        "upstream": result["upstream"],
-        "ahead": result["ahead"],
-        "behind": result["behind"],
-        "counts": result["counts"],
-        **envelope(page, result["total"], files=list(page.items)),
-    })
+    return json_result(
+        {
+            "project": name,
+            "branch": result["branch"],
+            "upstream": result["upstream"],
+            "ahead": result["ahead"],
+            "behind": result["behind"],
+            "counts": result["counts"],
+            **envelope(page, result["total"], files=list(page.items)),
+        }
+    )
 
 
 @register
@@ -157,10 +160,12 @@ async def git_log(
 
     commits = result["commits"]
     page = paginate(commits, offset, limit)
-    return json_result({
-        "project": name,
-        **envelope(page, result["total"], commits=list(page.items)),
-    })
+    return json_result(
+        {
+            "project": name,
+            **envelope(page, result["total"], commits=list(page.items)),
+        }
+    )
 
 
 @register
@@ -209,12 +214,14 @@ async def git_blame(
 
     runs = result["runs"]
     page = paginate(runs, offset, limit)
-    return json_result({
-        "project": name,
-        "path": result["path"],
-        "revision": result["revision"],
-        **envelope(page, result["total"], runs=list(page.items)),
-    })
+    return json_result(
+        {
+            "project": name,
+            "path": result["path"],
+            "revision": result["revision"],
+            **envelope(page, result["total"], runs=list(page.items)),
+        }
+    )
 
 
 @register
@@ -306,12 +313,14 @@ async def git_changed_files(
 
     files = result["files"]
     page = paginate(files, offset, limit)
-    return json_result({
-        "project": name,
-        "base": result["base"],
-        "head": result["head"],
-        **envelope(page, result["total"], files=list(page.items)),
-    })
+    return json_result(
+        {
+            "project": name,
+            "base": result["base"],
+            "head": result["head"],
+            **envelope(page, result["total"], files=list(page.items)),
+        }
+    )
 
 
 @register
@@ -354,19 +363,21 @@ async def git_commit_summary(
 
     files = result["files"]
     page = paginate(files, offset, limit)
-    return json_result({
-        "project": name,
-        "commit": result["commit"],
-        "author": result["author"],
-        "email": result["email"],
-        "date": result["date"],
-        "subject": result["subject"],
-        "body": result["body"],
-        "files_changed": result["files_changed"],
-        "insertions": result["insertions"],
-        "deletions": result["deletions"],
-        **envelope(page, result["total"], files=list(page.items)),
-    })
+    return json_result(
+        {
+            "project": name,
+            "commit": result["commit"],
+            "author": result["author"],
+            "email": result["email"],
+            "date": result["date"],
+            "subject": result["subject"],
+            "body": result["body"],
+            "files_changed": result["files_changed"],
+            "insertions": result["insertions"],
+            "deletions": result["deletions"],
+            **envelope(page, result["total"], files=list(page.items)),
+        }
+    )
 
 
 @register
@@ -408,15 +419,17 @@ async def git_branch_context(
 
     commits = result["recent_commits"]
     page = paginate(commits, offset, limit)
-    return json_result({
-        "project": name,
-        "branch": result["branch"],
-        "upstream": result["upstream"],
-        "ahead": result["ahead"],
-        "behind": result["behind"],
-        "branches": result["branches"],
-        **envelope(page, result["total"], recent_commits=list(page.items)),
-    })
+    return json_result(
+        {
+            "project": name,
+            "branch": result["branch"],
+            "upstream": result["upstream"],
+            "ahead": result["ahead"],
+            "behind": result["behind"],
+            "branches": result["branches"],
+            **envelope(page, result["total"], recent_commits=list(page.items)),
+        }
+    )
 
 
 _WRITE_DISABLED = (
@@ -432,9 +445,7 @@ def _write_gate(state: AppContext) -> dict | None:
     return None
 
 
-@register(
-    annotations=local_annotations(destructive=False, idempotent=True)
-)
+@register(annotations=local_annotations(destructive=False, idempotent=True))
 async def git_stage(
     ctx: Context[AppContext],
     paths: list[str] | None = None,
@@ -477,9 +488,7 @@ async def git_stage(
     return json_result({"project": name, **result})
 
 
-@register(
-    annotations=local_annotations(destructive=True, idempotent=False)
-)
+@register(annotations=local_annotations(destructive=True, idempotent=False))
 async def git_commit(
     ctx: Context[AppContext],
     message: str,
@@ -519,9 +528,7 @@ async def git_commit(
     return json_result({"project": name, **result})
 
 
-@register(
-    annotations=local_annotations(destructive=True, idempotent=True)
-)
+@register(annotations=local_annotations(destructive=True, idempotent=True))
 async def git_restore(
     ctx: Context[AppContext],
     paths: list[str],
@@ -561,9 +568,7 @@ async def git_restore(
     return json_result({"project": name, **result})
 
 
-@register(
-    annotations=local_annotations(destructive=True, idempotent=True)
-)
+@register(annotations=local_annotations(destructive=True, idempotent=True))
 async def git_checkout(
     ctx: Context[AppContext],
     ref: str,

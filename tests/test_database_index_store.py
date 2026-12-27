@@ -11,7 +11,7 @@ import sqlite3
 import pytest
 
 from code_intelligence import database as databaseops
-from code_intelligence.database import DatabaseError, INDEX_DATABASE_NAME
+from code_intelligence.database import INDEX_DATABASE_NAME, DatabaseError
 
 
 @pytest.fixture
@@ -33,7 +33,11 @@ def test_discovery_lists_index_store(layout):
     root, index_path = layout
     result = databaseops.discover_databases(root, index_path=index_path)
     assert result["databases"] == [
-        {"path": INDEX_DATABASE_NAME, "size_bytes": result["databases"][0]["size_bytes"], "index_store": True}
+        {
+            "path": INDEX_DATABASE_NAME,
+            "size_bytes": result["databases"][0]["size_bytes"],
+            "index_store": True,
+        }
     ]
 
 

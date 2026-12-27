@@ -4,7 +4,6 @@ import pytest
 
 from code_intelligence.pagination import DEFAULT_CAP, Page, clamp, envelope, paginate
 
-
 # --- clamp -----------------------------------------------------------------
 
 
@@ -102,7 +101,13 @@ def _page(items: tuple, offset: int, limit: int) -> Page:
 
 def test_envelope_exact_total_first_page():
     env = envelope(_page((1, 2, 3), 0, 3), total_available=10, results="rows")
-    assert env == {"count": 3, "offset": 0, "total_available": 10, "truncated": True, "results": "rows"}
+    assert env == {
+        "count": 3,
+        "offset": 0,
+        "total_available": 10,
+        "truncated": True,
+        "results": "rows",
+    }
 
 
 def test_envelope_exact_total_last_page():

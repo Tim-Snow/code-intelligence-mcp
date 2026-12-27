@@ -4,41 +4,97 @@ Each mutating tool declares readOnlyHint/destructiveHint/idempotentHint, and
 every annotated tool sets openWorldHint to false (all tools act only on this
 server's local state).
 """
+
 import asyncio
 
 import code_intelligence.server  # noqa: F401  (registers all tools)
 from code_intelligence.mcp_server import mcp
 
-
 _EXPECTED = {
-    "write_file": {"readOnlyHint": False, "destructiveHint": True,
-                   "idempotentHint": False, "openWorldHint": False},
-    "delete_file": {"readOnlyHint": False, "destructiveHint": True,
-                    "idempotentHint": True, "openWorldHint": False},
-    "rename_symbol": {"readOnlyHint": False, "destructiveHint": True,
-                      "idempotentHint": True, "openWorldHint": False},
-    "append_file": {"readOnlyHint": False, "destructiveHint": False,
-                    "idempotentHint": False, "openWorldHint": False},
-    "git_stage": {"readOnlyHint": False, "destructiveHint": False,
-                  "idempotentHint": True, "openWorldHint": False},
-    "git_commit": {"readOnlyHint": False, "destructiveHint": True,
-                   "idempotentHint": False, "openWorldHint": False},
-    "git_checkout": {"readOnlyHint": False, "destructiveHint": True,
-                     "idempotentHint": True, "openWorldHint": False},
-    "git_restore": {"readOnlyHint": False, "destructiveHint": True,
-                    "idempotentHint": True, "openWorldHint": False},
-    "reindex_project": {"readOnlyHint": False, "destructiveHint": False,
-                        "idempotentHint": True, "openWorldHint": False},
-    "memory_add": {"readOnlyHint": False, "destructiveHint": False,
-                   "idempotentHint": False, "openWorldHint": False},
-    "memory_update": {"readOnlyHint": False, "destructiveHint": True,
-                      "idempotentHint": True, "openWorldHint": False},
-    "memory_list": {"readOnlyHint": True, "destructiveHint": False,
-                    "idempotentHint": True, "openWorldHint": False},
-    "memory_search": {"readOnlyHint": True, "destructiveHint": False,
-                      "idempotentHint": True, "openWorldHint": False},
-    "memory_remove": {"readOnlyHint": False, "destructiveHint": True,
-                      "idempotentHint": True, "openWorldHint": False},
+    "write_file": {
+        "readOnlyHint": False,
+        "destructiveHint": True,
+        "idempotentHint": False,
+        "openWorldHint": False,
+    },
+    "delete_file": {
+        "readOnlyHint": False,
+        "destructiveHint": True,
+        "idempotentHint": True,
+        "openWorldHint": False,
+    },
+    "rename_symbol": {
+        "readOnlyHint": False,
+        "destructiveHint": True,
+        "idempotentHint": True,
+        "openWorldHint": False,
+    },
+    "append_file": {
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": False,
+        "openWorldHint": False,
+    },
+    "git_stage": {
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False,
+    },
+    "git_commit": {
+        "readOnlyHint": False,
+        "destructiveHint": True,
+        "idempotentHint": False,
+        "openWorldHint": False,
+    },
+    "git_checkout": {
+        "readOnlyHint": False,
+        "destructiveHint": True,
+        "idempotentHint": True,
+        "openWorldHint": False,
+    },
+    "git_restore": {
+        "readOnlyHint": False,
+        "destructiveHint": True,
+        "idempotentHint": True,
+        "openWorldHint": False,
+    },
+    "reindex_project": {
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False,
+    },
+    "memory_add": {
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": False,
+        "openWorldHint": False,
+    },
+    "memory_update": {
+        "readOnlyHint": False,
+        "destructiveHint": True,
+        "idempotentHint": True,
+        "openWorldHint": False,
+    },
+    "memory_list": {
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False,
+    },
+    "memory_search": {
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False,
+    },
+    "memory_remove": {
+        "readOnlyHint": False,
+        "destructiveHint": True,
+        "idempotentHint": True,
+        "openWorldHint": False,
+    },
 }
 
 

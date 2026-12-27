@@ -1,9 +1,9 @@
 """Hybrid code-search MCP tool handlers."""
+
 from __future__ import annotations
 
 import re
 from collections import Counter
-from pathlib import Path
 from typing import Any
 
 from mcp.server.mcpserver import Context
@@ -17,6 +17,7 @@ from code_intelligence.app import (
     json_result,
 )
 from code_intelligence.pagination import clamp, envelope, paginate
+from code_intelligence.paths import relative_posix_path
 from code_intelligence.tools._shared import register
 
 
@@ -147,17 +148,21 @@ def search_code(
     total_available = None if capped else len(output)
 
     if all_projects:
-        return json_result({
-            "all_projects": True,
-            "query": query,
-            **envelope(page, total_available, results=list(page.items)),
-        })
+        return json_result(
+            {
+                "all_projects": True,
+                "query": query,
+                **envelope(page, total_available, results=list(page.items)),
+            }
+        )
 
-    return json_result({
-        "query": query,
-        "project": first_runtime.name,
-        **envelope(page, total_available, results=list(page.items)),
-    })
+    return json_result(
+        {
+            "query": query,
+            "project": first_runtime.name,
+            **envelope(page, total_available, results=list(page.items)),
+        }
+    )
 
 
 def _marker_pattern(markers: list[str]) -> re.Pattern:
@@ -237,10 +242,12 @@ def search_todos(
 
         marker_list = [m.strip() for m in markers.split(",") if m.strip()]
         if pattern is None and not marker_list:
-            return json_result({
-                "error": "markers must be a non-empty comma-separated list.",
-                "project": error_project,
-            })
+            return json_result(
+                {
+                    "error": "markers must be a non-empty comma-separated list.",
+                    "project": error_project,
+                }
+            )
 
         try:
             if pattern is not None:
@@ -248,21 +255,25 @@ def search_todos(
             else:
                 match_re = _marker_pattern(marker_list)
         except re.error as exc:
-            return json_result({
-                "error": f"Invalid pattern: {exc}",
-                "pattern": pattern,
-                "project": error_project,
-            })
+            return json_result(
+                {
+                    "error": f"Invalid pattern: {exc}",
+                    "pattern": pattern,
+                    "project": error_project,
+                }
+            )
 
         source_file = None
         if file_path is not None:
-            relative = Path(file_path.replace("\\", "/"))
-            if relative.is_absolute() or ".." in relative.parts:
-                return json_result({
-                    "error": "File path must be relative to the project root.",
-                    "project": error_project,
-                })
-            source_file = relative.as_posix()
+            try:
+                source_file = relative_posix_path(file_path)
+            except ValueError:
+                return json_result(
+                    {
+                        "error": "File path must be relative to the project root.",
+                        "project": error_project,
+                    }
+                )
 
     # The chunk scan runs outside ``state.lock``: regex matching over every
     # chunk is heavy on large indexes, and unrelated tools must not stall
@@ -297,11 +308,7 @@ def search_todos(
             if pattern is None:
                 like_clauses = []
                 for marker in marker_list:
-                    escaped = (
-                        marker.replace("\\", "\\\\")
-                        .replace("%", "\\%")
-                        .replace("_", "\\_")
-                    )
+                    escaped = marker.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
                     like_clauses.append("source LIKE ? ESCAPE '\\'")
                     params.append(f"%{escaped}%")
                 sql += " AND (" + " OR ".join(like_clauses) + ")"
@@ -340,20 +347,24 @@ def search_todos(
     match_counts = dict(Counter(m["match"] for m in matches).most_common(100))
 
     if all_projects:
-        return json_result({
-            "all_projects": True,
+        return json_result(
+            {
+                "all_projects": True,
+                "pattern": pattern,
+                "markers": None if pattern is not None else marker_list,
+                "scan_truncated": scan_truncated,
+                "match_counts": match_counts,
+                **envelope(page, len(matches), results=list(page.items)),
+            }
+        )
+
+    return json_result(
+        {
+            "project": first_runtime.name,
             "pattern": pattern,
             "markers": None if pattern is not None else marker_list,
             "scan_truncated": scan_truncated,
             "match_counts": match_counts,
             **envelope(page, len(matches), results=list(page.items)),
-        })
-
-    return json_result({
-        "project": first_runtime.name,
-        "pattern": pattern,
-        "markers": None if pattern is not None else marker_list,
-        "scan_truncated": scan_truncated,
-        "match_counts": match_counts,
-        **envelope(page, len(matches), results=list(page.items)),
-    })
+        }
+    )

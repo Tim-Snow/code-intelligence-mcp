@@ -1,9 +1,7 @@
-
 from _common import project_name, root_parser
 
-from code_intelligence.discovery import DOC_LANGUAGE_SET, discover_files
 from code_intelligence.chunking.ast import extract_chunks
-
+from code_intelligence.discovery import DOC_LANGUAGE_SET, discover_files
 
 TARGETS = {
     "getDayData",
@@ -21,11 +19,7 @@ def main():
         help="symbol names to print chunks for",
     )
     args = parser.parse_args()
-    files = [
-        f
-        for f in discover_files(args.root)
-        if f.language not in DOC_LANGUAGE_SET
-    ]
+    files = [f for f in discover_files(args.root) if f.language not in DOC_LANGUAGE_SET]
 
     for file in files:
         chunks = extract_chunks(

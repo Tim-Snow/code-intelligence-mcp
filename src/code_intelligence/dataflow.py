@@ -37,16 +37,13 @@ from code_intelligence.chunking.flow import (
 )
 from code_intelligence.storage.lexical import LexicalStore
 
-
 DEFAULT_MAX_DEPTH = 3
 DEFAULT_LIMIT = 100
 MAX_DEPTH_CAP = 10
 MAX_LIMIT = 500
 
 
-def _symbol_by_id(
-    store: LexicalStore, project: str, symbol_id: str
-) -> dict | None:
+def _symbol_by_id(store: LexicalStore, project: str, symbol_id: str) -> dict | None:
     row = store.fetchone(
         "SELECT symbol_id, symbol_name, file_path, language, start_line, end_line "
         "FROM code_chunks WHERE project = ? AND symbol_id = ? LIMIT 1",
@@ -55,19 +52,15 @@ def _symbol_by_id(
     return dict(row) if row is not None else None
 
 
-def _function_source(
-    root: Path, file_path: str, start_line: int, end_line: int
-) -> str:
+def _function_source(root: Path, file_path: str, start_line: int, end_line: int) -> str:
     relative = Path(file_path.replace("\\", "/"))
     if relative.is_absolute() or ".." in relative.parts:
-        raise ValueError(
-            f"Indexed file path is not relative to the project root: {file_path}"
-        )
+        raise ValueError(f"Indexed file path is not relative to the project root: {file_path}")
     path = root / relative
     if not path.is_file():
         raise ValueError(f"Source file is missing from the project root: {file_path}")
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    return "\n".join(lines[max(0, int(start_line) - 1):int(end_line)])
+    return "\n".join(lines[max(0, int(start_line) - 1) : int(end_line)])
 
 
 def _candidate_row(row: dict) -> dict:
@@ -117,9 +110,7 @@ def trace_data_flow(
             cache[symbol_id] = None
             return None
         try:
-            source = _function_source(
-                root, row["file_path"], row["start_line"], row["end_line"]
-            )
+            source = _function_source(root, row["file_path"], row["start_line"], row["end_line"])
         except ValueError:
             cache[symbol_id] = None
             return None
@@ -133,17 +124,12 @@ def trace_data_flow(
 
     start_info = analyze(start["symbol_id"])
     if start_info is None:
-        raise ValueError(
-            "Source for symbol "
-            f"'{symbol_id}' could not be read from the project root"
-        )
+        raise ValueError(f"Source for symbol '{symbol_id}' could not be read from the project root")
     start_language = start_info["row"]["language"]
     try:
         function_flows(start_language, start_info["source"], variable, limit)
     except KeyError:
-        raise ValueError(
-            f"Data flow is not supported for language '{start_language}'"
-        )
+        raise ValueError(f"Data flow is not supported for language '{start_language}'")
 
     def resolve_callee(callee_name: str, caller_file: str) -> tuple[dict | None, list[dict]]:
         rows = store.fetchall(
@@ -184,9 +170,7 @@ def trace_data_flow(
             info = cache[symbol_id]
             row = info["row"]
             offset = int(row["start_line"]) - 1
-            flows, flows_truncated = function_flows(
-                row["language"], info["source"], var, limit
-            )
+            flows, flows_truncated = function_flows(row["language"], info["source"], var, limit)
             if flows_truncated:
                 truncated = True
 
@@ -218,9 +202,7 @@ def trace_data_flow(
                 }
 
                 if edge["dst_kind"] == "call-argument":
-                    chosen, alternates = resolve_callee(
-                        edge["dst"], row["file_path"]
-                    )
+                    chosen, alternates = resolve_callee(edge["dst"], row["file_path"])
                     step["ambiguous"] = alternates
                     if chosen is None:
                         step["sink"] = "unresolved"
@@ -230,20 +212,14 @@ def trace_data_flow(
                         step["dst_symbol"] = chosen_row["symbol_name"]
                         step["dst_file"] = chosen_row["file_path"]
                         params = chosen["params"] or []
-                        if (
-                            edge["keyword"] is not None
-                            and edge["keyword"] in params
-                        ):
+                        if edge["keyword"] is not None and edge["keyword"] in params:
                             step["mapping"] = "keyword"
                             step["dst_variable"] = edge["keyword"]
-                        elif (
-                            edge["argument_position"] is not None
-                            and edge["argument_position"] < len(params)
-                        ):
+                        elif edge["argument_position"] is not None and edge[
+                            "argument_position"
+                        ] < len(params):
                             step["mapping"] = "positional"
-                            step["dst_variable"] = params[
-                                edge["argument_position"]
-                            ]
+                            step["dst_variable"] = params[edge["argument_position"]]
                         else:
                             step["mapping"] = "unmapped"
                             step["sink"] = "unmapped"
@@ -286,4 +262,3 @@ def trace_data_flow(
         "truncated": truncated,
         "steps": steps,
     }
-

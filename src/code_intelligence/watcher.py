@@ -21,7 +21,6 @@ from code_intelligence.indexing import index_file, remove_file
 from code_intelligence.locking import IndexBusy, project_lock
 from code_intelligence.storage.manifest import file_hash
 
-
 logger = logging.getLogger("code-intelligence.watcher")
 
 DEBOUNCE_SECONDS = 1.0
@@ -147,10 +146,7 @@ class ProjectWatcher:
 
     async def wait_for_project(self, project_name: str):
         with self.tasks_lock:
-            tasks = [
-                task for task, name in list(self.tasks.items())
-                if name == project_name
-            ]
+            tasks = [task for task, name in list(self.tasks.items()) if name == project_name]
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
 
@@ -181,9 +177,7 @@ class ProjectWatcher:
             self.pending[key] = time.monotonic()
             self.retry_attempts.pop(key, None)
 
-    def _is_churn_under_excluded_dir(
-        self, project, project_name: str, relative: Path
-    ) -> bool:
+    def _is_churn_under_excluded_dir(self, project, project_name: str, relative: Path) -> bool:
         """True for events under an excluded directory with no index records.
 
         The server watches trees it never indexes: its own index directory
@@ -199,9 +193,7 @@ class ProjectWatcher:
         for depth, part in enumerate(parts):
             if part in excluded:
                 prefix = "/".join(parts[: depth + 1]) + "/"
-                return not project.lexical_store.has_records_under(
-                    project_name, prefix
-                )
+                return not project.lexical_store.has_records_under(project_name, prefix)
         return False
 
     def _file_lock(self, key: tuple[str, str]) -> threading.Lock:
@@ -309,9 +301,7 @@ class ProjectWatcher:
             # Without this, the task exception is only reported by asyncio
             # on shutdown (or never, if the task is garbage collected), and
             # the pending queue silently stops draining.
-            logger.exception(
-                "Watcher event loop crashed; pending events will stop draining."
-            )
+            logger.exception("Watcher event loop crashed; pending events will stop draining.")
             raise
         finally:
             if self.tasks:
@@ -338,9 +328,7 @@ class ProjectWatcher:
                 # File is under an excluded directory: _update_file will
                 # call discover_file (returns None here) and remove any
                 # stale index records if the file was previously indexed.
-                with project_lock(
-                    project.index_path, exclusive=False, blocking=False
-                ):
+                with project_lock(project.index_path, exclusive=False, blocking=False):
                     self._update_file(project_name, project, relative_path)
                 return
 
@@ -355,9 +343,7 @@ class ProjectWatcher:
             if relative.suffix.lower() not in ALL_LANGUAGES:
                 return
 
-            with project_lock(
-                project.index_path, exclusive=False, blocking=False
-            ):
+            with project_lock(project.index_path, exclusive=False, blocking=False):
                 self._update_file(project_name, project, relative_path)
 
     def _enqueue_tree(self, project_name: str, project, directory: str):
@@ -382,8 +368,7 @@ class ProjectWatcher:
                 on_disk[prefix + source_file.relative_path] = source_file.path
 
         candidates = {
-            indexed for indexed in states
-            if indexed.startswith(prefix) and indexed not in on_disk
+            indexed for indexed in states if indexed.startswith(prefix) and indexed not in on_disk
         }
         for relative_path, file_path in on_disk.items():
             try:
@@ -398,9 +383,7 @@ class ProjectWatcher:
     def _update_file(self, project_name: str, project, relative_path: str):
         path = project.root / relative_path
         source_file = discover_file(project.root, path, project.excluded_dirs)
-        known_hash = project.lexical_store.file_hash(
-            project_name, relative_path
-        )
+        known_hash = project.lexical_store.file_hash(project_name, relative_path)
 
         if source_file is None:
             # Deleted, or no longer indexable (oversized, now a symlink).
@@ -450,12 +433,15 @@ class ProjectWatcher:
 
     def status(self, project_name: str | None = None) -> dict:
         with self.lock:
-            pending = [key for key in self.pending if project_name is None or key[0] == project_name]
-            retrying = [key for key in self.retry_attempts if project_name is None or key[0] == project_name]
+            pending = [
+                key for key in self.pending if project_name is None or key[0] == project_name
+            ]
+            retrying = [
+                key for key in self.retry_attempts if project_name is None or key[0] == project_name
+            ]
         with self.tasks_lock:
             in_flight = [
-                name for name in self.tasks.values()
-                if project_name is None or name == project_name
+                name for name in self.tasks.values() if project_name is None or name == project_name
             ]
         return {
             "pending_events": len(pending),

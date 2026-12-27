@@ -9,10 +9,7 @@ from code_intelligence.storage.qdrant import (
 
 
 def test_name_is_deterministic():
-    assert (
-        collection_name_for("advent-of-code")
-        == collection_name_for("advent-of-code")
-    )
+    assert collection_name_for("advent-of-code") == collection_name_for("advent-of-code")
 
 
 def test_collision_pair_maps_to_distinct_collections():

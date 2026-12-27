@@ -1,4 +1,5 @@
 """Composite MCP report tools (``investigate_symbol``, ``review_changes``, ``affected_tests``)."""
+
 from __future__ import annotations
 
 import asyncio
@@ -8,10 +9,9 @@ from typing import Any
 
 from mcp.server.mcpserver import Context
 
-from code_intelligence import change_review
+from code_intelligence import change_review, test_scaffold
 from code_intelligence import execution as execops
 from code_intelligence import navigation as nav
-from code_intelligence import test_scaffold
 from code_intelligence.app import (
     AppContext,
     _project_error_payload,
@@ -24,7 +24,6 @@ from code_intelligence.git import GitError
 from code_intelligence.retrieval.hybrid import is_test_chunk
 from code_intelligence.tools._shared import register
 from code_intelligence.tools.adr import adr_record_rows, search_doc_kinds
-
 
 # Section bounds for the investigate_symbol report. Kept small enough that
 # one call returns a complete bounded overview; the dedicated tools (callers,
@@ -147,9 +146,7 @@ def investigate_symbol(
                 limit=_INVESTIGATE_TEST_LIMIT * 4,
             )
             test_rows = [
-                row
-                for row in candidate_rows
-                if is_test_chunk(row["file_path"], row["symbol_name"])
+                row for row in candidate_rows if is_test_chunk(row["file_path"], row["symbol_name"])
             ]
             report["tests"] = {
                 "count": min(len(test_rows), _INVESTIGATE_TEST_LIMIT),
@@ -177,9 +174,7 @@ def investigate_symbol(
                 limit=_INVESTIGATE_DECISION_LIMIT * 4,
                 candidate_limit=max(20, _INVESTIGATE_DECISION_LIMIT * 4),
             )
-            decision_rows = adr_record_rows(
-                runtime, adr_results[:_INVESTIGATE_DECISION_LIMIT]
-            )
+            decision_rows = adr_record_rows(runtime, adr_results[:_INVESTIGATE_DECISION_LIMIT])
             report["decisions"] = {
                 "count": len(decision_rows),
                 "records": decision_rows,
@@ -280,7 +275,7 @@ def _run_affected_tests(root, test_files: list[dict], max_runs: int, timeout: in
 
     started = time.monotonic()
     for start in range(0, len(runnable), _AFFECTED_RUN_WORKERS):
-        batch = runnable[start:start + _AFFECTED_RUN_WORKERS]
+        batch = runnable[start : start + _AFFECTED_RUN_WORKERS]
         remaining = budget_s - (time.monotonic() - started)
         if remaining <= 0:
             for path in batch:
@@ -289,23 +284,26 @@ def _run_affected_tests(root, test_files: list[dict], max_runs: int, timeout: in
         per_file_timeout = min(timeout, max(1, int(remaining)))
         with ThreadPoolExecutor(max_workers=len(batch)) as pool:
             futures = [
-                (path, pool.submit(
-                    execops.run_tests, root, file_path=path, timeout=per_file_timeout
-                ))
+                (
+                    path,
+                    pool.submit(execops.run_tests, root, file_path=path, timeout=per_file_timeout),
+                )
                 for path in batch
             ]
             for path, future in futures:
                 result = future.result()
-                runs.append({
-                    "file_path": path,
-                    "runner": result["runner"],
-                    "success": result["success"],
-                    "exit_code": result["exit_code"],
-                    "duration_s": result["duration_s"],
-                    "stdout": result["stdout"],
-                    "stderr": result["stderr"],
-                    "truncated": result["truncated"],
-                })
+                runs.append(
+                    {
+                        "file_path": path,
+                        "runner": result["runner"],
+                        "success": result["success"],
+                        "exit_code": result["exit_code"],
+                        "duration_s": result["duration_s"],
+                        "stdout": result["stdout"],
+                        "stderr": result["stderr"],
+                        "truncated": result["truncated"],
+                    }
+                )
     return runs, skipped, runs_truncated
 
 
@@ -347,9 +345,7 @@ async def affected_tests(
     max_symbols = max(1, min(int(max_symbols), _REVIEW_SYMBOL_CAP))
     max_depth = max(1, min(int(max_depth), _REVIEW_MAX_DEPTH_CAP))
     max_runs = max(1, min(int(max_runs), _AFFECTED_RUNS_CAP))
-    budget = (
-        _AFFECTED_RUN_BUDGET_S if budget_s is None else max(1, int(budget_s))
-    )
+    budget = _AFFECTED_RUN_BUDGET_S if budget_s is None else max(1, int(budget_s))
 
     with state.lock:
         try:
@@ -390,9 +386,7 @@ async def affected_tests(
         report["runs_skipped"] = skipped
         report["runs_truncated"] = runs_truncated
         report["run_budget_s"] = budget
-        report["all_tests_passed"] = (
-            all(entry["success"] for entry in runs) if runs else None
-        )
+        report["all_tests_passed"] = all(entry["success"] for entry in runs) if runs else None
 
     return json_result({"project": runtime.name, **report})
 

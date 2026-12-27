@@ -73,9 +73,7 @@ def _make_ctx(
         embedder=object(),
         lock=threading.RLock(),
     )
-    return SimpleNamespace(
-        request_context=SimpleNamespace(lifespan_context=state)
-    )
+    return SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
 
 
 def _report(ctx) -> dict:
@@ -84,12 +82,14 @@ def _report(ctx) -> dict:
 
 
 def test_matching_counts_are_healthy(tmp_path):
-    report = _report(_make_ctx(
-        tmp_path,
-        vector_count=1211,
-        lexical_count=1211,
-        metadata_chunk_count=1211,
-    ))
+    report = _report(
+        _make_ctx(
+            tmp_path,
+            vector_count=1211,
+            lexical_count=1211,
+            metadata_chunk_count=1211,
+        )
+    )
     assert report["counts_match"] is True
     assert report["metadata_matches"] is True
     assert report["health"] == "healthy"
@@ -98,49 +98,57 @@ def test_matching_counts_are_healthy(tmp_path):
 def test_stale_metadata_count_is_degraded(tmp_path):
     # Baseline regression: metadata recorded 1210 while the live index has
     # 1211 chunks; vector and lexical still agree with each other.
-    report = _report(_make_ctx(
-        tmp_path,
-        vector_count=1211,
-        lexical_count=1211,
-        metadata_chunk_count=1210,
-    ))
+    report = _report(
+        _make_ctx(
+            tmp_path,
+            vector_count=1211,
+            lexical_count=1211,
+            metadata_chunk_count=1210,
+        )
+    )
     assert report["counts_match"] is False
     assert report["metadata_matches"] is False
     assert report["health"] == "degraded"
 
 
 def test_missing_metadata_is_not_degraded(tmp_path):
-    report = _report(_make_ctx(
-        tmp_path,
-        vector_count=1211,
-        lexical_count=1211,
-        metadata_chunk_count=None,
-    ))
+    report = _report(
+        _make_ctx(
+            tmp_path,
+            vector_count=1211,
+            lexical_count=1211,
+            metadata_chunk_count=None,
+        )
+    )
     assert report["counts_match"] is True
     assert report["metadata_matches"] is True
     assert report["health"] == "healthy"
 
 
 def test_store_mismatch_is_degraded(tmp_path):
-    report = _report(_make_ctx(
-        tmp_path,
-        vector_count=1211,
-        lexical_count=1210,
-        metadata_chunk_count=1211,
-    ))
+    report = _report(
+        _make_ctx(
+            tmp_path,
+            vector_count=1211,
+            lexical_count=1210,
+            metadata_chunk_count=1211,
+        )
+    )
     assert report["counts_match"] is False
     assert report["metadata_matches"] is True
     assert report["health"] == "degraded"
 
 
 def test_healthy_project_requires_no_repair(tmp_path):
-    report = _report(_make_ctx(
-        tmp_path,
-        vector_count=1211,
-        lexical_count=1211,
-        metadata_chunk_count=1211,
-        manifest=True,
-    ))
+    report = _report(
+        _make_ctx(
+            tmp_path,
+            vector_count=1211,
+            lexical_count=1211,
+            metadata_chunk_count=1211,
+            manifest=True,
+        )
+    )
     assert report["repair"] == {
         "needed": False,
         "diverged_stores": [],
@@ -150,13 +158,15 @@ def test_healthy_project_requires_no_repair(tmp_path):
 
 
 def test_store_mismatch_names_diverged_stores_and_reconcile(tmp_path):
-    report = _report(_make_ctx(
-        tmp_path,
-        vector_count=1211,
-        lexical_count=1210,
-        metadata_chunk_count=1211,
-        manifest=True,
-    ))
+    report = _report(
+        _make_ctx(
+            tmp_path,
+            vector_count=1211,
+            lexical_count=1210,
+            metadata_chunk_count=1211,
+            manifest=True,
+        )
+    )
     repair = report["repair"]
     assert repair["needed"] is True
     assert repair["diverged_stores"] == ["vector", "lexical"]
@@ -165,13 +175,15 @@ def test_store_mismatch_names_diverged_stores_and_reconcile(tmp_path):
 
 
 def test_stale_metadata_is_named_as_diverged_store(tmp_path):
-    report = _report(_make_ctx(
-        tmp_path,
-        vector_count=1211,
-        lexical_count=1211,
-        metadata_chunk_count=1210,
-        manifest=True,
-    ))
+    report = _report(
+        _make_ctx(
+            tmp_path,
+            vector_count=1211,
+            lexical_count=1211,
+            metadata_chunk_count=1210,
+            manifest=True,
+        )
+    )
     repair = report["repair"]
     assert repair["needed"] is True
     assert repair["diverged_stores"] == ["metadata"]
@@ -180,14 +192,16 @@ def test_stale_metadata_is_named_as_diverged_store(tmp_path):
 
 
 def test_unsynced_files_request_reconcile(tmp_path):
-    report = _report(_make_ctx(
-        tmp_path,
-        vector_count=1211,
-        lexical_count=1211,
-        metadata_chunk_count=1211,
-        file_states={"a.py": "digest-a", "b.py": None},
-        manifest=True,
-    ))
+    report = _report(
+        _make_ctx(
+            tmp_path,
+            vector_count=1211,
+            lexical_count=1211,
+            metadata_chunk_count=1211,
+            file_states={"a.py": "digest-a", "b.py": None},
+            manifest=True,
+        )
+    )
     repair = report["repair"]
     assert repair["needed"] is True
     assert repair["diverged_stores"] == []
@@ -199,14 +213,16 @@ def test_interrupted_rebuild_requests_full(tmp_path):
     # State cleared while store records remain: reconciliation would trust
     # the empty recorded state, so the minimal correct repair is a full
     # rebuild.
-    report = _report(_make_ctx(
-        tmp_path,
-        vector_count=1211,
-        lexical_count=0,
-        metadata_chunk_count=None,
-        file_states={},
-        manifest=False,
-    ))
+    report = _report(
+        _make_ctx(
+            tmp_path,
+            vector_count=1211,
+            lexical_count=0,
+            metadata_chunk_count=None,
+            file_states={},
+            manifest=False,
+        )
+    )
     repair = report["repair"]
     assert repair["needed"] is True
     assert repair["diverged_stores"] == ["vector", "lexical"]
@@ -216,12 +232,14 @@ def test_interrupted_rebuild_requests_full(tmp_path):
 def test_recorded_state_keeps_repair_on_reconcile(tmp_path):
     # Per-file recorded state survives even without the manifest, so a
     # reconcile remains the minimal repair.
-    report = _report(_make_ctx(
-        tmp_path,
-        vector_count=1211,
-        lexical_count=1210,
-        metadata_chunk_count=1211,
-        file_states={"a.py": "digest-a"},
-        manifest=False,
-    ))
+    report = _report(
+        _make_ctx(
+            tmp_path,
+            vector_count=1211,
+            lexical_count=1210,
+            metadata_chunk_count=1211,
+            file_states={"a.py": "digest-a"},
+            manifest=False,
+        )
+    )
     assert report["repair"]["action"] == "reconcile"

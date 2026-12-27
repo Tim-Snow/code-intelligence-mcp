@@ -1,4 +1,5 @@
 """filesystem MCP tool handlers."""
+
 from __future__ import annotations
 
 import asyncio
@@ -57,9 +58,7 @@ def _index_written_file(
     the lock stayed held past the wait). Runs in a worker thread so the
     bounded wait does not block the event loop.
     """
-    source = discover_file(
-        runtime.root, runtime.root / relative_path, runtime.excluded_dirs
-    )
+    source = discover_file(runtime.root, runtime.root / relative_path, runtime.excluded_dirs)
     if source is None:
         return source, None, "file is not indexable (extension, size, exclusions or git ignore)"
     try:
@@ -84,9 +83,7 @@ def _index_written_file(
         return source, None, _deferral_note(wait, timeout)
 
 
-def _deindex_deleted_file(
-    runtime, name: str, relative_path: str, *, wait: bool, timeout: float
-):
+def _deindex_deleted_file(runtime, name: str, relative_path: str, *, wait: bool, timeout: float):
     """Remove one deleted file's records under the shared project lock.
 
     Returns an index note when a whole-project writer holds the lock and
@@ -430,12 +427,14 @@ async def get_directory_tree(
             return json_result({"error": str(exc), "project": name})
         projects.append({**result, "project": name})
 
-    return json_result({
-        "all_projects": True,
-        "path": path,
-        "projects": projects,
-        "count": len(projects),
-    })
+    return json_result(
+        {
+            "all_projects": True,
+            "path": path,
+            "projects": projects,
+            "count": len(projects),
+        }
+    )
 
 
 @register
@@ -477,9 +476,7 @@ async def get_project_roots(
     return json_result({"project_count": len(roots), "projects": roots})
 
 
-@register(
-    annotations=local_annotations(destructive=False, idempotent=False)
-)
+@register(annotations=local_annotations(destructive=False, idempotent=False))
 async def append_file(
     ctx: Context[AppContext],
     path: str,
@@ -553,11 +550,7 @@ async def append_file(
     return json_result(payload)
 
 
-@register(
-    annotations=local_annotations(
-        destructive=True, idempotent=False
-    )
-)
+@register(annotations=local_annotations(destructive=True, idempotent=False))
 async def write_file(
     ctx: Context[AppContext],
     path: str,
@@ -592,9 +585,7 @@ async def write_file(
         name = runtime.name
 
     try:
-        result = await asyncio.to_thread(
-            fstools.write_file, runtime.root, path, content, overwrite
-        )
+        result = await asyncio.to_thread(fstools.write_file, runtime.root, path, content, overwrite)
     except fstools.FilesystemError as exc:
         return json_result({"error": str(exc), "project": name})
 
@@ -628,11 +619,7 @@ async def write_file(
     return json_result(payload)
 
 
-@register(
-    annotations=local_annotations(
-        destructive=True, idempotent=True
-    )
-)
+@register(annotations=local_annotations(destructive=True, idempotent=True))
 async def delete_file(
     ctx: Context[AppContext],
     path: str,

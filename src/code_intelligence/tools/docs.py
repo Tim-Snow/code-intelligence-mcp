@@ -4,6 +4,7 @@ Search and inspection tools over the indexed documentation chunks
 (readme, adr, api-spec, guide, note) and the indexed YAML/JSON
 configuration files.
 """
+
 from __future__ import annotations
 
 from typing import Any
@@ -56,9 +57,7 @@ def search_docs(
     state = ctx.request_context.lifespan_context
 
     if kind and kind not in DOC_CHUNK_KINDS:
-        return json_result({
-            "error": f"kind must be one of: {', '.join(sorted(DOC_CHUNK_KINDS))}"
-        })
+        return json_result({"error": f"kind must be one of: {', '.join(sorted(DOC_CHUNK_KINDS))}"})
 
     limit, offset = clamp(limit, offset, 30)
     fetch_count = offset + limit
@@ -140,19 +139,23 @@ def search_docs(
     total_available = None if capped else len(output)
 
     if all_projects:
-        return json_result({
-            "all_projects": True,
+        return json_result(
+            {
+                "all_projects": True,
+                "query": query,
+                "kind": kind,
+                **envelope(page, total_available, results=list(page.items)),
+            }
+        )
+
+    return json_result(
+        {
             "query": query,
+            "project": first_runtime.name,
             "kind": kind,
             **envelope(page, total_available, results=list(page.items)),
-        })
-
-    return json_result({
-        "query": query,
-        "project": first_runtime.name,
-        "kind": kind,
-        **envelope(page, total_available, results=list(page.items)),
-    })
+        }
+    )
 
 
 @register
@@ -206,20 +209,24 @@ def get_readme(
         )
 
     if not rows:
-        return json_result({
-            "project": runtime.name,
-            "error": "No README found in the index.",
-        })
+        return json_result(
+            {
+                "project": runtime.name,
+                "error": "No README found in the index.",
+            }
+        )
 
     all_files = sorted({row["file_path"] for row in rows})
 
     if file:
         if file not in all_files:
-            return json_result({
-                "project": runtime.name,
-                "error": f"README file {file!r} not found in the index.",
-                "available_files": all_files,
-            })
+            return json_result(
+                {
+                    "project": runtime.name,
+                    "error": f"README file {file!r} not found in the index.",
+                    "available_files": all_files,
+                }
+            )
         selected = file
     else:
         selected = all_files[0]
@@ -234,55 +241,57 @@ def get_readme(
             for row in sections
         ]
         content = "\n\n".join(content_parts)
-        return json_result({
-            "project": runtime.name,
-            "file_path": selected,
-            "sections": len(sections),
-            "content": content[:50_000],
-            "truncated": len(content) > 50_000,
-            **others_field,
-        })
+        return json_result(
+            {
+                "project": runtime.name,
+                "file_path": selected,
+                "sections": len(sections),
+                "content": content[:50_000],
+                "truncated": len(content) > 50_000,
+                **others_field,
+            }
+        )
 
     if section:
         wanted = section.strip().lower()
-        matched = [
-            row for row in sections
-            if str(row["symbol_name"]).strip().lower() == wanted
-        ]
+        matched = [row for row in sections if str(row["symbol_name"]).strip().lower() == wanted]
         if not matched:
-            matched = [
-                row for row in sections
-                if wanted in str(row["symbol_name"]).strip().lower()
-            ]
+            matched = [row for row in sections if wanted in str(row["symbol_name"]).strip().lower()]
         if not matched:
             available = sorted({str(row["symbol_name"]) for row in sections})
-            return json_result({
-                "project": runtime.name,
-                "file_path": selected,
-                "error": f"Section {section!r} not found.",
-                "available_sections": available,
-                **others_field,
-            })
+            return json_result(
+                {
+                    "project": runtime.name,
+                    "file_path": selected,
+                    "error": f"Section {section!r} not found.",
+                    "available_sections": available,
+                    **others_field,
+                }
+            )
         names = sorted({str(row["symbol_name"]) for row in matched})
         if len(names) > 1:
-            return json_result({
+            return json_result(
+                {
+                    "project": runtime.name,
+                    "file_path": selected,
+                    "error": f"Section {section!r} is ambiguous.",
+                    "available_sections": names,
+                    **others_field,
+                }
+            )
+        content = "\n\n".join(str(row["source"]) for row in matched)
+        return json_result(
+            {
                 "project": runtime.name,
                 "file_path": selected,
-                "error": f"Section {section!r} is ambiguous.",
-                "available_sections": names,
+                "section": names[0],
+                "start_line": matched[0]["start_line"],
+                "end_line": matched[-1]["end_line"],
+                "content": content[:50_000],
+                "truncated": len(content) > 50_000,
                 **others_field,
-            })
-        content = "\n\n".join(str(row["source"]) for row in matched)
-        return json_result({
-            "project": runtime.name,
-            "file_path": selected,
-            "section": names[0],
-            "start_line": matched[0]["start_line"],
-            "end_line": matched[-1]["end_line"],
-            "content": content[:50_000],
-            "truncated": len(content) > 50_000,
-            **others_field,
-        })
+            }
+        )
 
     index = [
         {
@@ -295,14 +304,16 @@ def get_readme(
     hint = "Pass section='...' to fetch a single section, or full=true for the whole README."
     if others:
         hint += " Other indexed README files are listed in other_readme_files; pass file='...' to read one."
-    return json_result({
-        "project": runtime.name,
-        "file_path": selected,
-        "sections": index,
-        "count": len(index),
-        "hint": hint,
-        **others_field,
-    })
+    return json_result(
+        {
+            "project": runtime.name,
+            "file_path": selected,
+            "sections": index,
+            "count": len(index),
+            "hint": hint,
+            **others_field,
+        }
+    )
 
 
 @register
@@ -335,14 +346,16 @@ def get_config(
             return json_result({"project": runtime.name, "config": dict(entry)})
 
         # No live configuration entry: fall back to runtime-derived values.
-        return json_result({
-            "project": runtime.name,
-            "config": {
-                "path": str(runtime.root),
-                "index_path": str(runtime.index_path),
-                "enabled": True,
-            },
-        })
+        return json_result(
+            {
+                "project": runtime.name,
+                "config": {
+                    "path": str(runtime.root),
+                    "index_path": str(runtime.index_path),
+                    "enabled": True,
+                },
+            }
+        )
 
 
 @register
@@ -423,50 +436,58 @@ def get_doc_config(
             )
 
     if not rows:
-        return json_result({
-            "project": runtime.name,
-            "error": "No configuration files found in the index.",
-        })
+        return json_result(
+            {
+                "project": runtime.name,
+                "error": "No configuration files found in the index.",
+            }
+        )
 
     if name:
         matched = [
-            row for row in rows
-            if row["file_path"] == name
-            or str(row["symbol_name"]).lower() == name.lower()
+            row
+            for row in rows
+            if row["file_path"] == name or str(row["symbol_name"]).lower() == name.lower()
         ]
 
         if not matched:
             matched = [row for row in rows if name in row["file_path"]]
 
         if not matched:
-            return json_result({
-                "project": runtime.name,
-                "error": f"Configuration file or key '{name}' not found.",
-            })
+            return json_result(
+                {
+                    "project": runtime.name,
+                    "error": f"Configuration file or key '{name}' not found.",
+                }
+            )
 
         # Configuration files are chunked per top-level key, so a match can
         # span several chunks and several files. Group by file: one file
         # yields the full joined content, more than one is ambiguous.
         file_paths = sorted({row["file_path"] for row in matched})
         if len(file_paths) > 1:
-            return json_result({
-                "project": runtime.name,
-                "error": f"Name '{name}' matches multiple configuration files.",
-                "files": file_paths,
-                "hint": "Pass the exact file_path to read a single file.",
-            })
+            return json_result(
+                {
+                    "project": runtime.name,
+                    "error": f"Name '{name}' matches multiple configuration files.",
+                    "files": file_paths,
+                    "hint": "Pass the exact file_path to read a single file.",
+                }
+            )
 
         file_rows = [row for row in matched if row["file_path"] == file_paths[0]]
         content = "\n\n".join(str(row["source"]) for row in file_rows)
-        return json_result({
-            "project": runtime.name,
-            "file_path": file_paths[0],
-            "keys": sorted({str(row["symbol_name"]) for row in file_rows}),
-            "start_line": file_rows[0]["start_line"],
-            "end_line": file_rows[-1]["end_line"],
-            "content": content[:50_000],
-            "truncated": len(content) > 50_000,
-        })
+        return json_result(
+            {
+                "project": runtime.name,
+                "file_path": file_paths[0],
+                "keys": sorted({str(row["symbol_name"]) for row in file_rows}),
+                "start_line": file_rows[0]["start_line"],
+                "end_line": file_rows[-1]["end_line"],
+                "content": content[:50_000],
+                "truncated": len(content) > 50_000,
+            }
+        )
 
     # List mode: the SQL aggregation returns one row per file with the
     # top-level keys joined by a unit separator.
@@ -480,10 +501,12 @@ def get_doc_config(
     page = paginate(all_files, offset, limit)
     total_available = len(all_files)
 
-    return json_result({
-        "project": runtime.name,
-        **envelope(page, total_available, files=list(page.items)),
-    })
+    return json_result(
+        {
+            "project": runtime.name,
+            **envelope(page, total_available, files=list(page.items)),
+        }
+    )
 
 
 @register
@@ -507,9 +530,7 @@ def list_docs(
     state = ctx.request_context.lifespan_context
 
     if kind and kind not in DOC_CHUNK_KINDS:
-        return json_result({
-            "error": f"kind must be one of: {', '.join(sorted(DOC_CHUNK_KINDS))}"
-        })
+        return json_result({"error": f"kind must be one of: {', '.join(sorted(DOC_CHUNK_KINDS))}"})
 
     limit, offset = clamp(limit, offset, 200)
     fetch_count = offset + limit
@@ -565,11 +586,13 @@ def list_docs(
 
     page = paginate([dict(row) for row in rows], offset, limit)
 
-    return json_result({
-        "project": runtime.name,
-        "kind": kind,
-        **envelope(page, total_available, files=list(page.items)),
-    })
+    return json_result(
+        {
+            "project": runtime.name,
+            "kind": kind,
+            **envelope(page, total_available, files=list(page.items)),
+        }
+    )
 
 
 @register
@@ -641,10 +664,12 @@ def explain_architecture(
     }
 
     if not doc_kinds:
-        return json_result({
-            "project": runtime.name,
-            "error": "No documentation found in the index.",
-        })
+        return json_result(
+            {
+                "project": runtime.name,
+                "error": "No documentation found in the index.",
+            }
+        )
 
     def _file_listings(rows: list) -> dict:
         files: dict[str, dict] = {}
@@ -687,12 +712,14 @@ def explain_architecture(
             "truncated": len(readme_rows) >= max_items,
         }
 
-    return json_result({
-        "project": runtime.name,
-        "doc_kinds": doc_kinds,
-        "readme": readme,
-        "adrs": _file_listings(adr_rows),
-        "guides": _file_listings(guide_rows),
-        "notes": _file_listings(note_rows),
-        "hint": "Use search_docs / get_readme / search_adrs for content-level lookup.",
-    })
+    return json_result(
+        {
+            "project": runtime.name,
+            "doc_kinds": doc_kinds,
+            "readme": readme,
+            "adrs": _file_listings(adr_rows),
+            "guides": _file_listings(guide_rows),
+            "notes": _file_listings(note_rows),
+            "hint": "Use search_docs / get_readme / search_adrs for content-level lookup.",
+        }
+    )

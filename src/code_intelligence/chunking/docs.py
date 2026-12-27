@@ -1,4 +1,3 @@
-
 import json
 import re
 from pathlib import Path
@@ -22,16 +21,18 @@ _HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 _ADR_DIRECTORIES = frozenset({"adr", "adrs", "decisions", "decision-records"})
 
 # Standard MADR section headings, used to detect ADR-shaped content.
-_ADR_SECTION_NAMES = frozenset({
-    "status",
-    "context",
-    "decision",
-    "consequences",
-    "alternatives",
-    "considered options",
-    "positive consequences",
-    "negative consequences",
-})
+_ADR_SECTION_NAMES = frozenset(
+    {
+        "status",
+        "context",
+        "decision",
+        "consequences",
+        "alternatives",
+        "considered options",
+        "positive consequences",
+        "negative consequences",
+    }
+)
 
 _ADR_TITLE_RE = re.compile(r"architecture decision|\badrs?\b", re.IGNORECASE)
 
@@ -98,9 +99,7 @@ def looks_like_adr(text: str) -> bool:
     if headings and _ADR_TITLE_RE.search(headings[0]):
         return True
 
-    standard_sections = sum(
-        1 for heading in headings if heading.lower() in _ADR_SECTION_NAMES
-    )
+    standard_sections = sum(1 for heading in headings if heading.lower() in _ADR_SECTION_NAMES)
     return standard_sections >= 2
 
 
@@ -162,7 +161,8 @@ def lint_adr(text: str) -> dict:
 
     missing = [name for name in ADR_REQUIRED_SECTIONS if name not in sections]
     empty = [
-        name for name in ADR_REQUIRED_SECTIONS
+        name
+        for name in ADR_REQUIRED_SECTIONS
         if name in sections and not any(line.strip() for line in sections[name])
     ]
     issues.extend(f"missing required section: {name}" for name in missing)
@@ -248,7 +248,7 @@ def _trim_to_budget(rendered: str) -> str:
 
 
 def _hard_split_line(line: str, limit: int) -> list[str]:
-    return [line[offset:offset + limit] for offset in range(0, len(line), limit)]
+    return [line[offset : offset + limit] for offset in range(0, len(line), limit)]
 
 
 def _split_long_lines(lines: list[str]) -> list[list[str]]:
@@ -279,8 +279,7 @@ def _split_long_lines(lines: list[str]) -> list[list[str]]:
             continue
 
         if current and (
-            len(current) >= MAX_DOC_CHUNK_LINES
-            or current_chars + line_chars > MAX_DOC_CHUNK_CHARS
+            len(current) >= MAX_DOC_CHUNK_LINES or current_chars + line_chars > MAX_DOC_CHUNK_CHARS
         ):
             flush()
 
@@ -309,8 +308,13 @@ def _join(lines: list[str], offset: int) -> tuple[str, int, int]:
         return "", offset, offset - 1
     return "\n".join(lines), offset, offset + len(lines) - 1
 
+
 def _markdown_chunks(
-    text: str, project: str, file_path: str, language: str, kind: str,
+    text: str,
+    project: str,
+    file_path: str,
+    language: str,
+    kind: str,
 ) -> list[CodeChunk]:
     """Split on ATX headings; one chunk per section."""
     lines = text.splitlines()
@@ -343,10 +347,19 @@ def _markdown_chunks(
             source, rel_start, rel_end = _join(part, 0)
             if not source.strip():
                 continue
-            chunks.append(_make_chunk(
-                project, file_path, language, kind, name,
-                source, start + rel_start + 1, start + rel_end + 1, "",
-            ))
+            chunks.append(
+                _make_chunk(
+                    project,
+                    file_path,
+                    language,
+                    kind,
+                    name,
+                    source,
+                    start + rel_start + 1,
+                    start + rel_end + 1,
+                    "",
+                )
+            )
 
     return chunks
 
@@ -360,7 +373,11 @@ def _find_yaml_key_start(lines: list[str], key: str) -> int | None:
 
 
 def _yaml_chunks(
-    text: str, project: str, file_path: str, language: str, kind: str,
+    text: str,
+    project: str,
+    file_path: str,
+    language: str,
+    kind: str,
 ) -> list[CodeChunk]:
     try:
         root = yaml.safe_load(text)
@@ -374,9 +391,7 @@ def _yaml_chunks(
         # the next top-level key (or end of file).
         chunks = []
         boundaries = sorted(
-            offset
-            for key in root
-            if (offset := _find_yaml_key_start(lines, str(key))) is not None
+            offset for key in root if (offset := _find_yaml_key_start(lines, str(key))) is not None
         )
 
         for index, key in enumerate(root):
@@ -385,17 +400,31 @@ def _yaml_chunks(
                 continue
             end = boundaries[index + 1] if index + 1 < len(boundaries) else len(lines)
             rendered = _trim_to_budget("\n".join(lines[start:end]))
-            chunks.append(_make_chunk(
-                project, file_path, language, kind, str(key),
-                rendered, start + 1, end, "",
-            ))
+            chunks.append(
+                _make_chunk(
+                    project,
+                    file_path,
+                    language,
+                    kind,
+                    str(key),
+                    rendered,
+                    start + 1,
+                    end,
+                    "",
+                )
+            )
         return chunks
 
     # Non-mapping YAML (list or scalar): split like plain text.
     return _text_chunks(text, project, file_path, language, kind)
 
+
 def _json_chunks(
-    text: str, project: str, file_path: str, language: str, kind: str,
+    text: str,
+    project: str,
+    file_path: str,
+    language: str,
+    kind: str,
 ) -> list[CodeChunk]:
     try:
         root = json.loads(text)
@@ -410,15 +439,22 @@ def _json_chunks(
         estimated = max(1, total_lines // len(root))
 
         for order, (key, value) in enumerate(root.items()):
-            rendered = _trim_to_budget(
-                json.dumps({key: value}, indent=2, ensure_ascii=False)
-            )
+            rendered = _trim_to_budget(json.dumps({key: value}, indent=2, ensure_ascii=False))
             start = order * estimated + 1
             end = min(start + rendered.count("\n"), total_lines)
-            chunks.append(_make_chunk(
-                project, file_path, language, kind, str(key),
-                rendered, start, end, "",
-            ))
+            chunks.append(
+                _make_chunk(
+                    project,
+                    file_path,
+                    language,
+                    kind,
+                    str(key),
+                    rendered,
+                    start,
+                    end,
+                    "",
+                )
+            )
         return chunks
 
     # Non-object JSON (array or scalar): split like plain text.
@@ -426,7 +462,11 @@ def _json_chunks(
 
 
 def _text_chunks(
-    text: str, project: str, file_path: str, language: str, kind: str,
+    text: str,
+    project: str,
+    file_path: str,
+    language: str,
+    kind: str,
 ) -> list[CodeChunk]:
     """Plain text: one chunk per paragraph (blank-line separated)."""
     chunks = []
@@ -435,16 +475,34 @@ def _text_chunks(
         source, start, end = _join(part, 0)
         if not source.strip():
             continue
-        chunks.append(_make_chunk(
-            project, file_path, language, kind, "document",
-            source, start + 1, end + 1, "",
-        ))
+        chunks.append(
+            _make_chunk(
+                project,
+                file_path,
+                language,
+                kind,
+                "document",
+                source,
+                start + 1,
+                end + 1,
+                "",
+            )
+        )
 
     if not chunks and text.strip():
-        chunks.append(_make_chunk(
-            project, file_path, language, kind, "document",
-            text, 1, max(1, len(text.splitlines())), "",
-        ))
+        chunks.append(
+            _make_chunk(
+                project,
+                file_path,
+                language,
+                kind,
+                "document",
+                text,
+                1,
+                max(1, len(text.splitlines())),
+                "",
+            )
+        )
 
     return chunks
 

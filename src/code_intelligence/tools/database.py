@@ -4,6 +4,7 @@ Read-only SQLite intelligence over the databases discovered inside a
 project root: schema inspection, foreign-key relationships, migration
 scripts, SQL statement search, read-only query execution and query plans.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -72,10 +73,12 @@ async def db_list_databases(
     # so report None instead of the capped list length.
     total_available = None if result["truncated"] else len(databases)
     page = paginate(databases, offset, limit)
-    return json_result({
-        "project": runtime.name,
-        **envelope(page, total_available, databases=list(page.items)),
-    })
+    return json_result(
+        {
+            "project": runtime.name,
+            **envelope(page, total_available, databases=list(page.items)),
+        }
+    )
 
 
 @register
@@ -193,10 +196,12 @@ async def db_migrations(
     migrations = result["migrations"]
     total_available = None if result["truncated"] else len(migrations)
     page = paginate(migrations, offset, limit)
-    return json_result({
-        "project": runtime.name,
-        **envelope(page, total_available, migrations=list(page.items)),
-    })
+    return json_result(
+        {
+            "project": runtime.name,
+            **envelope(page, total_available, migrations=list(page.items)),
+        }
+    )
 
 
 @register
@@ -249,10 +254,12 @@ async def db_search_sql(
     matches = result["matches"]
     total_available = None if result["truncated"] else len(matches)
     page = paginate(matches, offset, limit)
-    return json_result({
-        "project": runtime.name,
-        **envelope(page, total_available, matches=list(page.items)),
-    })
+    return json_result(
+        {
+            "project": runtime.name,
+            **envelope(page, total_available, matches=list(page.items)),
+        }
+    )
 
 
 @register
@@ -281,13 +288,13 @@ async def db_query(
             return json_result(_project_error_payload(exc))
 
     if max_rows is not None and max_rows < 1:
-        return json_result({
-            "error": "max_rows must be at least 1.",
-            "project": runtime.name,
-        })
-    rows_cap = min(
-        max(1, state.db_max_query_rows if max_rows is None else max_rows), 1000
-    )
+        return json_result(
+            {
+                "error": "max_rows must be at least 1.",
+                "project": runtime.name,
+            }
+        )
+    rows_cap = min(max(1, state.db_max_query_rows if max_rows is None else max_rows), 1000)
 
     # The query runs outside ``state.lock`` so unrelated tools across other
     # projects do not stall behind the app lock.

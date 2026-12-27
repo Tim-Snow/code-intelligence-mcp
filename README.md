@@ -191,7 +191,7 @@ qdrant:
 | `consistency.repair_interval_seconds` | Interval in seconds between periodic reconciliation runs that repair interrupted cross-store updates while the server runs (default 300; 0 disables). |
 | `qdrant.url` | Standalone Qdrant server endpoint (see `compose.yaml`). |
 | `qdrant.timeout` | Qdrant request timeout in seconds. |
-| `server.host` | Bind address for the MCP HTTP server (default `0.0.0.0`). |
+| `server.host` | Bind address for the MCP HTTP server (default `127.0.0.1`; the server has no authentication, so bind non-loopback addresses only on trusted networks). |
 | `server.port` | Bind port for the MCP HTTP server (default `8000`). |
 | `server.allowed_hosts` | Host headers accepted by DNS rebinding protection (default `localhost:<port>` and `127.0.0.1:<port>`; add the LAN address clients use). |
 | `server.allowed_origins` | Origin headers accepted in addition to allowed hosts (default none). |

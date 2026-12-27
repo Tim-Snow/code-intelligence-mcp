@@ -1,8 +1,8 @@
-from contextlib import nullcontext
-from dataclasses import replace
 import hashlib
 import re
 import uuid
+from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
 
 import httpx
@@ -24,9 +24,7 @@ def _sanitize_project_name(project: str) -> str:
     sanitized = re.sub(r"[^a-zA-Z0-9]+", "_", project).strip("_").lower()
 
     if not sanitized:
-        raise ValueError(
-            f"Cannot derive a Qdrant collection name from project: {project!r}"
-        )
+        raise ValueError(f"Cannot derive a Qdrant collection name from project: {project!r}")
 
     return sanitized
 
@@ -194,10 +192,12 @@ class CodeVectorStore:
 
             points.append(
                 models.PointStruct(
-                    id=str(uuid.uuid5(
-                        uuid.NAMESPACE_URL,
-                        chunk.symbol_id,
-                    )),
+                    id=str(
+                        uuid.uuid5(
+                            uuid.NAMESPACE_URL,
+                            chunk.symbol_id,
+                        )
+                    ),
                     vector=item.vector,
                     payload={
                         "project": chunk.project,
@@ -222,8 +222,7 @@ class CodeVectorStore:
             points=points,
             wait=True,
         )
-        
-        
+
     def _file_write_lock(self, project: str, file_path: str):
         """Serialize writers of one (project, file) pair.
 
@@ -262,7 +261,6 @@ class CodeVectorStore:
                 wait=True,
             )
 
-
     def delete_project(self, project: str):
         """Remove all points belonging to one project from this collection."""
         self.client.delete(
@@ -279,7 +277,6 @@ class CodeVectorStore:
             ),
             wait=True,
         )
-
 
     def replace_file(self, project: str, file_path: str, embedded_chunks: list[EmbeddedChunk]):
         """Replace all index points for one file.
@@ -300,10 +297,12 @@ class CodeVectorStore:
 
         for item in embedded_chunks:
             new_ids.add(
-                str(uuid.uuid5(
-                    uuid.NAMESPACE_URL,
-                    item.chunk.symbol_id,
-                ))
+                str(
+                    uuid.uuid5(
+                        uuid.NAMESPACE_URL,
+                        item.chunk.symbol_id,
+                    )
+                )
             )
 
         # The explicit method arguments are authoritative. This keeps
@@ -363,7 +362,6 @@ class CodeVectorStore:
                 wait=True,
             )
 
-
     def count(self) -> int:
         result = self.client.count(
             collection_name=self.collection_name,
@@ -373,7 +371,6 @@ class CodeVectorStore:
 
     def close(self):
         self.client.close()
-
 
     def search(
         self,

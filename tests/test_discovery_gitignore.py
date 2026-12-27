@@ -50,9 +50,7 @@ class MemoryVectorStore:
         self.files = {}
 
     def replace_file(self, _project, path, embedded):
-        self.files[path] = [
-            (path, item.chunk.symbol_id, item.chunk.source) for item in embedded
-        ]
+        self.files[path] = [(path, item.chunk.symbol_id, item.chunk.source) for item in embedded]
 
     def delete_file(self, _project, path):
         self.files.pop(path, None)
@@ -69,7 +67,13 @@ class MemoryVectorStore:
 
 def reconcile(repo, index_path, vector, lexical):
     return reconcile_project(
-        PROJECT, repo, index_path, vector, lexical, FakeEmbedder(), 1,
+        PROJECT,
+        repo,
+        index_path,
+        vector,
+        lexical,
+        FakeEmbedder(),
+        1,
     )
 
 
@@ -102,12 +106,7 @@ def test_discover_files_respects_gitignore(repo):
     (repo / "keep.gen.py").write_text("def keepgen(): pass\n")
     (repo / "gen").mkdir()
     (repo / "gen" / "out.py").write_text("def out(): pass\n")
-    (repo / ".gitignore").write_text(
-        "ignored.py\n"
-        "gen/\n"
-        "*.gen.py\n"
-        "!keep.gen.py\n"
-    )
+    (repo / ".gitignore").write_text("ignored.py\ngen/\n*.gen.py\n!keep.gen.py\n")
 
     assert discovered(repo) == {"keep.py", "keep.gen.py"}
 
@@ -200,8 +199,13 @@ def test_watcher_never_indexes_gitignored_files(repo, tmp_path):
 
         # A pre-existing index entry is reconciled away via the tree path.
         index_file(
-            PROJECT, repo / "gen" / "out.py", "gen/out.py", "python",
-            FakeEmbedder(), vector, lexical,
+            PROJECT,
+            repo / "gen" / "out.py",
+            "gen/out.py",
+            "python",
+            FakeEmbedder(),
+            vector,
+            lexical,
         )
         assert "gen/out.py" in vector.files
         watcher._process_file(PROJECT, "gen")
@@ -212,4 +216,3 @@ def test_watcher_never_indexes_gitignored_files(repo, tmp_path):
     finally:
         lexical.close()
         watcher.executor.shutdown()
-

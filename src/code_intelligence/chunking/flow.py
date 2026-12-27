@@ -47,7 +47,9 @@ _SPECS = {
     "python": _LangSpec(
         param_containers=frozenset({"parameters"}),
         name_identifiers=frozenset({"identifier"}),
-        def_nodes=frozenset({"assignment", "augmented_assignment", "for_in_loop", "named_expression"}),
+        def_nodes=frozenset(
+            {"assignment", "augmented_assignment", "for_in_loop", "named_expression"}
+        ),
         def_fields=("left", "target"),
         def_readers=frozenset({"subscript_expression", "attribute", "call"}),
         arg_containers=frozenset({"argument_list"}),
@@ -59,20 +61,26 @@ _SPECS = {
     "typescript": _LangSpec(
         param_containers=frozenset({"formal_parameters"}),
         name_identifiers=frozenset({"identifier"}),
-        def_nodes=frozenset({"lexical_declaration", "variable_declaration", "assignment_expression"}),
+        def_nodes=frozenset(
+            {"lexical_declaration", "variable_declaration", "assignment_expression"}
+        ),
         def_fields=("left",),
-        def_readers=frozenset({"element_access_expression", "member_expression", "call_expression"}),
+        def_readers=frozenset(
+            {"element_access_expression", "member_expression", "call_expression"}
+        ),
         arg_containers=frozenset({"arguments"}),
         callee_rules=(("call_expression", "function"),),
         return_nodes=frozenset({"return_statement"}),
         identifiers=frozenset({"identifier"}),
-        scope_breakers=frozenset({
-            "function_declaration",
-            "generator_function_declaration",
-            "arrow_function",
-            "method_definition",
-            "class_declaration",
-        }),
+        scope_breakers=frozenset(
+            {
+                "function_declaration",
+                "generator_function_declaration",
+                "arrow_function",
+                "method_definition",
+                "class_declaration",
+            }
+        ),
     ),
     "rust": _LangSpec(
         param_containers=frozenset({"parameters"}),
@@ -108,14 +116,18 @@ _SPECS = {
         callee_rules=(("method_invocation", "name"),),
         return_nodes=frozenset({"return_statement"}),
         identifiers=frozenset({"identifier"}),
-        scope_breakers=frozenset({"class_declaration", "interface_declaration", "enum_declaration"}),
+        scope_breakers=frozenset(
+            {"class_declaration", "interface_declaration", "enum_declaration"}
+        ),
     ),
     "kotlin": _LangSpec(
         param_containers=frozenset({"function_value_parameters"}),
         name_identifiers=frozenset({"simple_identifier"}),
         def_nodes=frozenset({"property_declaration", "variable_declaration"}),
         def_fields=(),
-        def_readers=frozenset({"postfix_unary_expression", "navigation_expression", "call_expression"}),
+        def_readers=frozenset(
+            {"postfix_unary_expression", "navigation_expression", "call_expression"}
+        ),
         arg_containers=frozenset({"value_arguments"}),
         callee_rules=(("call_expression", None),),
         return_nodes=frozenset({"jump_expression"}),
@@ -250,9 +262,7 @@ def _definition_rhs(spec: _LangSpec, node, name_node) -> object | None:
         if _ranges_overlap(child, name_node):
             for field in ("value", "initializer", "right"):
                 candidate = child.child_by_field_name(field)
-                if candidate is not None and not _ranges_overlap(
-                    candidate, name_node
-                ):
+                if candidate is not None and not _ranges_overlap(candidate, name_node):
                     return candidate
     return None
 
@@ -283,17 +293,13 @@ def _copy_definitions(spec: _LangSpec, root) -> dict[str, tuple[str, object]]:
     return copies
 
 
-def _alias_closure(
-    copies: dict[str, tuple[str, object]], variable: str
-) -> dict[str, object]:
+def _alias_closure(copies: dict[str, tuple[str, object]], variable: str) -> dict[str, object]:
     """``dest -> dest_name_node`` for every name that copies from ``variable``.
 
     Follows transitive chains (``c = b``; ``b = a``) and is cycle-safe.
     """
     resolved: dict[str, object] = {}
-    frontier = [
-        dest for dest, (source, _) in copies.items() if source == variable
-    ]
+    frontier = [dest for dest, (source, _) in copies.items() if source == variable]
     while frontier:
         dest = frontier.pop()
         if dest in resolved:
@@ -333,7 +339,9 @@ def _composite_operator(spec: _LangSpec, child, occurrence) -> str:
     return child.type
 
 
-def _argument_binding(spec: _LangSpec, container, occurrence) -> tuple[int | None, str | None, str | None]:
+def _argument_binding(
+    spec: _LangSpec, container, occurrence
+) -> tuple[int | None, str | None, str | None]:
     """Locate ``occurrence`` inside the argument container.
 
     Returns ``(position, keyword, composite_operator)`` where ``position`` is
@@ -347,8 +355,9 @@ def _argument_binding(spec: _LangSpec, container, occurrence) -> tuple[int | Non
     combines it (None when the argument is the occurrence itself).
     """
     for index, child in enumerate(container.named_children):
-        if not (child.start_byte <= occurrence.start_byte
-                and occurrence.end_byte <= child.end_byte):
+        if not (
+            child.start_byte <= occurrence.start_byte and occurrence.end_byte <= child.end_byte
+        ):
             continue
         if child.id == occurrence.id:
             return index, None, None
@@ -463,15 +472,15 @@ def function_flows(
     known: dict[str, tuple[str, object]] = {
         name: ("param", node) for name, node in param_names.items()
     }
-    known.update({name: ("assign", node) for name, node in assign_names.items() if name not in known})
+    known.update(
+        {name: ("assign", node) for name, node in assign_names.items() if name not in known}
+    )
 
     tracked = variable is not None
     if tracked:
         if variable in known:
             known = {variable: known[variable]}
-            for dest, name_node in _alias_closure(
-                _copy_definitions(spec, root), variable
-            ).items():
+            for dest, name_node in _alias_closure(_copy_definitions(spec, root), variable).items():
                 known[dest] = ("alias", name_node)
         else:
             # Not defined in this function: when explicitly requested, trace
@@ -492,9 +501,7 @@ def function_flows(
         if def_node is not None and node.id == def_node.id:
             continue
         nested_scope = _innermost_nested_scope(spec, node)
-        if nested_scope is not None and _defines_name_in_scope(
-            spec, nested_scope, name
-        ):
+        if nested_scope is not None and _defines_name_in_scope(spec, nested_scope, name):
             # The nested scope defines the same name: shadowed, not a read
             # of the outer variable.
             continue
@@ -507,10 +514,7 @@ def function_flows(
             # the same call site twice (label and value).
             value = parent.child_by_field_name("value")
             if value is not None:
-                label = (
-                    parent.child_by_field_name("name")
-                    or parent.child_by_field_name("field")
-                )
+                label = parent.child_by_field_name("name") or parent.child_by_field_name("field")
                 if label is not None and label.id == node.id:
                     continue
 
@@ -531,17 +535,19 @@ def function_flows(
             continue
         seen.add(key)
 
-        edges.append({
-            "src": variable if tracked else name,
-            "src_kind": src_kind,
-            "dst": dst,
-            "dst_kind": dst_kind,
-            "line": node.start_point[0] + 1,
-            "argument_position": argument_position,
-            "keyword": keyword,
-            "alias": name if src_kind == "alias" else None,
-            "composite_operator": composite_operator,
-        })
+        edges.append(
+            {
+                "src": variable if tracked else name,
+                "src_kind": src_kind,
+                "dst": dst,
+                "dst_kind": dst_kind,
+                "line": node.start_point[0] + 1,
+                "argument_position": argument_position,
+                "keyword": keyword,
+                "alias": name if src_kind == "alias" else None,
+                "composite_operator": composite_operator,
+            }
+        )
 
     edges.sort(key=lambda e: (e["line"], e["src"], e["dst"]))
     truncated = len(edges) > limit
@@ -567,5 +573,3 @@ def function_parameters(language: str, source: str) -> list[str]:
             continue
         return [name_node.text.decode() for name_node in _parameter_names(spec, node)]
     return []
-
-

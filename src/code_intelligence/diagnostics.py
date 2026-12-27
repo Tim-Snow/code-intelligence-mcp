@@ -39,8 +39,7 @@ MAX_LIMIT = 1000
 MAX_ERROR_GROUPS = 20
 
 _LOG_LEVELS = {
-    name: getattr(logging, name)
-    for name in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+    name: getattr(logging, name) for name in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 }
 
 
@@ -90,9 +89,7 @@ class RingBufferLogHandler(logging.Handler):
         exc_text = None
         if record.exc_info:
             try:
-                exc_text = "".join(
-                    traceback.format_exception(*record.exc_info)
-                )
+                exc_text = "".join(traceback.format_exception(*record.exc_info))
             except Exception:  # pragma: no cover - exc_info already a string
                 exc_text = str(record.exc_info)
         entry = LogEntry(
@@ -133,9 +130,7 @@ def _level_value(name: str | None) -> int:
         return _LOG_LEVELS[str(name).upper()]
     except KeyError:
         valid = ", ".join(sorted(_LOG_LEVELS))
-        raise DiagnosticsError(
-            f"Unknown log level {str(name)!r}. Valid levels: {valid}."
-        ) from None
+        raise DiagnosticsError(f"Unknown log level {str(name)!r}. Valid levels: {valid}.") from None
 
 
 def _entry_level_value(level: str) -> int:
@@ -237,9 +232,9 @@ def application_errors(
                 group["level"] = entry.level
             if entry.exc:
                 group["exc"] = entry.exc
-    group_list = sorted(
-        groups.values(), key=lambda group: group["last"], reverse=True
-    )[:MAX_ERROR_GROUPS]
+    group_list = sorted(groups.values(), key=lambda group: group["last"], reverse=True)[
+        :MAX_ERROR_GROUPS
+    ]
     newest_first = list(reversed(matched))
     truncated = len(newest_first) > limit
     return {
@@ -274,9 +269,7 @@ def process_info(proc_base: str | Path = "/proc/self") -> dict[str, Any]:
     base = Path(proc_base)
     status_path = base / "status"
     if not status_path.is_file():
-        raise DiagnosticsError(
-            "Process inspection requires a Linux /proc filesystem."
-        )
+        raise DiagnosticsError("Process inspection requires a Linux /proc filesystem.")
     fields = _parse_status_fields(_read_file(status_path))
 
     def _int(name: str) -> int | None:
@@ -345,9 +338,7 @@ def system_resources(
     """System memory, load, CPU and per-index-directory disk usage (Linux)."""
     base = Path(proc)
     if not (base / "meminfo").is_file():
-        raise DiagnosticsError(
-            "System resource inspection requires a Linux /proc filesystem."
-        )
+        raise DiagnosticsError("System resource inspection requires a Linux /proc filesystem.")
     mem = _parse_meminfo(base / "meminfo")
     memory: dict[str, Any] = {
         "total_bytes": mem.get("MemTotal"),
@@ -358,9 +349,7 @@ def system_resources(
     }
     if memory["total_bytes"] and memory["available_bytes"]:
         memory["used_percent"] = round(
-            (memory["total_bytes"] - memory["available_bytes"])
-            / memory["total_bytes"]
-            * 100,
+            (memory["total_bytes"] - memory["available_bytes"]) / memory["total_bytes"] * 100,
             1,
         )
 
@@ -385,16 +374,12 @@ def system_resources(
             idle_2, total_2 = _cpu_times(stat_path)
             delta_total = total_2 - total_1
             if delta_total > 0:
-                cpu["usage_percent"] = round(
-                    (1 - (idle_2 - idle_1) / delta_total) * 100, 1
-                )
+                cpu["usage_percent"] = round((1 - (idle_2 - idle_1) / delta_total) * 100, 1)
         except (OSError, ValueError, IndexError):
             cpu["usage_percent"] = None
 
     try:
-        cpu["uptime_seconds"] = round(
-            float(_read_file(base / "uptime").split()[0]), 1
-        )
+        cpu["uptime_seconds"] = round(float(_read_file(base / "uptime").split()[0]), 1)
     except (OSError, ValueError, IndexError):
         pass
 
@@ -408,9 +393,7 @@ def system_resources(
         try:
             usage = disk_usage(path)
         except OSError as exc:
-            disks.append(
-                {"path": str(path), "error": f"{type(exc).__name__}: {exc}"}
-            )
+            disks.append({"path": str(path), "error": f"{type(exc).__name__}: {exc}"})
             continue
         entry: dict[str, Any] = {
             "path": str(path),

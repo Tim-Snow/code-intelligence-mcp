@@ -4,6 +4,7 @@ Chunk content lives in the plain, indexed ``code_chunks`` table; the FTS5
 table is external-content over it with synced rowids. These tests cover the
 write paths, the index-backed lookup plans and the legacy migration.
 """
+
 import sqlite3
 
 from code_intelligence.chunking.ast import CodeChunk
@@ -64,19 +65,14 @@ def test_filtered_lookups_use_indexes(tmp_path):
             [make_chunk("a-1", "src/example.py", "alpha")],
         )
         for where, parameter, index in [
-            ("project = ? AND file_path = ?", "src/example.py",
-             "idx_code_chunks_project_file"),
-            ("project = ? AND symbol_id = ?", "a-1",
-             "idx_code_chunks_project_symbol_id"),
-            ("project = ? AND symbol_name = ?", "alpha",
-             "idx_code_chunks_project_symbol_name"),
+            ("project = ? AND file_path = ?", "src/example.py", "idx_code_chunks_project_file"),
+            ("project = ? AND symbol_id = ?", "a-1", "idx_code_chunks_project_symbol_id"),
+            ("project = ? AND symbol_name = ?", "alpha", "idx_code_chunks_project_symbol_name"),
         ]:
             plan = [
                 row[-1]
                 for row in store.fetchall(
-                    "EXPLAIN QUERY PLAN "
-                    "SELECT symbol_id FROM code_chunks "
-                    f"WHERE {where}",
+                    f"EXPLAIN QUERY PLAN SELECT symbol_id FROM code_chunks WHERE {where}",
                     (PROJECT, parameter),
                 )
             ]
@@ -120,10 +116,19 @@ def test_legacy_database_migrates_without_losing_chunks(tmp_path):
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                "legacy-1", PROJECT, "src/old.py", "python", "widget",
-                "widget", "function", 1, 3, "widget", "widget",
-                "def widget(): pass", "widget def widget(): pass "
+                "legacy-1",
+                PROJECT,
                 "src/old.py",
+                "python",
+                "widget",
+                "widget",
+                "function",
+                1,
+                3,
+                "widget",
+                "widget",
+                "def widget(): pass",
+                "widget def widget(): pass src/old.py",
             ),
         )
         legacy.commit()
@@ -134,9 +139,7 @@ def test_legacy_database_migrates_without_losing_chunks(tmp_path):
     try:
         # Content survived the migration and is queryable both ways.
         assert store.count(PROJECT) == 1
-        assert store.file_records(PROJECT) == [
-            ("src/old.py", "legacy-1", "def widget(): pass")
-        ]
+        assert store.file_records(PROJECT) == [("src/old.py", "legacy-1", "def widget(): pass")]
         hits = store.search("widget", project=PROJECT)
         assert [row["symbol_id"] for row in hits] == ["legacy-1"]
 

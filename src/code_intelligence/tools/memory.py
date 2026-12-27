@@ -4,6 +4,7 @@ resume state through the server itself. Notes are stored in the project's
 index directory (``memory.db``), never parsed, embedded or reconciled with
 the code index, and writes do not take ``project_lock``.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -21,9 +22,7 @@ from code_intelligence.storage.memory import MemoryError
 from code_intelligence.tools._shared import local_annotations, register
 
 
-@register(
-    annotations=local_annotations(destructive=False, idempotent=False)
-)
+@register(annotations=local_annotations(destructive=False, idempotent=False))
 async def memory_add(
     ctx: Context[AppContext],
     content: str,
@@ -56,9 +55,7 @@ async def memory_add(
     return json_result({"project": runtime.name, "note": note})
 
 
-@register(
-    annotations=local_annotations(destructive=True, idempotent=True)
-)
+@register(annotations=local_annotations(destructive=True, idempotent=True))
 async def memory_update(
     ctx: Context[AppContext],
     note_id: int,
@@ -84,20 +81,14 @@ async def memory_update(
     # The store write runs outside ``state.lock`` so unrelated tools across
     # other projects do not stall behind the app lock.
     try:
-        note = await asyncio.to_thread(
-            runtime.memory_store.update, note_id, content
-        )
+        note = await asyncio.to_thread(runtime.memory_store.update, note_id, content)
     except MemoryError as exc:
         return json_result({"error": str(exc), "project": runtime.name})
 
     return json_result({"project": runtime.name, "note": note})
 
 
-@register(
-    annotations=local_annotations(
-        read_only=True, destructive=False, idempotent=True
-    )
-)
+@register(annotations=local_annotations(read_only=True, destructive=False, idempotent=True))
 async def memory_list(
     ctx: Context[AppContext],
     kind: str | None = None,
@@ -126,24 +117,24 @@ async def memory_list(
     # other projects do not stall behind the app lock.
     try:
         notes, total = await asyncio.to_thread(
-            runtime.memory_store.list_notes, kind=kind,
-            offset=0, limit=fetch_count,
+            runtime.memory_store.list_notes,
+            kind=kind,
+            offset=0,
+            limit=fetch_count,
         )
     except MemoryError as exc:
         return json_result({"error": str(exc), "project": runtime.name})
 
     page = paginate(notes, offset, limit)
-    return json_result({
-        "project": runtime.name,
-        **envelope(page, total, notes=list(page.items)),
-    })
-
-
-@register(
-    annotations=local_annotations(
-        read_only=True, destructive=False, idempotent=True
+    return json_result(
+        {
+            "project": runtime.name,
+            **envelope(page, total, notes=list(page.items)),
+        }
     )
-)
+
+
+@register(annotations=local_annotations(read_only=True, destructive=False, idempotent=True))
 async def memory_search(
     ctx: Context[AppContext],
     query: str,
@@ -172,22 +163,25 @@ async def memory_search(
     # other projects do not stall behind the app lock.
     try:
         notes, total = await asyncio.to_thread(
-            runtime.memory_store.search, query, 0, fetch_count,
+            runtime.memory_store.search,
+            query,
+            0,
+            fetch_count,
         )
     except MemoryError as exc:
         return json_result({"error": str(exc), "project": runtime.name})
 
     page = paginate(notes, offset, limit)
-    return json_result({
-        "project": runtime.name,
-        "query": query,
-        **envelope(page, total, notes=list(page.items)),
-    })
+    return json_result(
+        {
+            "project": runtime.name,
+            "query": query,
+            **envelope(page, total, notes=list(page.items)),
+        }
+    )
 
 
-@register(
-    annotations=local_annotations(destructive=True, idempotent=True)
-)
+@register(annotations=local_annotations(destructive=True, idempotent=True))
 async def memory_remove(
     ctx: Context[AppContext],
     note_id: int,

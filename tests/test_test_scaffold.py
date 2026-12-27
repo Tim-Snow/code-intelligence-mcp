@@ -28,7 +28,7 @@ def test_helper():
     assert helper() is not None
 '''
 
-UNITTEST_SAMPLE = '''import unittest
+UNITTEST_SAMPLE = """import unittest
 
 from core import helper
 
@@ -36,7 +36,7 @@ from core import helper
 class TestHelper(unittest.TestCase):
     def test_helper(self):
         self.assertIsNotNone(helper())
-'''
+"""
 
 
 class EdgeStub:
@@ -75,8 +75,16 @@ def env(tmp_path):
     db.replace_file(
         PROJECT,
         "other.py",
-        [_chunk("other.py", "format_value", "function", 1, 3,
-                 source="def format_value(value):\n    return value\n")],
+        [
+            _chunk(
+                "other.py",
+                "format_value",
+                "function",
+                1,
+                3,
+                source="def format_value(value):\n    return value\n",
+            )
+        ],
     )
     db.replace_file_edges(
         PROJECT,
@@ -87,8 +95,7 @@ def env(tmp_path):
     db.replace_file(
         PROJECT,
         "tests/test_core.py",
-        [_chunk("tests/test_core.py", "test_helper", "function", 1, 5,
-                 source=PYTEST_SAMPLE)],
+        [_chunk("tests/test_core.py", "test_helper", "function", 1, 5, source=PYTEST_SAMPLE)],
     )
 
     (tmp_path / "core.py").write_text("def helper():\n    return 1\n", encoding="utf-8")
@@ -179,9 +186,12 @@ def test_unreadable_sample_is_reported(env):
 def test_ambiguous_definitions_flag(env):
     ctx, db, _root = env
     db.replace_file(
-        PROJECT, "other.py",
-        [_chunk("other.py", "helper", "function", 1, 3),
-         _chunk("other.py", "format_value", "function", 5, 7)],
+        PROJECT,
+        "other.py",
+        [
+            _chunk("other.py", "helper", "function", 1, 3),
+            _chunk("other.py", "format_value", "function", 5, 7),
+        ],
     )
     payload = json.loads(generate_test_scaffold("helper", ctx))
 

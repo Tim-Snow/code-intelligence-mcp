@@ -1,9 +1,7 @@
-
 from dataclasses import dataclass
 from pathlib import Path
 
 from code_intelligence.parsing import get_language_parser
-
 
 SYMBOL_TYPES = {
     "typescript": {
@@ -173,6 +171,7 @@ def enclosing_variable_name(node):
 
     return None
 
+
 def first_descendant(node, node_type):
     if node.type == node_type:
         return node
@@ -184,12 +183,13 @@ def first_descendant(node, node_type):
 
     return None
 
+
 def node_name(node, language):
     name = field(node, "name")
 
     if name is not None:
         return text_of(name)
-    
+
     if language == "kotlin" and node.type == "companion_object":
         for child in node.named_children:
             if child.type == "simple_identifier":
@@ -260,10 +260,7 @@ def enclosing_context(node, language):
 
     while current is not None:
         if current.type in CONTEXT_TYPES.get(language, set()):
-            return (
-                f"{current.type}:"
-                f"{context_name(current, language)}"
-            )
+            return f"{current.type}:{context_name(current, language)}"
 
         current = current.parent
 
@@ -382,7 +379,7 @@ def extract_chunks(
 
         parent_context = enclosing_context(node, language)
         parent_symbol = enclosing_symbol(node, language)
-        
+
         if language == "kotlin" and node.type == "class_declaration":
             modifiers = first_descendant(node, "modifiers")
             if modifiers is not None:
@@ -425,9 +422,7 @@ def extract_chunks(
                 parent_context=parent_context,
                 start_line=node.start_point.row + 1,
                 end_line=node.end_point.row + 1,
-                source=source[start_byte:end_byte].decode(
-                    "utf-8", errors="replace"
-                ),
+                source=source[start_byte:end_byte].decode("utf-8", errors="replace"),
                 symbol_id=symbol_id,
                 qualified_name=qualified,
                 is_anonymous=anonymous,

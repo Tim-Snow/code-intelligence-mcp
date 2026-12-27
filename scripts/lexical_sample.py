@@ -1,11 +1,10 @@
-
 import argparse
 from pathlib import Path
 
 from _common import project_name
 
-from code_intelligence.discovery import DOC_LANGUAGE_SET, discover_files
 from code_intelligence.chunking.ast import extract_chunks
+from code_intelligence.discovery import DOC_LANGUAGE_SET, discover_files
 from code_intelligence.storage.lexical import LexicalStore
 
 
@@ -48,7 +47,7 @@ def main():
 
     try:
         store.rebuild(chunks)
-        
+
         rows = store.connection.execute("""
             SELECT
                 symbol_name,
@@ -60,7 +59,7 @@ def main():
 
         for row in rows:
             print(dict(row))
-        
+
         print(f"Chunks indexed: {len(chunks)}")
 
         queries = [
@@ -84,9 +83,7 @@ def main():
 
             for result in results:
                 print(
-                    f"{result['qualified_name']} "
-                    f"({result['file_path']}) "
-                    f"rank={result['rank']:.4f}"
+                    f"{result['qualified_name']} ({result['file_path']}) rank={result['rank']:.4f}"
                 )
 
     finally:

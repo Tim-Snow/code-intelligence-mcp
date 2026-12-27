@@ -1,11 +1,13 @@
 """diagnostics MCP tool handlers."""
+
 from __future__ import annotations
 
 import asyncio
 import os
 import platform
 import time
-from importlib.metadata import PackageNotFoundError, version as package_version
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as package_version
 from typing import Any
 
 from mcp.server.mcpserver import Context
@@ -54,8 +56,7 @@ def _repair_hints(
     if vector_count != lexical_count:
         diverged.extend(["vector", "lexical"])
         reasons.append(
-            f"vector store holds {vector_count} chunks, "
-            f"lexical store holds {lexical_count}"
+            f"vector store holds {vector_count} chunks, lexical store holds {lexical_count}"
         )
     if not metadata_matches:
         diverged.append("metadata")
@@ -64,9 +65,7 @@ def _repair_hints(
             f"disagrees with the vector count {vector_count}"
         )
     if unsynced_files:
-        reasons.append(
-            f"{unsynced_files} file(s) have a pending cross-store update"
-        )
+        reasons.append(f"{unsynced_files} file(s) have a pending cross-store update")
     if last_error is not None or indexing_state == "error":
         reasons.append(f"last indexing error: {last_error}")
 
@@ -79,9 +78,7 @@ def _repair_hints(
         }
 
     interrupted_rebuild = (
-        not manifest_present
-        and not recorded_files
-        and (vector_count or lexical_count) > 0
+        not manifest_present and not recorded_files and (vector_count or lexical_count) > 0
     )
     return {
         "needed": True,
@@ -146,16 +143,9 @@ def index_status(
                 "total": runtime.index_total,
                 "error": runtime.index_error,
             }
-        watcher_status = (
-            state.watcher.status(runtime.name) if state.watcher else None
-        )
-        metadata_chunk_count = (
-            metadata.get("chunk_count") if metadata else None
-        )
-        metadata_matches = (
-            metadata_chunk_count is None
-            or metadata_chunk_count == vector_count
-        )
+        watcher_status = state.watcher.status(runtime.name) if state.watcher else None
+        metadata_chunk_count = metadata.get("chunk_count") if metadata else None
+        metadata_matches = metadata_chunk_count is None or metadata_chunk_count == vector_count
         counts_match = vector_count == lexical_count and metadata_matches
         degraded = (
             not counts_match
@@ -176,33 +166,35 @@ def index_status(
             last_error=metrics["last_error"],
         )
 
-        output.append({
-            "project": runtime.name,
-            "root": str(runtime.root),
-            "index_path": str(runtime.index_path),
-            "vector_count": vector_count,
-            "lexical_count": lexical_count,
-            "edge_count": edge_count,
-            "counts_match": counts_match,
-            "metadata_matches": metadata_matches,
-            "unsynced_files": unsynced_files,
-            "health": "degraded" if degraded else "healthy",
-            "repair": repair,
-            "metadata": metadata,
-            "indexing": metrics,
-            "watcher": watcher_status,
-        })
+        output.append(
+            {
+                "project": runtime.name,
+                "root": str(runtime.root),
+                "index_path": str(runtime.index_path),
+                "vector_count": vector_count,
+                "lexical_count": lexical_count,
+                "edge_count": edge_count,
+                "counts_match": counts_match,
+                "metadata_matches": metadata_matches,
+                "unsynced_files": unsynced_files,
+                "health": "degraded" if degraded else "healthy",
+                "repair": repair,
+                "metadata": metadata,
+                "indexing": metrics,
+                "watcher": watcher_status,
+            }
+        )
 
-    return json_result({
-        "project_count": len(output),
-        "watcher": state.watcher.status() if state.watcher else None,
-        "projects": output,
-    })
+    return json_result(
+        {
+            "project_count": len(output),
+            "watcher": state.watcher.status() if state.watcher else None,
+            "projects": output,
+        }
+    )
 
 
-@register(
-    annotations=local_annotations(destructive=False, idempotent=True)
-)
+@register(annotations=local_annotations(destructive=False, idempotent=True))
 async def reindex_project(
     ctx: Context[AppContext],
     project: str | None = None,
@@ -243,9 +235,7 @@ async def reindex_project(
         # wait, the lexical rebuild and the vector reset are blocking and must
         # not stall the event loop.
         def _forget_state() -> None:
-            with project_lock(
-                runtime.index_path, exclusive=True, timeout=timeout
-            ):
+            with project_lock(runtime.index_path, exclusive=True, timeout=timeout):
                 (runtime.index_path / MANIFEST_FILENAME).unlink(missing_ok=True)
                 runtime.lexical_store.rebuild([])
                 runtime.vector_store.reset()
@@ -253,15 +243,17 @@ async def reindex_project(
         try:
             await asyncio.to_thread(_forget_state)
         except IndexBusy:
-            return json_result({
-                "project": name,
-                "requested": "full",
-                "queued": False,
-                "error": (
-                    "Another writer holds the project lock; the full rebuild "
-                    f"was not queued (still locked after waiting {timeout:g}s)."
-                ),
-            })
+            return json_result(
+                {
+                    "project": name,
+                    "requested": "full",
+                    "queued": False,
+                    "error": (
+                        "Another writer holds the project lock; the full rebuild "
+                        f"was not queued (still locked after waiting {timeout:g}s)."
+                    ),
+                }
+            )
 
     runtime.index_state = "indexing"
     runtime.index_error = None
@@ -269,9 +261,7 @@ async def reindex_project(
 
     requested = "full" if full else "reconcile"
     if not wait:
-        return json_result(
-            {"project": name, "requested": requested, "queued": True}
-        )
+        return json_result({"project": name, "requested": requested, "queued": True})
 
     finished = await asyncio.to_thread(indexer.wait_project, name, timeout)
 
@@ -288,17 +278,19 @@ async def reindex_project(
             "last_error": runtime.last_error,
         }
 
-    return json_result({
-        "project": name,
-        "requested": requested,
-        "queued": True,
-        "finished": finished,
-        "timed_out": not finished,
-        "vector_count": vector_count,
-        "lexical_count": lexical_count,
-        "counts_match": vector_count == lexical_count,
-        "indexing": indexing,
-    })
+    return json_result(
+        {
+            "project": name,
+            "requested": requested,
+            "queued": True,
+            "finished": finished,
+            "timed_out": not finished,
+            "vector_count": vector_count,
+            "lexical_count": lexical_count,
+            "counts_match": vector_count == lexical_count,
+            "indexing": indexing,
+        }
+    )
 
 
 @register
@@ -328,9 +320,7 @@ def get_service_status(
                     "last_error": runtime.last_error,
                     "failed_files_total": runtime.failed_files_total,
                 }
-            info["watcher"] = (
-                state.watcher.status(name) if state.watcher else None
-            )
+            info["watcher"] = state.watcher.status(name) if state.watcher else None
             projects.append(info)
 
     try:
@@ -391,12 +381,15 @@ def get_recent_logs(
     except DiagnosticsError as exc:
         return json_result({"error": str(exc)})
     page = paginate(matched, offset, limit)
-    return json_result({
-        **envelope(
-            page, len(matched),
-            entries=[diagops.entry_to_dict(entry) for entry in page.items],
-        ),
-    })
+    return json_result(
+        {
+            **envelope(
+                page,
+                len(matched),
+                entries=[diagops.entry_to_dict(entry) for entry in page.items],
+            ),
+        }
+    )
 
 
 @register
@@ -433,12 +426,15 @@ def search_logs(
     except DiagnosticsError as exc:
         return json_result({"error": str(exc)})
     page = paginate(matched, offset, limit)
-    return json_result({
-        **envelope(
-            page, len(matched),
-            entries=[diagops.entry_to_dict(entry) for entry in page.items],
-        ),
-    })
+    return json_result(
+        {
+            **envelope(
+                page,
+                len(matched),
+                entries=[diagops.entry_to_dict(entry) for entry in page.items],
+            ),
+        }
+    )
 
 
 @register
@@ -472,11 +468,13 @@ def get_application_errors(
         return json_result({"error": str(exc)})
     errors = result["errors"]
     page = paginate(errors, offset, limit)
-    return json_result({
-        "include_warnings": include_warnings,
-        "groups": result["groups"],
-        **envelope(page, result["count"], errors=list(page.items)),
-    })
+    return json_result(
+        {
+            "include_warnings": include_warnings,
+            "groups": result["groups"],
+            **envelope(page, result["count"], errors=list(page.items)),
+        }
+    )
 
 
 @register
@@ -495,14 +493,9 @@ def get_system_resources(ctx: Context[AppContext]) -> str:
 
     state = ctx.request_context.lifespan_context
     with state.lock:
-        index_dirs = [
-            str(runtime.index_path)
-            for runtime in state.projects.values()
-        ]
+        index_dirs = [str(runtime.index_path) for runtime in state.projects.values()]
     try:
-        return json_result(
-            diagops.system_resources(index_dirs=index_dirs)
-        )
+        return json_result(diagops.system_resources(index_dirs=index_dirs))
     except DiagnosticsError as exc:
         return json_result({"error": str(exc)})
 
@@ -534,8 +527,12 @@ async def run_tests(
 
     state = ctx.request_context.lifespan_context
     return await _execution_call(
-        state, project, execops.run_tests, file_path=file_path,
-        test_name=test_name, package_dir=package_dir,
+        state,
+        project,
+        execops.run_tests,
+        file_path=file_path,
+        test_name=test_name,
+        package_dir=package_dir,
     )
 
 
@@ -555,7 +552,10 @@ async def run_test_for_file(
 
     state = ctx.request_context.lifespan_context
     return await _execution_call(
-        state, project, execops.run_tests, file_path=file_path,
+        state,
+        project,
+        execops.run_tests,
+        file_path=file_path,
         package_dir=package_dir,
     )
 
@@ -577,9 +577,7 @@ async def run_build(
     """
 
     state = ctx.request_context.lifespan_context
-    return await _execution_call(
-        state, project, execops.run_build, package_dir=package_dir
-    )
+    return await _execution_call(state, project, execops.run_build, package_dir=package_dir)
 
 
 @register
@@ -633,7 +631,8 @@ async def get_test_failures(
 
     state = ctx.request_context.lifespan_context
     return await _execution_call_paged(
-        state, project,
+        state,
+        project,
         execops.get_test_failures,
         list_key="failures",
         limit=limit,
@@ -666,7 +665,8 @@ async def get_coverage(
 
     state = ctx.request_context.lifespan_context
     return await _execution_call_paged(
-        state, project,
+        state,
+        project,
         execops.get_coverage,
         list_key="files",
         limit=limit,

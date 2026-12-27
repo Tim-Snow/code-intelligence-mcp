@@ -1,7 +1,5 @@
-
 import hashlib
 import json
-
 from pathlib import Path
 
 
@@ -32,11 +30,9 @@ def save_manifest(path: Path, manifest: dict[str, str]):
     )
     temporary.replace(path)
 
+
 def compare_files(root: Path, files, previous: dict[str, str]):
-    current = {
-        file.relative_path: file_hash(file.path)
-        for file in files
-    }
+    current = {file.relative_path: file_hash(file.path) for file in files}
 
     changed = {
         relative_path: digest

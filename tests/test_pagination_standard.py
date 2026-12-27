@@ -133,8 +133,14 @@ def test_git_status_total_available(state):
 
 def test_get_coverage_total_files(state, monkeypatch):
     files = [
-        {"file": f"src/m{i}.py", "statements": 10, "covered": 5,
-         "missing": 5, "percent": 50.0, "missing_lines": []}
+        {
+            "file": f"src/m{i}.py",
+            "statements": 10,
+            "covered": 5,
+            "missing": 5,
+            "percent": 50.0,
+            "missing_lines": [],
+        }
         for i in range(250)
     ]
 
@@ -143,8 +149,13 @@ def test_get_coverage_total_files(state, monkeypatch):
             "language": "python",
             "scope": "project",
             "tests_success": True,
-            "summary": {"files": 250, "statements": 2500, "covered": 1250,
-                        "missing": 1250, "percent": 50.0},
+            "summary": {
+                "files": 250,
+                "statements": 2500,
+                "covered": 1250,
+                "missing": 1250,
+                "percent": 50.0,
+            },
             "files": files,
             "total_files": 250,
             "truncated_files": False,
@@ -221,8 +232,7 @@ def test_list_directory_recursive_complete_total(state, tmp_path):
 
 def test_get_test_failures_exact_total(state, monkeypatch):
     failures = [
-        {"test": f"tests/test_m.py::test_case_{i}", "type": "AssertionError"}
-        for i in range(150)
+        {"test": f"tests/test_m.py::test_case_{i}", "type": "AssertionError"} for i in range(150)
     ]
 
     def fake(root, file_path=None, package_dir=None, timeout=None):
@@ -288,8 +298,7 @@ def _set_state(**runtime_fields):
 
 def _rows(n: int) -> list[dict]:
     return [
-        {"symbol_name": f"sym_{i}", "file_path": f"f{i}.py",
-         "start_line": 1, "end_line": 2}
+        {"symbol_name": f"sym_{i}", "file_path": f"f{i}.py", "start_line": 1, "end_line": 2}
         for i in range(n)
     ]
 
@@ -332,9 +341,12 @@ def test_entry_points_exact_and_capped_totals(monkeypatch):
     _set_state()
 
     monkeypatch.setattr(
-        graph_tools.nav, "entry_points",
+        graph_tools.nav,
+        "entry_points",
         lambda store, project, fetch_count: {
-            "entries": _rows(1), "truncated": False, "granularity": "symbol",
+            "entries": _rows(1),
+            "truncated": False,
+            "granularity": "symbol",
         },
     )
     exact = _call(graph_tools.entry_points, limit=5)
@@ -342,9 +354,12 @@ def test_entry_points_exact_and_capped_totals(monkeypatch):
     assert exact["truncated"] is False
 
     monkeypatch.setattr(
-        graph_tools.nav, "entry_points",
+        graph_tools.nav,
+        "entry_points",
         lambda store, project, fetch_count: {
-            "entries": _rows(1), "truncated": True, "granularity": "symbol",
+            "entries": _rows(1),
+            "truncated": True,
+            "granularity": "symbol",
         },
     )
     capped = _call(graph_tools.entry_points, limit=5)
@@ -358,9 +373,11 @@ def test_hotspots_capped_total_is_none(monkeypatch):
 
     # A ranking that fills the fetch window hides further entries.
     monkeypatch.setattr(
-        graph_tools.nav, "hotspots",
+        graph_tools.nav,
+        "hotspots",
         lambda store, project, fetch_count: {
-            "hotspots": _rows(fetch_count), "granularity": "symbol",
+            "hotspots": _rows(fetch_count),
+            "granularity": "symbol",
         },
     )
     capped = _call(graph_tools.hotspots, limit=5)
@@ -369,9 +386,11 @@ def test_hotspots_capped_total_is_none(monkeypatch):
     assert capped["truncated"] is True
 
     monkeypatch.setattr(
-        graph_tools.nav, "hotspots",
+        graph_tools.nav,
+        "hotspots",
         lambda store, project, fetch_count: {
-            "hotspots": _rows(2), "granularity": "symbol",
+            "hotspots": _rows(2),
+            "granularity": "symbol",
         },
     )
     exact = _call(graph_tools.hotspots, limit=5)
@@ -385,14 +404,16 @@ def test_callers_capped_total_is_none(monkeypatch):
     _set_state()
 
     monkeypatch.setattr(
-        graph_tools.nav, "callers",
+        graph_tools.nav,
+        "callers",
         lambda store, project, name, fetch_count: _rows(fetch_count),
     )
     capped = _call(graph_tools.callers, symbol_name="sym", limit=5)
     assert capped["total_available"] is None
 
     monkeypatch.setattr(
-        graph_tools.nav, "callers",
+        graph_tools.nav,
+        "callers",
         lambda store, project, name, fetch_count: _rows(2),
     )
     exact = _call(graph_tools.callers, symbol_name="sym", limit=5)
@@ -405,12 +426,18 @@ def test_graph_summary_totals_follow_truncated_flag(monkeypatch):
 
     _set_state()
 
-    def fake_walk(store, project, name, max_depth, fetch_count,
-                  edge_type="all", edge_limit=50, truncated=True):
+    def fake_walk(
+        store, project, name, max_depth, fetch_count, edge_type="all", edge_limit=50, truncated=True
+    ):
         return {
-            "nodes": _rows(2), "truncated": truncated, "node_count": 2,
-            "edge_count": 0, "edges": [], "edges_truncated": False,
-            "max_depth": max_depth, "edge_type": edge_type,
+            "nodes": _rows(2),
+            "truncated": truncated,
+            "node_count": 2,
+            "edge_count": 0,
+            "edges": [],
+            "edges_truncated": False,
+            "max_depth": max_depth,
+            "edge_type": edge_type,
         }
 
     monkeypatch.setattr(graph_tools.nav, "graph_summary", fake_walk)
@@ -418,7 +445,8 @@ def test_graph_summary_totals_follow_truncated_flag(monkeypatch):
     assert capped["total_available"] is None
 
     monkeypatch.setattr(
-        graph_tools.nav, "graph_summary",
+        graph_tools.nav,
+        "graph_summary",
         lambda *args, **kwargs: fake_walk(*args, **kwargs, truncated=False),
     )
     exact = _call(graph_tools.graph_summary, symbol_name="sym", limit=10)
@@ -485,9 +513,11 @@ def test_db_list_databases_totals(monkeypatch):
     _set_state(excluded_dirs=[], index_path=Path("index"))
 
     monkeypatch.setattr(
-        databaseops, "discover_databases",
+        databaseops,
+        "discover_databases",
         lambda root, excluded, index_path: {
-            "databases": _rows(3), "truncated": True,
+            "databases": _rows(3),
+            "truncated": True,
         },
     )
     capped = _call(database_tools.db_list_databases, limit=10)
@@ -495,9 +525,11 @@ def test_db_list_databases_totals(monkeypatch):
     assert capped["total_available"] is None
 
     monkeypatch.setattr(
-        databaseops, "discover_databases",
+        databaseops,
+        "discover_databases",
         lambda root, excluded, index_path: {
-            "databases": _rows(3), "truncated": False,
+            "databases": _rows(3),
+            "truncated": False,
         },
     )
     exact = _call(database_tools.db_list_databases, limit=10)
@@ -545,8 +577,7 @@ def _entries(n: int, level: str):
     from code_intelligence.diagnostics import LogEntry
 
     return [
-        LogEntry(timestamp=1000.0 + i, level=level, logger="t",
-                 message=f"needle {i}")
+        LogEntry(timestamp=1000.0 + i, level=level, logger="t", message=f"needle {i}")
         for i in range(n)
     ]
 

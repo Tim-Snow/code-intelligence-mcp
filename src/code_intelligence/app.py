@@ -4,6 +4,7 @@ Holds the per-project runtime, the application context and project
 resolution helpers. Deliberately free of MCP wiring so ``server`` stays a
 thin entrypoint and the ``tools`` package never imports from it.
 """
+
 from __future__ import annotations
 
 import json

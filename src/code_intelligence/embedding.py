@@ -1,4 +1,3 @@
-
 import logging
 import time
 from dataclasses import dataclass
@@ -46,7 +45,6 @@ class OllamaEmbedder:
     def __exit__(self, exc_type, exc_value, traceback):
         self.close()
 
-
     @staticmethod
     def format_chunk(chunk: CodeChunk) -> str:
         metadata = [
@@ -59,20 +57,14 @@ class OllamaEmbedder:
         if chunk.parent_context:
             metadata.append(f"Context: {chunk.parent_context}")
 
-        metadata.append(
-            f"Lines: {chunk.start_line}-{chunk.end_line}"
-        )
+        metadata.append(f"Lines: {chunk.start_line}-{chunk.end_line}")
 
         if chunk.language in DOC_LANGUAGE_SET:
             body_label = "Content"
         else:
             body_label = "Source code"
 
-        return (
-            "\n".join(metadata)
-            + f"\n\n{body_label}:\n"
-            + chunk.source
-        )
+        return "\n".join(metadata) + f"\n\n{body_label}:\n" + chunk.source
 
     def embed_texts(self, texts: list[str]) -> list[list[float]]:
         if not texts:
@@ -97,15 +89,16 @@ class OllamaEmbedder:
             except httpx.TransportError as exc:
                 if attempt == self.max_attempts:
                     raise RuntimeError(
-                        f"Embedding request failed after "
-                        f"{self.max_attempts} attempts: {exc}"
+                        f"Embedding request failed after {self.max_attempts} attempts: {exc}"
                     ) from exc
 
                 delay = 2 * attempt
                 logger.warning(
-                    "Embedding request failed (%s); retrying in %ss "
-                    "(attempt %d of %d)",
-                    exc, delay, attempt, self.max_attempts,
+                    "Embedding request failed (%s); retrying in %ss (attempt %d of %d)",
+                    exc,
+                    delay,
+                    attempt,
+                    self.max_attempts,
                 )
                 time.sleep(delay)
 
@@ -121,22 +114,17 @@ class OllamaEmbedder:
         data = response.json()
 
         if data.get("model") != self.model:
-            raise RuntimeError(
-                f"Unexpected embedding model: {data.get('model')}"
-            )
+            raise RuntimeError(f"Unexpected embedding model: {data.get('model')}")
 
         vectors = data.get("embeddings")
 
         if vectors is None or len(vectors) != len(texts):
-            raise RuntimeError(
-                "Embedding response count does not match input count"
-            )
+            raise RuntimeError("Embedding response count does not match input count")
 
         for index, vector in enumerate(vectors):
             if len(vector) != self.dimensions:
                 raise RuntimeError(
-                    f"Vector {index} has {len(vector)} dimensions; "
-                    f"expected {self.dimensions}"
+                    f"Vector {index} has {len(vector)} dimensions; expected {self.dimensions}"
                 )
 
         return vectors
@@ -149,18 +137,14 @@ class OllamaEmbedder:
         results = []
 
         for start in range(0, len(chunks), self.batch_size):
-            batch = chunks[start:start + self.batch_size]
+            batch = chunks[start : start + self.batch_size]
 
-            texts = [
-                self.format_chunk(chunk)
-                for chunk in batch
-            ]
+            texts = [self.format_chunk(chunk) for chunk in batch]
 
             vectors = self.embed_texts(texts)
 
             results.extend(
-                EmbeddedChunk(chunk=chunk, vector=vector)
-                for chunk, vector in zip(batch, vectors)
+                EmbeddedChunk(chunk=chunk, vector=vector) for chunk, vector in zip(batch, vectors)
             )
 
         return results

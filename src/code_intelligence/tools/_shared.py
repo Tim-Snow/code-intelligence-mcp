@@ -15,6 +15,7 @@ advertise ``readOnlyHint``/``destructiveHint``/``idempotentHint`` hints for
 client-side auto-approval: use ``@register(annotations=...)`` or the plain
 ``@register`` form for tools without hints.
 """
+
 from __future__ import annotations
 
 import functools

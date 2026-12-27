@@ -5,8 +5,8 @@ from code_intelligence.evaluate_retrieval import (
     name_cases,
 )
 from code_intelligence.retrieval.hybrid import (
-    HybridRetriever,
     TEST_DEMOTION,
+    HybridRetriever,
     fuse,
     is_test_chunk,
 )
@@ -148,9 +148,7 @@ def test_exclude_tests_drops_test_candidates_before_fusion():
         lexical_store=_StubLexicalStore([test, impl]),
     )
 
-    with_excluded = retriever.search(
-        "how does config loading work", exclude_tests=True
-    )
+    with_excluded = retriever.search("how does config loading work", exclude_tests=True)
     assert ids(with_excluded) == ["impl"]
 
     included = retriever.search("how does config loading work")
@@ -184,9 +182,7 @@ def test_name_cases_and_weight_comparison(tmp_path):
         by_name = name_cases(store, "demo")
     finally:
         store.close()
-    assert by_name == [
-        {"query": "alpha", "expected": [{"file": "a.py", "symbol": "alpha"}]}
-    ]
+    assert by_name == [{"query": "alpha", "expected": [{"file": "a.py", "symbol": "alpha"}]}]
 
     asked = []
 

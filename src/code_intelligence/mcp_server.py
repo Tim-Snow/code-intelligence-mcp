@@ -7,6 +7,7 @@ that depends on neither ``server`` nor ``tools`` breaks what would otherwise
 be a circular import when ``code_intelligence.tools`` is imported before
 ``code_intelligence.server``.
 """
+
 from __future__ import annotations
 
 from mcp.server import MCPServer

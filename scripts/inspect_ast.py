@@ -1,4 +1,3 @@
-
 from collections import Counter
 
 from _common import root_parser
@@ -39,9 +38,7 @@ def main():
         counts = Counter()
 
         for source_file in selected:
-            tree = get_language_parser(language).parse(
-                source_file.path.read_bytes()
-            )
+            tree = get_language_parser(language).parse(source_file.path.read_bytes())
 
             def walk(node):
                 if node.is_named:

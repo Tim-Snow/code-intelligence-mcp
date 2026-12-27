@@ -12,7 +12,6 @@ from types import SimpleNamespace
 
 from code_intelligence.tools.adr import get_adr as server_get_adr
 
-
 VALID_ADR = (
     "# 0007 - Use MADR for decision records\n\n"
     "## Status\n\nAccepted\n\n"
@@ -109,8 +108,6 @@ def test_rejects_path_escape(tmp_path):
 
 def test_unknown_project(tmp_path):
     state = _make_state(tmp_path, {"docs/adr/0007-use-madr.md": VALID_ADR})
-    payload = _call(
-        server_get_adr, state, project="nope", file_path="docs/adr/0007-use-madr.md"
-    )
+    payload = _call(server_get_adr, state, project="nope", file_path="docs/adr/0007-use-madr.md")
     assert "Unknown project" in payload["error"]
     assert payload["available_projects"] == ["proj"]

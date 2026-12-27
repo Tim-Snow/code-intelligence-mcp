@@ -30,10 +30,7 @@ class MemoryVectorStore:
         self.close_after = threading.Event()
 
     def replace_file(self, _project, path, embedded):
-        self.files[path] = [
-            (path, item.chunk.symbol_id, item.chunk.source)
-            for item in embedded
-        ]
+        self.files[path] = [(path, item.chunk.symbol_id, item.chunk.source) for item in embedded]
 
     def delete_file(self, _project, path):
         self.files.pop(path, None)
@@ -83,8 +80,7 @@ def env(tmp_path):
 
 
 def indexed_sources(env):
-    return sorted({source for row in env.vector.file_records(PROJECT)
-                   for source in [row[2]]})
+    return sorted({source for row in env.vector.file_records(PROJECT) for source in [row[2]]})
 
 
 def test_submit_runs_in_background_and_reports_ready(env):
@@ -130,8 +126,9 @@ def test_resubmit_while_in_flight_reuses_the_job(env, monkeypatch):
 
 
 def test_stop_aborts_job_and_keeps_indexing_state(env, monkeypatch):
-    import code_intelligence.background_indexing as bi
     import time as _time
+
+    import code_intelligence.background_indexing as bi
 
     started = threading.Event()
 

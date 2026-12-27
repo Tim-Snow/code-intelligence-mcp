@@ -507,3 +507,26 @@ When `question_generation` is configured, `question_maintainer` runs `update_que
 Re-run it when changing chunking, embedding models, search parameters, identifier normalization, ranking or filtering.
 
 The evaluation suite should make it possible to distinguish genuine retrieval improvements from changes that merely alter search results.
+
+## Known limitations
+
+- **No authentication.** The MCP server binds `127.0.0.1` by default
+  and exposes write tools; a non-loopback `server.host` in
+  `config/indexing.yaml` is an explicit opt-in for trusted networks
+  only. Malformed `server:` settings fall back to the loopback
+  defaults.
+- **Subprocess output is buffered before capping.** `execution._run`
+  uses `communicate()` and `git._run_git` uses `capture_output=True`,
+  so a flooded test or git output can consume memory before
+  `MAX_OUTPUT_CHARS` applies. Streaming with a per-stream cap is the
+  intended fix.
+- **User-supplied regex is unbounded.** `search_todos`, `search_text`,
+  `db_search_sql` and `search_logs` compile caller patterns without
+  length, complexity or timeout checks; `search_todos` runs under
+  `runtime.index_lock`, so a catastrophic pattern can block indexing.
+- **Oversized modules.** `tools/graph.py` holds 17 navigation tools
+  in one file; splitting it by domain is deferred until after
+  characterization tests.
+- **No type-check gate.** Ruff (lint + format) runs in CI, but there
+  is no mypy/pyright gate, and dependencies in `pyproject.toml` are
+  unpinned with no lockfile.

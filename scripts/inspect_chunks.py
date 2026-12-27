@@ -1,4 +1,3 @@
-
 from collections import Counter
 
 from _common import root_parser
@@ -10,11 +9,7 @@ from code_intelligence.discovery import DOC_LANGUAGE_SET, discover_files
 def main():
     parser = root_parser("Summarize extracted chunks by language and kind.")
     args = parser.parse_args()
-    files = [
-        f
-        for f in discover_files(args.root)
-        if f.language not in DOC_LANGUAGE_SET
-    ]
+    files = [f for f in discover_files(args.root) if f.language not in DOC_LANGUAGE_SET]
     all_chunks = []
 
     for source_file in files:
@@ -46,22 +41,10 @@ def main():
     print("\nSample chunks:")
 
     for chunk in all_chunks[:30]:
-        context = (
-            f" [{chunk.parent_context}]"
-            if chunk.parent_context
-            else ""
-        )
+        context = f" [{chunk.parent_context}]" if chunk.parent_context else ""
 
-        print(
-            f"\n{chunk.language:<12} "
-            f"{chunk.symbol_kind:<10} "
-            f"{chunk.symbol_name}"
-            f"{context}"
-        )
-        print(
-            f"  {chunk.file_path}:"
-            f"{chunk.start_line}-{chunk.end_line}"
-        )
+        print(f"\n{chunk.language:<12} {chunk.symbol_kind:<10} {chunk.symbol_name}{context}")
+        print(f"  {chunk.file_path}:{chunk.start_line}-{chunk.end_line}")
 
 
 if __name__ == "__main__":

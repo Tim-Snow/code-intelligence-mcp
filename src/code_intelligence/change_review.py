@@ -81,9 +81,7 @@ def _digest(
 ) -> dict:
     """Bounded impact-and-callers digest for one changed definition."""
     file_path, name, kind, start, end = definition
-    impact_result = impact(
-        store, project, name, max_depth=max_depth, limit=_IMPACT_NODE_LIMIT
-    )
+    impact_result = impact(store, project, name, max_depth=max_depth, limit=_IMPACT_NODE_LIMIT)
     call_rows = callers(store, project, name, limit=_CALLER_SITE_LIMIT)
     return {
         "file_path": file_path,
@@ -125,9 +123,7 @@ def _changed_definitions(
     end)]`` sorted by file and start line. Deleted files carry no
     new-side definitions and contribute nothing.
     """
-    listing = changed_files(
-        root, base=base, head=head, limit=_FILE_LIST_LIMIT, timeout=timeout
-    )
+    listing = changed_files(root, base=base, head=head, limit=_FILE_LIST_LIMIT, timeout=timeout)
     diff_args = ["diff", "-U0", "--no-color", "-M", listing["base"]]
     if listing["head"]:
         diff_args.append(listing["head"])
@@ -148,9 +144,7 @@ def _changed_definitions(
                 continue
             start, end = int(row["start_line"]), int(row["end_line"])
             if any(s <= end and start <= e for s, e in spans):
-                candidates.add(
-                    (entry["path"], row["symbol_name"], row["symbol_kind"], start, end)
-                )
+                candidates.add((entry["path"], row["symbol_name"], row["symbol_kind"], start, end))
 
     # Deduplicate (one definition can overlap several hunks) and keep a
     # deterministic order: by file, then by definition start line.
@@ -189,10 +183,7 @@ def review(
     )
 
     truncated = len(unique) > max_symbols
-    digest = [
-        _digest(store, project, definition, max_depth)
-        for definition in unique[:max_symbols]
-    ]
+    digest = [_digest(store, project, definition, max_depth) for definition in unique[:max_symbols]]
     files = listing["files"][:_FILE_LIST_LIMIT]
     return {
         "base": listing["base"],
@@ -273,9 +264,7 @@ def affected_tests(
 
     for file_path, name in digested:
         add_test_file(file_path, name)
-        impact_result = impact(
-            store, project, name, max_depth=max_depth, limit=_TEST_IMPACT_LIMIT
-        )
+        impact_result = impact(store, project, name, max_depth=max_depth, limit=_TEST_IMPACT_LIMIT)
         truncated = truncated or impact_result["truncated"]
         for node in impact_result["nodes"]:
             for reached_file in node["files"]:

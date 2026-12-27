@@ -5,7 +5,9 @@ excluded directories and the project's index directory) and validated by
 their magic header. Every query opens a short-lived read-only connection
 (``mode=ro`` URI) and enforces read-only access twice: the connection
 refuses writes, and the caller's SQL must be a single statement starting
-with an allowlisted keyword (SELECT, WITH, PRAGMA, EXPLAIN). Query
+with an allowlisted keyword (SELECT, WITH, EXPLAIN); a ``WITH``
+statement must resolve to a read-only main verb (SELECT/VALUES), so a
+data-modifying CTE cannot slip past the first-word check. Query
 execution is bounded by a progress-handler deadline, and every returned
 list carries explicit caps with ``truncated`` flags.
 """
@@ -46,8 +48,10 @@ MAX_QUERY_PLAN_ROWS = 200
 _SQL_EXTENSIONS = {".sql"}
 _MIGRATION_EXTENSIONS = {".sql", ".py", ".rb", ".js", ".ts", ".go", ".kt", ".kts"}
 
-#: Leading keywords a read-only statement may start with.
-_READONLY_PREFIXES = {"SELECT", "WITH", "PRAGMA", "EXPLAIN"}
+#: Leading keywords a read-only statement may start with. PRAGMA is
+#: deliberately absent: caller queries get SELECT/WITH/EXPLAIN only
+#: (internal schema inspection uses PRAGMA directly, not this path).
+_READONLY_PREFIXES = {"SELECT", "WITH", "EXPLAIN"}
 
 #: Parent directory names treated as migration directories.
 _MIGRATION_PARENT_DIRS = {"migrations", "migration", "alembic"}
@@ -60,6 +64,8 @@ _DJANGO_RE = re.compile(r"^\d{4}.+\.py$", re.IGNORECASE)
 
 class DatabaseError(Exception):
     """A database query failed; the message is safe to surface to the caller."""
+
+
 def _is_excluded(relative_parts: tuple[str, ...], excluded_dirs: frozenset[str]) -> bool:
     blocked = EXCLUDED_DIRS | excluded_dirs
     return any(part in blocked for part in relative_parts)
@@ -87,16 +93,12 @@ def _walk_candidate_files(
         relative = current.relative_to(root)
         relative_parts = relative.parts
         if index_root is not None and (
-            current == index_root
-            or index_root in current.parents
-            or current in index_root.parents
+            current == index_root or index_root in current.parents or current in index_root.parents
         ):
             dirnames[:] = []
             continue
         dirnames[:] = sorted(
-            name
-            for name in dirnames
-            if not _is_excluded(relative_parts + (name,), excluded_dirs)
+            name for name in dirnames if not _is_excluded(relative_parts + (name,), excluded_dirs)
         )
         for name in sorted(filenames):
             if seen >= max_scan_files:
@@ -228,14 +230,10 @@ def resolve_database(
             if entry["path"] == requested:
                 return _abs(entry)
         available = ", ".join(entry["path"] for entry in found)
-        raise DatabaseError(
-            f"Unknown database '{database}'. Available databases: {available}"
-        )
+        raise DatabaseError(f"Unknown database '{database}'. Available databases: {available}")
     if len(found) > 1:
         available = ", ".join(entry["path"] for entry in found)
-        raise DatabaseError(
-            f"Project has multiple databases; specify one. Available: {available}"
-        )
+        raise DatabaseError(f"Project has multiple databases; specify one. Available: {available}")
     return _abs(found[0])
 
 
@@ -260,6 +258,8 @@ def _connect(path: Path, timeout: int) -> sqlite3.Connection:
 def _quoted(name: str) -> str:
     """Quote an identifier for use inside a PRAGMA statement."""
     return '"' + name.replace('"', '""') + '"'
+
+
 def inspect_schema(
     root: Path,
     database: str | None = None,
@@ -290,8 +290,7 @@ def inspect_schema(
             for index in conn.execute(f"PRAGMA index_list({_quoted(name)})"):
                 index_name = index[1]
                 index_columns = [
-                    row[2]
-                    for row in conn.execute(f"PRAGMA index_info({_quoted(index_name)})")
+                    row[2] for row in conn.execute(f"PRAGMA index_info({_quoted(index_name)})")
                 ]
                 indexes.append(
                     {"name": index_name, "unique": bool(index[2]), "columns": index_columns}
@@ -355,6 +354,8 @@ def relationships(
         }
     finally:
         conn.close()
+
+
 def _framework_for(parts: tuple[str, ...]) -> str:
     """Best-effort migration-framework label from path/name conventions."""
     lowered = [part.lower() for part in parts]
@@ -422,6 +423,8 @@ def find_migrations(
         )
     found.sort(key=lambda entry: entry["path"])
     return {"migrations": found, "truncated": truncated}
+
+
 def _strip_comments(text: str) -> str:
     """Blank ``--`` and ``/* */`` comments while preserving line structure."""
     out: list[str] = []
@@ -485,6 +488,8 @@ def _split_statements(text: str) -> list[tuple[int, int, str]]:
             statements.append((start_line, end_line, statement))
         line += segment_lines + 1
     return statements
+
+
 def search_sql(
     root: Path,
     query: str,
@@ -558,13 +563,77 @@ def search_sql(
                 }
             )
     return {"matches": matches, "truncated": capped}
+
+
+def _has_unquoted_semicolon(text: str) -> bool:
+    """True when ``text`` contains ``;`` outside quotes/identifiers."""
+    in_string: str | None = None
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if in_string:
+            if ch == "\\" and i + 1 < len(text):
+                i += 2
+                continue
+            if ch == in_string:
+                if i + 1 < len(text) and text[i + 1] == in_string:
+                    i += 2  # doubled quote escape
+                    continue
+                in_string = None
+            i += 1
+            continue
+        if ch in ("'", '"', "`"):
+            in_string = ch
+        elif ch == ";":
+            return True
+        i += 1
+    return False
+
+
+def _main_verb(cleaned: str) -> str:
+    """Main verb of a statement: first depth-0 word for ``WITH``.
+
+    CTE bodies live inside parentheses, so the first SELECT/INSERT/
+    UPDATE/DELETE/VALUES word at paren depth 0 is the statement's
+    actual operation (``WITH x AS (SELECT ...) INSERT ...`` -> INSERT).
+    """
+    first = cleaned.split(None, 1)[0].upper() if cleaned.split() else ""
+    if first != "WITH":
+        return first
+    depth = 0
+    i = 0
+    while i < len(cleaned):
+        ch = cleaned[i]
+        if ch in ("'", '"', "`"):
+            quote = ch
+            i += 1
+            while i < len(cleaned) and cleaned[i] != quote:
+                i += 1
+            i += 1
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(0, depth - 1)
+        elif depth == 0 and (ch.isalpha() or ch == "_"):
+            start = i
+            while i < len(cleaned) and (cleaned[i].isalnum() or cleaned[i] == "_"):
+                i += 1
+            word = cleaned[start:i].upper()
+            if word in {"SELECT", "INSERT", "UPDATE", "DELETE", "VALUES"}:
+                return word
+            continue
+        i += 1
+    return ""
+
+
 def validate_readonly_sql(sql: str) -> str:
     """Validate a single read-only statement and return its trimmed text.
 
     Trailing semicolons and surrounding whitespace are stripped; leading
     comments are removed. The statement must start with an allowlisted
-    keyword (SELECT, WITH, PRAGMA, EXPLAIN) and contain no further
-    statement separator.
+    keyword (SELECT, WITH, EXPLAIN), resolve to a read-only main verb
+    and contain no further statement separator outside quotes.
     """
     if not sql or not sql.strip():
         raise DatabaseError("SQL must not be empty.")
@@ -574,13 +643,19 @@ def validate_readonly_sql(sql: str) -> str:
     cleaned = cleaned.strip()
     if not cleaned:
         raise DatabaseError("SQL must not be empty.")
-    if ";" in cleaned:
+    if _has_unquoted_semicolon(cleaned):
         raise DatabaseError("Exactly one statement is required.")
     first = cleaned.split(None, 1)[0].upper()
     if first not in _READONLY_PREFIXES:
         raise DatabaseError(
             f"Read-only query required: statement must start with "
             f"{'/'.join(sorted(_READONLY_PREFIXES))} (got {first})."
+        )
+    verb = _main_verb(cleaned)
+    if verb not in {"SELECT", "VALUES", "EXPLAIN"}:
+        raise DatabaseError(
+            f"Read-only query required: statement must not modify data "
+            f"(main verb {verb or 'unknown'})."
         )
     return cleaned
 
@@ -614,9 +689,9 @@ def run_query(
     conn = _connect(path, timeout)
     try:
         cursor = conn.execute(statement)
-        columns = [
-            description[0] for description in cursor.description
-        ] if cursor.description else []
+        columns = (
+            [description[0] for description in cursor.description] if cursor.description else []
+        )
         cap = max(1, int(max_rows))
         rows_raw = cursor.fetchmany(cap + 1)
         truncated = len(rows_raw) > cap
@@ -649,7 +724,12 @@ def explain_query(
     path = resolve_database(root, database, excluded_dirs, index_path)
     conn = _connect(path, timeout)
     try:
-        cursor = conn.execute(f"EXPLAIN QUERY PLAN {statement}")
+        planned = (
+            statement
+            if statement.upper().startswith("EXPLAIN")
+            else f"EXPLAIN QUERY PLAN {statement}"
+        )
+        cursor = conn.execute(planned)
         rows = cursor.fetchmany(MAX_QUERY_PLAN_ROWS + 1)
         truncated = len(rows) > MAX_QUERY_PLAN_ROWS
         plan = [

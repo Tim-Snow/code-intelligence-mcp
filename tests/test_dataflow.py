@@ -6,7 +6,6 @@ from code_intelligence import dataflow
 from code_intelligence.chunking.ast import CodeChunk
 from code_intelligence.storage.lexical import LexicalStore
 
-
 PROJECT = "dataflow-project"
 
 
@@ -49,10 +48,7 @@ def workspace(tmp_path):
         "    doubled = double(total, extra=b)\n"
         "    return doubled + total\n"
     )
-    (tmp_path / "b.py").write_text(
-        "def double(x, extra=0):\n"
-        "    return x * 3 + extra\n"
-    )
+    (tmp_path / "b.py").write_text("def double(x, extra=0):\n    return x * 3 + extra\n")
     (tmp_path / "c.py").write_text(
         "def use_extern(x):\n"
         "    return mystery(x) + x\n"
@@ -95,27 +91,43 @@ def workspace(tmp_path):
         "    return compose(copy + 1, 2)\n"
     )
     db = LexicalStore(tmp_path / "lexical.db")
-    db.replace_file(PROJECT, "a.py", [
-        _chunk("a.py", "double", 1, 2),
-        _chunk("a.py", "main", 5, 8),
-    ])
+    db.replace_file(
+        PROJECT,
+        "a.py",
+        [
+            _chunk("a.py", "double", 1, 2),
+            _chunk("a.py", "main", 5, 8),
+        ],
+    )
     db.replace_file(PROJECT, "b.py", [_chunk("b.py", "double", 1, 2)])
-    db.replace_file(PROJECT, "c.py", [
-        _chunk("c.py", "use_extern", 1, 2),
-        _chunk("c.py", "f", 5, 6),
-        _chunk("c.py", "g", 9, 10),
-        _chunk("c.py", "single", 13, 14),
-        _chunk("c.py", "call_single", 17, 18),
-    ])
-    db.replace_file(PROJECT, "d.py", [
-        _chunk("d.py", "w", 1, 2),
-        _chunk("d.py", "v", 5, 6),
-        _chunk("d.py", "u", 9, 10),
-    ])
-    db.replace_file(PROJECT, "e.py", [
-        _chunk("e.py", "compose", 1, 2),
-        _chunk("e.py", "chain", 5, 7),
-    ])
+    db.replace_file(
+        PROJECT,
+        "c.py",
+        [
+            _chunk("c.py", "use_extern", 1, 2),
+            _chunk("c.py", "f", 5, 6),
+            _chunk("c.py", "g", 9, 10),
+            _chunk("c.py", "single", 13, 14),
+            _chunk("c.py", "call_single", 17, 18),
+        ],
+    )
+    db.replace_file(
+        PROJECT,
+        "d.py",
+        [
+            _chunk("d.py", "w", 1, 2),
+            _chunk("d.py", "v", 5, 6),
+            _chunk("d.py", "u", 9, 10),
+        ],
+    )
+    db.replace_file(
+        PROJECT,
+        "e.py",
+        [
+            _chunk("e.py", "compose", 1, 2),
+            _chunk("e.py", "chain", 5, 7),
+        ],
+    )
     yield db, tmp_path
     db.close()
 
@@ -154,9 +166,7 @@ def test_trace_keyword_mapping(workspace):
     assert call["mapping"] == "keyword"
     assert call["dst_symbol_id"] == "a.py::double"
     assert call["dst_variable"] == "extra"
-    callee = next(
-        s for s in result["steps"] if s["symbol_id"] == "a.py::double"
-    )
+    callee = next(s for s in result["steps"] if s["symbol_id"] == "a.py::double")
     assert callee["depth"] == 2
     assert callee["variable"] == "extra"
     assert callee["sink"] == "return"
@@ -251,21 +261,24 @@ def test_cycle_guard(workspace):
     result = dataflow.trace_data_flow(db, PROJECT, root, "c.py::f", "x", max_depth=10)
     # f -> g -> f; the already-seen (f, x) state is not revisited.
     assert [s["symbol_id"] for s in result["steps"]] == [
-        "c.py::f", "c.py::f", "c.py::g",
+        "c.py::f",
+        "c.py::f",
+        "c.py::g",
     ]
     assert result["truncated"] is False
 
 
 def test_call_depth_limit(workspace):
     db, root = workspace
-    shallow = dataflow.trace_data_flow(
-        db, PROJECT, root, "d.py::w", "x", max_depth=2
-    )
+    shallow = dataflow.trace_data_flow(db, PROJECT, root, "d.py::w", "x", max_depth=2)
     assert [s["symbol_id"] for s in shallow["steps"]] == ["d.py::w", "d.py::w", "d.py::v"]
     assert shallow["truncated"] is True
     full = dataflow.trace_data_flow(db, PROJECT, root, "d.py::w", "x")
     assert [s["symbol_id"] for s in full["steps"]] == [
-        "d.py::w", "d.py::w", "d.py::v", "d.py::u",
+        "d.py::w",
+        "d.py::w",
+        "d.py::v",
+        "d.py::u",
     ]
     assert full["truncated"] is False
     assert full["steps"][-1]["sink"] == "return"
@@ -280,9 +293,7 @@ def test_truncation_by_limit(workspace):
 
 def test_bounds_clamped(workspace):
     db, root = workspace
-    result = dataflow.trace_data_flow(
-        db, PROJECT, root, "a.py::main", "b", max_depth=0, limit=1
-    )
+    result = dataflow.trace_data_flow(db, PROJECT, root, "a.py::main", "b", max_depth=0, limit=1)
     assert result["max_depth"] == 1
     assert result["count"] == 1
     assert result["truncated"] is True
@@ -304,20 +315,24 @@ def test_missing_source_raises(workspace):
 def test_unsupported_language_raises(workspace):
     db, root = workspace
     (root / "e.c").write_text("int add(int a) { return a; }\n")
-    db.replace_file(PROJECT, "e.c", [
-        CodeChunk(
-            project=PROJECT,
-            file_path="e.c",
-            language="c",
-            symbol_name="add",
-            symbol_kind="function",
-            parent_context=None,
-            start_line=1,
-            end_line=1,
-            source="int add(int a) { return a; }",
-            symbol_id="e.c::add",
-            qualified_name="add",
-        )
-    ])
+    db.replace_file(
+        PROJECT,
+        "e.c",
+        [
+            CodeChunk(
+                project=PROJECT,
+                file_path="e.c",
+                language="c",
+                symbol_name="add",
+                symbol_kind="function",
+                parent_context=None,
+                start_line=1,
+                end_line=1,
+                source="int add(int a) { return a; }",
+                symbol_id="e.c::add",
+                qualified_name="add",
+            )
+        ],
+    )
     with pytest.raises(ValueError):
         dataflow.trace_data_flow(db, PROJECT, root, "e.c::add", "a")

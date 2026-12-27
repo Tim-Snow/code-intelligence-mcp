@@ -17,16 +17,13 @@ import pytest
 
 from code_intelligence import database as dbops
 from code_intelligence.database import DatabaseError
-
-from code_intelligence.tools.database import (
-    db_explain as server_db_explain,
-    db_inspect_schema as server_db_inspect_schema,
-    db_list_databases as server_db_list_databases,
-    db_migrations as server_db_migrations,
-    db_query as server_db_query,
-    db_relationships as server_db_relationships,
-    db_search_sql as server_db_search_sql,
-)
+from code_intelligence.tools.database import db_explain as server_db_explain
+from code_intelligence.tools.database import db_inspect_schema as server_db_inspect_schema
+from code_intelligence.tools.database import db_list_databases as server_db_list_databases
+from code_intelligence.tools.database import db_migrations as server_db_migrations
+from code_intelligence.tools.database import db_query as server_db_query
+from code_intelligence.tools.database import db_relationships as server_db_relationships
+from code_intelligence.tools.database import db_search_sql as server_db_search_sql
 
 
 @pytest.fixture
@@ -76,16 +73,12 @@ def project(tmp_path):
     )
     (root / "alembic").mkdir()
     (root / "alembic" / "versions").mkdir()
-    (root / "alembic" / "versions" / "abc123_init.py").write_text(
-        "def upgrade():\n    pass\n"
-    )
+    (root / "alembic" / "versions" / "abc123_init.py").write_text("def upgrade():\n    pass\n")
     (root / "db" / "migrate").mkdir(parents=True)
     (root / "db" / "migrate" / "0001_init.up.sql").write_text(
         "CREATE TABLE users (id INTEGER PRIMARY KEY);\n"
     )
-    (root / "V1__create_users.sql").write_text(
-        "CREATE TABLE users (id INTEGER PRIMARY KEY);\n"
-    )
+    (root / "V1__create_users.sql").write_text("CREATE TABLE users (id INTEGER PRIMARY KEY);\n")
 
     # A plain SQL file with commented statements.
     (root / "queries").mkdir()
@@ -102,6 +95,8 @@ def project(tmp_path):
 
 def _run(coro):
     return asyncio.run(coro)
+
+
 def _state(project) -> SimpleNamespace:
     runtime = SimpleNamespace(
         name="proj",
@@ -133,9 +128,7 @@ def test_discover_databases(project):
 
 
 def test_inspect_schema(project):
-    result = dbops.inspect_schema(
-        project.root, "data/app.db", index_path=project.index_path
-    )
+    result = dbops.inspect_schema(project.root, "data/app.db", index_path=project.index_path)
     tables = {table["name"]: table for table in result["tables"]}
     assert set(tables) == {"users", "orders"}
     assert [column["name"] for column in tables["users"]["columns"]] == ["id", "name"]
@@ -147,9 +140,7 @@ def test_inspect_schema(project):
 
 
 def test_relationships(project):
-    result = dbops.relationships(
-        project.root, "data/app.db", index_path=project.index_path
-    )
+    result = dbops.relationships(project.root, "data/app.db", index_path=project.index_path)
     assert result["relationships"] == [
         {
             "table": "orders",
@@ -160,6 +151,8 @@ def test_relationships(project):
             "on_delete": "CASCADE",
         }
     ]
+
+
 def test_find_migrations(project):
     result = dbops.find_migrations(project.root, index_path=project.index_path)
     by_path = {entry["path"]: entry["framework"] for entry in result["migrations"]}
@@ -232,9 +225,7 @@ def test_run_query_rejects_writes(project):
     with pytest.raises(DatabaseError, match="Read-only"):
         dbops.run_query(project.root, "DELETE FROM users", index_path=project.index_path)
     with pytest.raises(DatabaseError, match="one statement"):
-        dbops.run_query(
-            project.root, "SELECT 1; SELECT 2", index_path=project.index_path
-        )
+        dbops.run_query(project.root, "SELECT 1; SELECT 2", index_path=project.index_path)
     with pytest.raises(DatabaseError, match="empty"):
         dbops.run_query(project.root, "  ", index_path=project.index_path)
 
@@ -270,9 +261,7 @@ def test_ambiguous_database_error(project):
     with pytest.raises(DatabaseError, match="multiple databases"):
         dbops.run_query(project.root, "SELECT 1", index_path=project.index_path)
     with pytest.raises(DatabaseError, match="Unknown database"):
-        dbops.run_query(
-            project.root, "SELECT 1", database="nope.db", index_path=project.index_path
-        )
+        dbops.run_query(project.root, "SELECT 1", database="nope.db", index_path=project.index_path)
     result = dbops.run_query(
         project.root, "SELECT 1", database="other.sqlite3", index_path=project.index_path
     )
@@ -286,9 +275,7 @@ def test_no_databases_error(tmp_path):
 
 
 def test_handler_db_list_databases_paged(project):
-    payload = _call(
-        server_db_list_databases, _state(project), limit=1, offset=0
-    )
+    payload = _call(server_db_list_databases, _state(project), limit=1, offset=0)
     assert payload["count"] == 1
     assert payload["total_available"] == 2
     # A second database exists beyond the page, so the page is truncated.
@@ -309,52 +296,40 @@ def test_handler_db_list_databases_cap_reports_unknown_total(tmp_path, monkeypat
     (tmp_path / "idx").mkdir()
     project = SimpleNamespace(root=root, index_path=tmp_path / "idx")
 
-    payload = _call(
-        server_db_list_databases, _state(project), limit=10, offset=0
-    )
+    payload = _call(server_db_list_databases, _state(project), limit=10, offset=0)
     assert payload["count"] == 2
     # Discovery hit the cap, so the true total is unknown.
     assert payload["total_available"] is None
 
 
 def test_handler_db_query_error_payload(project):
-    payload = _call(
-        server_db_query, _state(project), sql="UPDATE users SET name = 'x'"
-    )
+    payload = _call(server_db_query, _state(project), sql="UPDATE users SET name = 'x'")
     assert "Read-only" in payload["error"]
     assert payload["project"] == "proj"
 
 
 def test_handler_db_query_rejects_non_positive_max_rows(project):
-    payload = _call(
-        server_db_query, _state(project), sql="SELECT id FROM users", max_rows=0
-    )
+    payload = _call(server_db_query, _state(project), sql="SELECT id FROM users", max_rows=0)
     assert "max_rows must be at least 1" in payload["error"]
     assert payload["project"] == "proj"
 
 
 def test_handler_db_search_sql_paged(project):
-    payload = _call(
-        server_db_search_sql, _state(project), query="select", limit=1, offset=0
-    )
+    payload = _call(server_db_search_sql, _state(project), query="select", limit=1, offset=0)
     assert payload["count"] == 1
     assert payload["total_available"] is None or payload["total_available"] >= 1
     assert payload["matches"][0]["kind"] in {"SELECT", "CREATE"}
 
 
 def test_handler_db_inspect_schema(project):
-    payload = _call(
-        server_db_inspect_schema, _state(project), database="data/app.db"
-    )
+    payload = _call(server_db_inspect_schema, _state(project), database="data/app.db")
     assert payload["project"] == "proj"
     assert payload["database"] == "data/app.db"
     assert {table["name"] for table in payload["tables"]} == {"users", "orders"}
 
 
 def test_handler_db_relationships(project):
-    payload = _call(
-        server_db_relationships, _state(project), database="data/app.db"
-    )
+    payload = _call(server_db_relationships, _state(project), database="data/app.db")
     assert payload["relationships"][0]["references_table"] == "users"
 
 
@@ -375,3 +350,31 @@ def test_handler_db_migrations_paged(project):
     assert payload["total_available"] == 4
     frameworks = {entry["framework"] for entry in payload["migrations"]}
     assert "flyway" in frameworks
+
+
+# --- validate_readonly_sql -------------------------------------------------
+
+
+def test_validate_readonly_allows_with_select():
+    assert dbops.validate_readonly_sql("WITH x AS (SELECT 1) SELECT * FROM x")
+
+
+def test_validate_readonly_rejects_with_insert():
+    with pytest.raises(DatabaseError, match="must not modify data"):
+        dbops.validate_readonly_sql("WITH x AS (SELECT 1) INSERT INTO users VALUES (1)")
+
+
+def test_validate_readonly_rejects_pragma():
+    with pytest.raises(DatabaseError, match="Read-only"):
+        dbops.validate_readonly_sql("PRAGMA table_info(users)")
+
+
+def test_validate_readonly_allows_semicolon_inside_string():
+    assert dbops.validate_readonly_sql("SELECT * FROM users WHERE name = 'a;b'") == (
+        "SELECT * FROM users WHERE name = 'a;b'"
+    )
+
+
+def test_validate_readonly_rejects_two_statements():
+    with pytest.raises(DatabaseError, match="Exactly one statement"):
+        dbops.validate_readonly_sql("SELECT 1; SELECT 2")

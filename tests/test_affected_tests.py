@@ -15,8 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from code_intelligence import execution
-from code_intelligence import server
+from code_intelligence import execution, server
 from code_intelligence.app import AppContext
 from code_intelligence.chunking.ast import CodeChunk
 from code_intelligence.execution import ExecutionError
@@ -85,21 +84,32 @@ def store(tmp_path):
     test_helper (lines 7-8) calls helper at line 8.
     """
     db = LexicalStore(tmp_path / "lexical.db")
-    db.replace_file(PROJECT, "core.py", [
-        _chunk("core.py", "helper", "function", 1, 2),
-        _chunk("core.py", "run", "function", 4, 6),
-    ])
-    db.replace_file_edges(PROJECT, "core.py", [
-        EdgeStub("core.py", 5, "helper", "call", "run")
-    ], [])
-    db.replace_file(PROJECT, "tests/test_core.py", [
-        _chunk("tests/test_core.py", "test_run", "function", 3, 4),
-        _chunk("tests/test_core.py", "test_helper", "function", 7, 8),
-    ])
-    db.replace_file_edges(PROJECT, "tests/test_core.py", [
-        EdgeStub("tests/test_core.py", 4, "run", "call", "test_run"),
-        EdgeStub("tests/test_core.py", 8, "helper", "call", "test_helper"),
-    ], [])
+    db.replace_file(
+        PROJECT,
+        "core.py",
+        [
+            _chunk("core.py", "helper", "function", 1, 2),
+            _chunk("core.py", "run", "function", 4, 6),
+        ],
+    )
+    db.replace_file_edges(PROJECT, "core.py", [EdgeStub("core.py", 5, "helper", "call", "run")], [])
+    db.replace_file(
+        PROJECT,
+        "tests/test_core.py",
+        [
+            _chunk("tests/test_core.py", "test_run", "function", 3, 4),
+            _chunk("tests/test_core.py", "test_helper", "function", 7, 8),
+        ],
+    )
+    db.replace_file_edges(
+        PROJECT,
+        "tests/test_core.py",
+        [
+            EdgeStub("tests/test_core.py", 4, "run", "call", "test_run"),
+            EdgeStub("tests/test_core.py", 8, "helper", "call", "test_helper"),
+        ],
+        [],
+    )
     yield db
     db.close()
 
@@ -181,9 +191,7 @@ def test_changed_test_file_included_directly(store, repo):
     ctx = _make_ctx(store, repo)
     payload = json.loads(_run(affected_tests("HEAD", ctx)))
 
-    entry = next(
-        e for e in payload["test_files"] if e["file_path"] == "tests/test_core.py"
-    )
+    entry = next(e for e in payload["test_files"] if e["file_path"] == "tests/test_core.py")
     assert entry["changed"] is True
     assert entry["exists"] is True
     # The worktree edit touches test_run's body; the seed reaches the file.
@@ -236,6 +244,7 @@ def test_run_executes_affected_files(store, repo, monkeypatch):
 def test_run_budget_skips_remaining_files(store, repo, monkeypatch):
     """The run phase honours an overall wall-time budget: the first bounded
     batch runs, later batches are skipped with reason ``budget``."""
+
     def slow_run(root, file_path=None, timeout=None):
         time.sleep(1.2)
         return {
@@ -250,9 +259,7 @@ def test_run_budget_skips_remaining_files(store, repo, monkeypatch):
         }
 
     monkeypatch.setattr(execution, "run_tests", slow_run)
-    test_files = [
-        {"file_path": f"tests/test_{i}.py", "exists": True} for i in range(6)
-    ]
+    test_files = [{"file_path": f"tests/test_{i}.py", "exists": True} for i in range(6)]
     runs, skipped, truncated = reports._run_affected_tests(
         repo, test_files, max_runs=10, timeout=60, budget_s=1
     )
@@ -264,7 +271,7 @@ def test_run_budget_skips_remaining_files(store, repo, monkeypatch):
     budget_skips = [s for s in skipped if s["reason"] == "budget"]
     assert len(budget_skips) == len(test_files) - len(runs)
     assert [s["file_path"] for s in budget_skips] == [
-        entry["file_path"] for entry in test_files[len(runs):]
+        entry["file_path"] for entry in test_files[len(runs) :]
     ]
 
 
@@ -277,21 +284,18 @@ def test_run_skips_missing_files(store, repo, monkeypatch):
     )
     (repo / "tests" / "test_core.py").unlink()
     subprocess.run(["git", "add", "-A"], cwd=str(repo), check=True, capture_output=True)
-    subprocess.run(["git", "commit", "-q", "-m", "drop test"], cwd=str(repo),
-                   check=True, capture_output=True)
+    subprocess.run(
+        ["git", "commit", "-q", "-m", "drop test"], cwd=str(repo), check=True, capture_output=True
+    )
 
     ctx = _make_ctx(store, repo)
     payload = json.loads(_run(affected_tests("HEAD~1", ctx, run=True)))
 
-    entry = next(
-        e for e in payload["test_files"] if e["file_path"] == "tests/test_core.py"
-    )
+    entry = next(e for e in payload["test_files"] if e["file_path"] == "tests/test_core.py")
     assert entry["changed"] is True
     assert entry["exists"] is False
     assert payload["test_runs"] == []
-    assert payload["runs_skipped"] == [
-        {"file_path": "tests/test_core.py", "reason": "missing"}
-    ]
+    assert payload["runs_skipped"] == [{"file_path": "tests/test_core.py", "reason": "missing"}]
     assert payload["runs_truncated"] is False
     assert payload["all_tests_passed"] is None
 

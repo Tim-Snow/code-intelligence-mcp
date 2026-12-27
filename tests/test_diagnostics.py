@@ -251,8 +251,7 @@ def test_process_info_from_fake_base(tmp_path):
     (base / "fd" / "0").write_text("")
     (base / "fd" / "1").write_text("")
     (base / "status").write_text(
-        "Name:\tproc\nState:\tS (sleeping)\n"
-        "VmRSS:\t12345 kB\nVmSize:\t99999 kB\nThreads:\t7\n"
+        "Name:\tproc\nState:\tS (sleeping)\nVmRSS:\t12345 kB\nVmSize:\t99999 kB\nThreads:\t7\n"
     )
     # /proc/PID/stat: after the state token, fields 4..12 come first (9 values),
     # then utime (body[10]) and stime (body[11]).
@@ -415,9 +414,7 @@ def test_handler_attaches_to_and_detaches_from_logger():
     finally:
         logger.setLevel(original_level)
         logger.removeHandler(handler)
-    assert not any(
-        isinstance(h, RingBufferLogHandler) for h in logger.handlers
-    )
+    assert not any(isinstance(h, RingBufferLogHandler) for h in logger.handlers)
 
 
 def test_thread_safety_of_buffer():

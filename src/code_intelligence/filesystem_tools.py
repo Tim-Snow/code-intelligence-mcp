@@ -211,13 +211,11 @@ def read_file(
     except OSError:
         raise FilesystemError(f"Cannot stat file: {rel}") from None
     if size > MAX_FILE_SIZE:
-        raise FilesystemError(
-            f"File exceeds maximum size of {MAX_FILE_SIZE} bytes: {rel}"
-        )
+        raise FilesystemError(f"File exceeds maximum size of {MAX_FILE_SIZE} bytes: {rel}")
 
     try:
         data = target.read_bytes()
-    except OSError as exc:
+    except OSError:
         raise FilesystemError(f"Cannot read file: {rel}") from None
     if _is_binary(data):
         raise FilesystemError(f"Binary file: {rel}")
@@ -240,9 +238,7 @@ def read_file(
         raise FilesystemError("start_line and end_line must be provided together.")
     else:
         if start_line < 1 or end_line < start_line:
-            raise FilesystemError(
-                "Invalid line range: require 1 <= start_line <= end_line."
-            )
+            raise FilesystemError("Invalid line range: require 1 <= start_line <= end_line.")
         start = start_line
         end = min(end_line, total_lines)
 
@@ -311,7 +307,10 @@ def read_files(root: Path, files: list) -> dict:
         path = str(spec["path"])
         if skipped:
             results.append(
-                {"path": path, "error": f"Batch byte limit ({MAX_BATCH_BYTES} bytes) exhausted; file skipped."}
+                {
+                    "path": path,
+                    "error": f"Batch byte limit ({MAX_BATCH_BYTES} bytes) exhausted; file skipped.",
+                }
             )
             continue
         try:
@@ -330,7 +329,10 @@ def read_files(root: Path, files: list) -> dict:
             trimmed = _trim_to_byte_budget(content, budget)
             if trimmed is None:
                 results.append(
-                    {"path": path, "error": f"Batch byte limit ({MAX_BATCH_BYTES} bytes) exhausted; file skipped."}
+                    {
+                        "path": path,
+                        "error": f"Batch byte limit ({MAX_BATCH_BYTES} bytes) exhausted; file skipped.",
+                    }
                 )
                 skipped = True
                 continue
@@ -385,9 +387,7 @@ def find_files(root: Path, pattern: str, limit: int = 200, recursive: bool = Tru
     normalized = str(pattern).replace("\\", "/").strip()
     parts = Path(normalized).parts
     if not normalized or Path(normalized).is_absolute() or ".." in parts:
-        raise FilesystemError(
-            "Pattern must be a relative glob and must not contain '..'."
-        )
+        raise FilesystemError("Pattern must be a relative glob and must not contain '..'.")
 
     root_resolved = root.resolve()
     limit = _clamp(limit, 1000)
@@ -503,13 +503,11 @@ def search_text(
                     if context_before:
                         start = max(0, lineno - 1 - context_before)
                         entry["context_before"] = [
-                            ctx[:max_line_chars] for ctx in lines[start:lineno - 1]
+                            ctx[:max_line_chars] for ctx in lines[start : lineno - 1]
                         ]
                     if context_after:
                         end = min(len(lines), lineno + context_after)
-                        entry["context_after"] = [
-                            ctx[:max_line_chars] for ctx in lines[lineno:end]
-                        ]
+                        entry["context_after"] = [ctx[:max_line_chars] for ctx in lines[lineno:end]]
                 results.append(entry)
                 if len(results) >= limit:
                     truncated = True
@@ -639,17 +637,13 @@ def _build_tree(
             if state["count"] > cap:
                 state["truncated"] = True
                 break
-            node["children"].append(
-                _build_tree(item, child_rel, depth + 1, max_depth, cap, state)
-            )
+            node["children"].append(_build_tree(item, child_rel, depth + 1, max_depth, cap, state))
         else:
             state["count"] += 1
             if state["count"] > cap:
                 state["truncated"] = True
                 break
-            node["children"].append(
-                {"name": item.name, "path": child_rel, "type": kind}
-            )
+            node["children"].append({"name": item.name, "path": child_rel, "type": kind})
     return node
 
 
@@ -768,8 +762,7 @@ def append_file(
         if expected and not text.endswith(expected):
             tail = text[-80:]
             raise FilesystemError(
-                f"Anchor does not match the end of {relative}; "
-                f"file ends with ...{tail}"
+                f"Anchor does not match the end of {relative}; file ends with ...{tail}"
             )
 
     payload = content.encode("utf-8")
@@ -842,4 +835,3 @@ def delete_file(root: Path, path: str) -> dict:
 
     target.unlink()
     return {"path": relative, "deleted": True}
-

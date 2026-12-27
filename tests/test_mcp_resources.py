@@ -11,9 +11,9 @@ import threading
 from types import SimpleNamespace
 
 import pytest
-from mcp.server.mcpserver.exceptions import ResourceError
-from mcp.server.mcpserver.context import Context
 from mcp.server.context import ServerRequestContext
+from mcp.server.mcpserver.context import Context
+from mcp.server.mcpserver.exceptions import ResourceError
 
 from code_intelligence.mcp_server import mcp
 from code_intelligence.tools.resources import (
@@ -22,7 +22,6 @@ from code_intelligence.tools.resources import (
     project_task,
     projects_resource,
 )
-
 
 OVERVIEW_ROWS = [
     {
@@ -126,9 +125,7 @@ def test_doc_file_resource_joins_indexed_chunks():
 
 def test_doc_file_resource_reports_available_files_when_missing():
     with pytest.raises(ResourceError) as exc:
-        project_doc_file_resource(
-            project="proj", path="docs/missing.md", ctx=_ctx(_make_state())
-        )
+        project_doc_file_resource(project="proj", path="docs/missing.md", ctx=_ctx(_make_state()))
     message = str(exc.value)
     assert "not indexed" in message
     assert "README.md" in message
@@ -217,7 +214,9 @@ def test_sdk_template_matching_for_bare_and_slash_paths():
 def test_sdk_prompt_renders_project_task():
     state = _make_state()
     result = asyncio.run(
-        mcp.get_prompt("project_task", {"project": "proj", "task": "Fix it."}, context=_sdk_ctx(state))
+        mcp.get_prompt(
+            "project_task", {"project": "proj", "task": "Fix it."}, context=_sdk_ctx(state)
+        )
     )
     text = result.messages[0].content.text
     assert "Fix it." in text

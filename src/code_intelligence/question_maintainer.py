@@ -15,7 +15,6 @@ from code_intelligence.evaluate_retrieval import LOCAL_DIR
 from code_intelligence.generate_questions import ollama_ask, update_question_set
 from code_intelligence.storage.lexical import LexicalStore
 
-
 logger = logging.getLogger("code-intelligence.questions")
 
 POLL_SECONDS = 30
@@ -34,9 +33,7 @@ class QuestionMaintainer:
         self.seen: dict[str, tuple[int, float, bool]] = {}
         self.retry_after: dict[str, float] = {}
         # A daemon, so a slow model call never delays shutdown.
-        self.thread = threading.Thread(
-            target=self._run, name="question-maintainer", daemon=True
-        )
+        self.thread = threading.Thread(target=self._run, name="question-maintainer", daemon=True)
 
     def start(self):
         self.thread.start()
@@ -71,7 +68,8 @@ class QuestionMaintainer:
                 if not self.stop_event.is_set():
                     logger.warning(
                         "Could not update evaluation questions for %s: %s",
-                        name, error,
+                        name,
+                        error,
                     )
                     self.retry_after[name] = now + RETRY_SECONDS
 
@@ -105,9 +103,7 @@ class QuestionMaintainer:
         if not missing and (handled or now - since < self.quiet_seconds):
             return
 
-        change = update_question_set(
-            path, database, name, ask, self.count, self.model
-        )
+        change = update_question_set(path, database, name, ask, self.count, self.model)
         self.seen[name] = (fingerprint, since, True)
         if change:
             logger.info("Evaluation questions for %s: %s", name, change)

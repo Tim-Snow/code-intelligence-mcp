@@ -16,7 +16,6 @@ import pytest
 
 from code_intelligence import filesystem_tools as fstools
 from code_intelligence.filesystem_tools import FilesystemError
-
 from code_intelligence.tools.filesystem import append_file as server_append_file
 
 

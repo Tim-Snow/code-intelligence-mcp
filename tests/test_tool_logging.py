@@ -3,7 +3,6 @@
 import logging
 
 import pytest
-
 from mcp.types import CallToolResult, TextContent
 
 from code_intelligence.tool_logging import ToolDispatchLogger
@@ -34,7 +33,9 @@ def _dispatch_log(caplog: pytest.LogCaptureFixture) -> list[str]:
 
 async def test_logs_successful_dispatch(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.INFO, "code-intelligence")
-    ctx = _Ctx("tools/call", {"name": "search_code", "arguments": {"query": "x", "project": "proj"}})
+    ctx = _Ctx(
+        "tools/call", {"name": "search_code", "arguments": {"query": "x", "project": "proj"}}
+    )
     result = _text_result('{"ok": true}')
     seen = object()
 

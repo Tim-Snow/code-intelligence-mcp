@@ -1,21 +1,16 @@
-
 import time
 
 from _common import root_parser
 
-from code_intelligence.discovery import DOC_LANGUAGE_SET, discover_files
 from code_intelligence.chunking.ast import extract_chunks
+from code_intelligence.discovery import DOC_LANGUAGE_SET, discover_files
 from code_intelligence.embedding import OllamaEmbedder
 
 
 def main():
     parser = root_parser("Embed a sample of chunks and report pipeline timings.")
     args = parser.parse_args()
-    files = [
-        f
-        for f in discover_files(args.root)
-        if f.language not in DOC_LANGUAGE_SET
-    ]
+    files = [f for f in discover_files(args.root) if f.language not in DOC_LANGUAGE_SET]
     chunks = []
 
     for file in files:
@@ -40,18 +35,12 @@ def main():
 
     elapsed = time.perf_counter() - start
 
-    dimensions = {
-        len(item.vector)
-        for item in embedded
-    }
+    dimensions = {len(item.vector) for item in embedded}
 
     print(f"Embedded: {len(embedded)}")
     print(f"Vector dimensions: {dimensions}")
     print(f"Time taken: {elapsed:.2f}s")
-    print(
-        f"Average time per chunk: "
-        f"{elapsed / len(embedded):.2f}s"
-    )
+    print(f"Average time per chunk: {elapsed / len(embedded):.2f}s")
 
     print("\nExample embedded chunk:")
     item = embedded[0]

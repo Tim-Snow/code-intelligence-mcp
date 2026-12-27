@@ -1,20 +1,45 @@
-import threading
 import re
 import sqlite3
-
+import threading
 from pathlib import Path
 
 from code_intelligence.chunking.ast import CodeChunk
 from code_intelligence.storage.lexical_graph import LexicalGraphQueries
 
-
 STOPWORDS = {
-    "a", "an", "and", "are", "as", "at", "be", "by",
-    "code", "do", "does", "find", "for", "from",
-    "how", "i", "in", "implementations", "is", "it",
-    "of", "on", "or", "that", "the", "to", "using",
-    "what", "where", "which", "with",
+    "a",
+    "an",
+    "and",
+    "are",
+    "as",
+    "at",
+    "be",
+    "by",
+    "code",
+    "do",
+    "does",
+    "find",
+    "for",
+    "from",
+    "how",
+    "i",
+    "in",
+    "implementations",
+    "is",
+    "it",
+    "of",
+    "on",
+    "or",
+    "that",
+    "the",
+    "to",
+    "using",
+    "what",
+    "where",
+    "which",
+    "with",
 }
+
 
 def normalize_identifiers(text: str) -> str:
     # Split camelCase and PascalCase.
@@ -103,9 +128,7 @@ class LexicalStore(LexicalGraphQueries):
             ON code_chunks (project, normalized_symbol)
         """)
 
-        row = self.fetchone(
-            "SELECT sql FROM sqlite_master WHERE name = 'code_chunks_fts'"
-        )
+        row = self.fetchone("SELECT sql FROM sqlite_master WHERE name = 'code_chunks_fts'")
         legacy = row is not None and "content=" not in row[0].lower()
         if legacy:
             # Migration: databases created before the external-content
@@ -172,16 +195,9 @@ class LexicalStore(LexicalGraphQueries):
 
         # Migration: databases created before the receiver column gain it
         # here; existing rows keep NULL (treated as an unresolved receiver).
-        columns = {
-            row[1]
-            for row in self.connection.execute(
-                "PRAGMA table_info(symbol_edges)"
-            )
-        }
+        columns = {row[1] for row in self.connection.execute("PRAGMA table_info(symbol_edges)")}
         if "receiver" not in columns:
-            self.connection.execute(
-                "ALTER TABLE symbol_edges ADD COLUMN receiver TEXT"
-            )
+            self.connection.execute("ALTER TABLE symbol_edges ADD COLUMN receiver TEXT")
 
         self.connection.execute("""
             CREATE INDEX IF NOT EXISTS idx_symbol_edges_name
@@ -233,12 +249,7 @@ class LexicalStore(LexicalGraphQueries):
 
         # Migration: databases created before the receivers flag gain it here;
         # existing rows default to 0 and are re-extracted by reconciliation.
-        columns = {
-            row[1]
-            for row in self.connection.execute(
-                "PRAGMA table_info(edge_state)"
-            )
-        }
+        columns = {row[1] for row in self.connection.execute("PRAGMA table_info(edge_state)")}
         if "receivers" not in columns:
             self.connection.execute(
                 "ALTER TABLE edge_state ADD COLUMN receivers INTEGER NOT NULL DEFAULT 0"
@@ -296,9 +307,7 @@ class LexicalStore(LexicalGraphQueries):
             f"SELECT rowid FROM code_chunks WHERE {where})",
             parameters,
         )
-        self.connection.execute(
-            f"DELETE FROM code_chunks WHERE {where}", parameters
-        )
+        self.connection.execute(f"DELETE FROM code_chunks WHERE {where}", parameters)
 
     def _set_states(self, project: str, states: dict[str, str]):
         self.connection.executemany(
@@ -316,17 +325,18 @@ class LexicalStore(LexicalGraphQueries):
 
     def file_hash(self, project: str, file_path: str) -> str | None:
         row = self.fetchone(
-            "SELECT content_hash FROM file_state "
-            "WHERE project = ? AND file_path = ?",
+            "SELECT content_hash FROM file_state WHERE project = ? AND file_path = ?",
             (project, file_path),
         )
         return row[0] if row else None
 
     def file_states(self, project: str) -> dict[str, str]:
-        return dict(self.fetchall(
-            "SELECT file_path, content_hash FROM file_state WHERE project = ?",
-            (project,),
-        ))
+        return dict(
+            self.fetchall(
+                "SELECT file_path, content_hash FROM file_state WHERE project = ?",
+                (project,),
+            )
+        )
 
     def has_records_under(self, project: str, prefix: str) -> bool:
         """Whether any recorded file lies under ``prefix`` (a directory path).
@@ -335,12 +345,9 @@ class LexicalStore(LexicalGraphQueries):
         excluded directory can still matter (records exist there and must be
         reconciled away) or are pure churn from the server's own writes.
         """
-        escaped = (
-            prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        )
+        escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         row = self.fetchone(
-            "SELECT 1 FROM file_state WHERE project = ? "
-            "AND file_path LIKE ? ESCAPE '\\' LIMIT 1",
+            "SELECT 1 FROM file_state WHERE project = ? AND file_path LIKE ? ESCAPE '\\' LIMIT 1",
             (project, escaped + "%"),
         )
         return row is not None
@@ -350,8 +357,7 @@ class LexicalStore(LexicalGraphQueries):
         return [
             tuple(row)
             for row in self.fetchall(
-                "SELECT file_path, symbol_id, source FROM code_chunks "
-                "WHERE project = ?",
+                "SELECT file_path, symbol_id, source FROM code_chunks WHERE project = ?",
                 (project,),
             )
         ]
@@ -368,39 +374,40 @@ class LexicalStore(LexicalGraphQueries):
                 rows = []
 
                 for chunk in chunks:
-                    searchable = " ".join([
-                        chunk.symbol_name,
-                        chunk.qualified_name,
-                        chunk.file_path,
-                        chunk.source,
-                    ])
-                    rows.append((
-                        chunk.symbol_id,
-                        chunk.project,
-                        chunk.file_path,
-                        chunk.language,
-                        chunk.symbol_name,
-                        chunk.qualified_name,
-                        chunk.symbol_kind,
-                        chunk.start_line,
-                        chunk.end_line,
-                        normalize_identifiers(chunk.symbol_name),
-                        normalize_identifiers(chunk.qualified_name),
-                        chunk.source,
-                        normalize_identifiers(searchable),
-                    ))
+                    searchable = " ".join(
+                        [
+                            chunk.symbol_name,
+                            chunk.qualified_name,
+                            chunk.file_path,
+                            chunk.source,
+                        ]
+                    )
+                    rows.append(
+                        (
+                            chunk.symbol_id,
+                            chunk.project,
+                            chunk.file_path,
+                            chunk.language,
+                            chunk.symbol_name,
+                            chunk.qualified_name,
+                            chunk.symbol_kind,
+                            chunk.start_line,
+                            chunk.end_line,
+                            normalize_identifiers(chunk.symbol_name),
+                            normalize_identifiers(chunk.qualified_name),
+                            chunk.source,
+                            normalize_identifiers(searchable),
+                        )
+                    )
 
                 self._insert_chunks(rows)
 
     def delete_file(self, project: str, file_path: str):
         with self._lock:
             with self.connection:
-                self._delete_chunks(
-                    "project = ? AND file_path = ?", (project, file_path)
-                )
+                self._delete_chunks("project = ? AND file_path = ?", (project, file_path))
                 self.connection.execute(
-                    "DELETE FROM file_state "
-                    "WHERE project = ? AND file_path = ?",
+                    "DELETE FROM file_state WHERE project = ? AND file_path = ?",
                     (project, file_path),
                 )
                 # Edge and import records for the removed file.
@@ -416,7 +423,6 @@ class LexicalStore(LexicalGraphQueries):
                     "DELETE FROM edge_state WHERE project = ? AND file_path = ?",
                     (project, file_path),
                 )
-
 
     def delete_project(self, project: str):
         with self._lock:
@@ -438,7 +444,6 @@ class LexicalStore(LexicalGraphQueries):
                     "DELETE FROM edge_state WHERE project = ?",
                     (project,),
                 )
-
 
     def replace_file(
         self,
@@ -462,12 +467,14 @@ class LexicalStore(LexicalGraphQueries):
                 normalize_identifiers(chunk.qualified_name),
                 chunk.source,
                 normalize_identifiers(
-                    " ".join([
-                        chunk.symbol_name,
-                        chunk.qualified_name,
-                        chunk.file_path,
-                        chunk.source,
-                    ])
+                    " ".join(
+                        [
+                            chunk.symbol_name,
+                            chunk.qualified_name,
+                            chunk.file_path,
+                            chunk.source,
+                        ]
+                    )
                 ),
             )
             for chunk in chunks
@@ -475,14 +482,11 @@ class LexicalStore(LexicalGraphQueries):
 
         with self._lock:
             with self.connection:
-                self._delete_chunks(
-                    "project = ? AND file_path = ?", (project, file_path)
-                )
+                self._delete_chunks("project = ? AND file_path = ?", (project, file_path))
                 self._insert_chunks(rows)
 
                 if content_hash is not None:
                     self._set_states(project, {file_path: content_hash})
-
 
     def search(self, query, project=None, limit=10, kinds=None):
         normalized_query = normalize_identifiers(query)
@@ -490,10 +494,7 @@ class LexicalStore(LexicalGraphQueries):
 
         exact_query = normalized_query
 
-        terms = [
-            term for term in all_terms
-            if term not in STOPWORDS
-        ]
+        terms = [term for term in all_terms if term not in STOPWORDS]
 
         if not terms:
             terms = all_terms
@@ -502,9 +503,7 @@ class LexicalStore(LexicalGraphQueries):
             return []
 
         # Search broadly, then rank by how many terms match.
-        match_expression = " OR ".join(
-            f'"{term}"' for term in terms
-        )
+        match_expression = " OR ".join(f'"{term}"' for term in terms)
         match_expression = f"normalized_text : ({match_expression})"
 
         def hit_expression(column):
@@ -563,19 +562,19 @@ class LexicalStore(LexicalGraphQueries):
             LIMIT ?
         """
 
-        parameters.extend([
-            exact_query,
-            exact_query,
-            *terms,
-            *terms,
-            *terms,
-            limit,
-        ])
+        parameters.extend(
+            [
+                exact_query,
+                exact_query,
+                *terms,
+                *terms,
+                *terms,
+                limit,
+            ]
+        )
 
         with self._lock:
-            rows = self.connection.execute(
-                sql, parameters
-            ).fetchall()
+            rows = self.connection.execute(sql, parameters).fetchall()
 
         return [dict(row) for row in rows]
 

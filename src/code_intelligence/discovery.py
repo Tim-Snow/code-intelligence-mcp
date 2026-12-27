@@ -14,7 +14,6 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-
 # Source-code languages indexed as AST chunks.
 LANGUAGES = {
     ".ts": "typescript",
@@ -76,17 +75,14 @@ def validate_excluded_dirs(raw) -> frozenset[str]:
     """Validate a project's optional ``excluded_dirs`` configuration."""
     if raw is None:
         return frozenset()
-    if not isinstance(raw, (list, tuple)) or not all(
-        isinstance(entry, str) for entry in raw
-    ):
+    if not isinstance(raw, (list, tuple)) or not all(isinstance(entry, str) for entry in raw):
         raise ValueError("'excluded_dirs' must be a list of directory names")
     names = set()
     for entry in raw:
         name = entry.strip()
         if not name or name in {".", ".."} or "/" in name or "\\" in name:
             raise ValueError(
-                f"Invalid 'excluded_dirs' entry: {entry!r} "
-                "(expected a plain directory name)"
+                f"Invalid 'excluded_dirs' entry: {entry!r} (expected a plain directory name)"
             )
         names.add(name)
     return frozenset(names)
@@ -167,9 +163,7 @@ def _git_ignore_filter(project_root: Path) -> _GitIgnoreFilter | None:
     if listed is None or listed[0] != 0:
         return None
     paths = frozenset(
-        entry.decode("utf-8", errors="replace")
-        for entry in listed[1].split(b"\0")
-        if entry
+        entry.decode("utf-8", errors="replace") for entry in listed[1].split(b"\0") if entry
     )
     return _GitIgnoreFilter(toplevel_path, paths)
 

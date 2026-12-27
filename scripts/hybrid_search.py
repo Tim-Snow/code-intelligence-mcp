@@ -1,4 +1,3 @@
-
 import argparse
 from pathlib import Path
 
@@ -6,12 +5,12 @@ from _common import project_name
 
 from code_intelligence.constants import DEFAULT_QDRANT_URL
 from code_intelligence.embedding import OllamaEmbedder
+from code_intelligence.retrieval.hybrid import HybridRetriever
 from code_intelligence.storage.lexical import LexicalStore
 from code_intelligence.storage.qdrant import (
     CodeVectorStore,
     collection_name_for,
 )
-from code_intelligence.retrieval.hybrid import HybridRetriever
 
 
 def main():
@@ -74,7 +73,7 @@ def main():
                 project=project,
                 limit=10,
             )
-            
+
             lexical_results = lexical_store.search(
                 query=query,
                 project=project,

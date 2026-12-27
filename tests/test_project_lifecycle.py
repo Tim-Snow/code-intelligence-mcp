@@ -70,9 +70,7 @@ def test_removed_project_closes_runtime_and_deletes_collection(monkeypatch):
     )
     watcher = FakeWatcher()
 
-    asyncio.run(registry.reconcile_project_config(
-        state, watcher, {}, 3, "http://qdrant", 10
-    ))
+    asyncio.run(registry.reconcile_project_config(state, watcher, {}, 3, "http://qdrant", 10))
 
     assert "old-name" not in state.projects
     assert runtime.lexical_store.closed
@@ -91,14 +89,16 @@ def test_disabling_project_unloads_runtime_but_preserves_collection(monkeypatch)
     state = make_state({"project": runtime}, {"project": config})
     watcher = FakeWatcher()
 
-    asyncio.run(registry.reconcile_project_config(
-        state,
-        watcher,
-        {"project": {**config, "enabled": False}},
-        3,
-        "http://qdrant",
-        10,
-    ))
+    asyncio.run(
+        registry.reconcile_project_config(
+            state,
+            watcher,
+            {"project": {**config, "enabled": False}},
+            3,
+            "http://qdrant",
+            10,
+        )
+    )
 
     assert "project" not in state.projects
     assert runtime.lexical_store.closed
@@ -127,9 +127,11 @@ def test_index_path_change_recreates_project_runtime_and_collection(
         lambda *_args, **_kwargs: new_runtime,
     )
 
-    asyncio.run(registry.reconcile_project_config(
-        state, watcher, {"project": new_config}, 3, "http://qdrant", 10
-    ))
+    asyncio.run(
+        registry.reconcile_project_config(
+            state, watcher, {"project": new_config}, 3, "http://qdrant", 10
+        )
+    )
 
     assert old_runtime.lexical_store.closed
     assert old_runtime.vector_store.closed
@@ -165,14 +167,16 @@ def test_renamed_project_reuses_index_path_after_resetting_generated_files(
         lambda *_args, **_kwargs: new_runtime,
     )
 
-    asyncio.run(registry.reconcile_project_config(
-        state,
-        watcher,
-        {"new-name": {"path": "/repo", "index_path": str(index_path)}},
-        3,
-        "http://qdrant",
-        10,
-    ))
+    asyncio.run(
+        registry.reconcile_project_config(
+            state,
+            watcher,
+            {"new-name": {"path": "/repo", "index_path": str(index_path)}},
+            3,
+            "http://qdrant",
+            10,
+        )
+    )
 
     assert old_runtime.lexical_store.closed
     assert old_runtime.vector_store.closed
@@ -190,10 +194,12 @@ def test_resolve_index_path_defaults_per_project(monkeypatch, tmp_path):
     monkeypatch.setattr(constants, "BASE_DIR", tmp_path)
 
     # Unset index_path: the per-project default directory is used.
-    assert constants.resolve_index_path("proj", {"path": "/repo"}) == (
-        tmp_path / "data" / "indexes" / "proj"
-    ).resolve()
+    assert (
+        constants.resolve_index_path("proj", {"path": "/repo"})
+        == (tmp_path / "data" / "indexes" / "proj").resolve()
+    )
     # Configured index_path wins over the default.
-    assert constants.resolve_index_path(
-        "proj", {"index_path": str(tmp_path / "custom")}
-    ) == (tmp_path / "custom").resolve()
+    assert (
+        constants.resolve_index_path("proj", {"index_path": str(tmp_path / "custom")})
+        == (tmp_path / "custom").resolve()
+    )

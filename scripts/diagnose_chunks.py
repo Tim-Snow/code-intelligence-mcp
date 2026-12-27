@@ -1,4 +1,3 @@
-
 from collections import Counter
 
 from _common import root_parser
@@ -10,11 +9,7 @@ from code_intelligence.discovery import DOC_LANGUAGE_SET, discover_files
 def main():
     parser = root_parser("Diagnose chunk parent context and anonymous chunks.")
     args = parser.parse_args()
-    files = [
-        f
-        for f in discover_files(args.root)
-        if f.language not in DOC_LANGUAGE_SET
-    ]
+    files = [f for f in discover_files(args.root) if f.language not in DOC_LANGUAGE_SET]
     chunks = []
 
     for file in files:
@@ -46,11 +41,7 @@ def main():
     anonymous = [c for c in chunks if c.symbol_name == "<anonymous>"]
 
     for chunk in anonymous:
-        print(
-            f"{chunk.language:<12} "
-            f"{chunk.file_path}:"
-            f"{chunk.start_line}-{chunk.end_line}"
-        )
+        print(f"{chunk.language:<12} {chunk.file_path}:{chunk.start_line}-{chunk.end_line}")
 
     print("\nSUMMARY")
     print("=" * 60)
@@ -60,14 +51,8 @@ def main():
 
         print(f"\n{language}:")
         print(f"  Total: {len(selected)}")
-        print(
-            f"  With parent context: "
-            f"{sum(bool(c.parent_context) for c in selected)}"
-        )
-        print(
-            f"  Anonymous: "
-            f"{sum(c.symbol_name == '<anonymous>' for c in selected)}"
-        )
+        print(f"  With parent context: {sum(bool(c.parent_context) for c in selected)}")
+        print(f"  Anonymous: {sum(c.symbol_name == '<anonymous>' for c in selected)}")
         print(
             "  Kinds:",
             dict(Counter(c.symbol_kind for c in selected)),

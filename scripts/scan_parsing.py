@@ -46,11 +46,7 @@ def main():
     print("\nLargest parsed files:")
 
     for result in sorted(results, key=lambda r: r.bytes, reverse=True)[:10]:
-        print(
-            f"  {result.path:<55} "
-            f"{result.lines:>5} lines  "
-            f"{result.node_count:>7} nodes"
-        )
+        print(f"  {result.path:<55} {result.lines:>5} lines  {result.node_count:>7} nodes")
 
     if failures:
         print("\nFailures:")

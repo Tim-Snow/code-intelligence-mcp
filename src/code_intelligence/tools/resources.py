@@ -9,6 +9,7 @@ Content is assembled from the indexed documentation chunks in the lexical
 store (kinds: readme, adr, guide, note, api-spec), the same source the
 ``list_docs``/``get_readme`` tools read.
 """
+
 from __future__ import annotations
 
 from mcp.server.mcpserver import Context
@@ -120,26 +121,26 @@ def _overview_markdown(runtime, state: AppContext) -> str:
     ),
     mime_type="application/json",
 )
-def projects_resource(
-    ctx: Context[AppContext], project: str | None = None
-) -> str:
+def projects_resource(ctx: Context[AppContext], project: str | None = None) -> str:
     state = ctx.request_context.lifespan_context
 
     with state.lock:
         names = sorted(state.projects)
 
-    return json_result({
-        "projects": names,
-        "templates": {
-            "ci://docs/{project}": "Markdown documentation index (files per kind, ADR statuses).",
-            "ci://docs/{project}/{path}": "Full content of one indexed documentation file.",
-        },
-        "hint": (
-            "Read ci://docs/<project> for a project's documentation index, then "
-            "ci://docs/<project>/<file_path> for a file's full content. Use "
-            "search_docs/search_adrs for content-level lookup."
-        ),
-    })
+    return json_result(
+        {
+            "projects": names,
+            "templates": {
+                "ci://docs/{project}": "Markdown documentation index (files per kind, ADR statuses).",
+                "ci://docs/{project}/{path}": "Full content of one indexed documentation file.",
+            },
+            "hint": (
+                "Read ci://docs/<project> for a project's documentation index, then "
+                "ci://docs/<project>/<file_path> for a file's full content. Use "
+                "search_docs/search_adrs for content-level lookup."
+            ),
+        }
+    )
 
 
 @mcp.resource(

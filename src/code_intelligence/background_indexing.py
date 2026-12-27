@@ -18,7 +18,6 @@ from dataclasses import dataclass, field
 from code_intelligence.locking import project_lock
 from code_intelligence.reconcile import IndexingStopped, reconcile_project
 
-
 logger = logging.getLogger("code-intelligence.indexer")
 
 

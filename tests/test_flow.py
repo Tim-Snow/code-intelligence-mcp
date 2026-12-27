@@ -160,9 +160,7 @@ def test_call_argument_binding():
     flows, truncated = function_flows("python", PYTHON_CALL)
     assert truncated is False
     value_call = next(
-        flow
-        for flow in flows
-        if flow["src"] == "value" and flow["dst_kind"] == "call-argument"
+        flow for flow in flows if flow["src"] == "value" and flow["dst_kind"] == "call-argument"
     )
     assert value_call["argument_position"] == 0
     assert value_call["keyword"] is None
@@ -195,9 +193,7 @@ def test_keyword_label_is_not_a_value_occurrence():
     flows, truncated = function_flows("python", source, "scale")
     assert truncated is False
     call_rows = [
-        flow
-        for flow in flows
-        if flow["src"] == "scale" and flow["dst_kind"] == "call-argument"
+        flow for flow in flows if flow["src"] == "scale" and flow["dst_kind"] == "call-argument"
     ]
     assert len(call_rows) == 1
     assert call_rows[0]["keyword"] == "extra"
@@ -221,9 +217,7 @@ def test_composite_argument_reports_operator():
     source = "def run(a, b):\n    return process(a + b, extra=a)\n"
     flows, truncated = function_flows("python", source, "a")
     assert truncated is False
-    composite = next(
-        flow for flow in flows if flow["keyword"] is None
-    )
+    composite = next(flow for flow in flows if flow["keyword"] is None)
     assert composite["composite_operator"] == "+"
     direct = next(flow for flow in flows if flow["keyword"] == "extra")
     assert direct["composite_operator"] is None
@@ -241,10 +235,7 @@ def test_composite_labeled_argument_maps_by_keyword():
 def test_nested_scope_shadow_is_skipped():
     # The nested function's own parameter ``total`` shadows the outer local.
     source = (
-        "def outer(total):\n"
-        "    def inner(total):\n"
-        "        return total\n"
-        "    return inner(total)\n"
+        "def outer(total):\n    def inner(total):\n        return total\n    return inner(total)\n"
     )
     flows, truncated = function_flows("python", source, "total")
     assert truncated is False
@@ -273,28 +264,18 @@ def test_nested_scope_closure_read_is_captured():
 
 
 def test_alias_chain_is_followed_for_traced_variable():
-    source = (
-        "def run(a):\n"
-        "    b = a\n"
-        "    c = b\n"
-        "    return c + 1\n"
-    )
+    source = "def run(a):\n    b = a\n    c = b\n    return c + 1\n"
     flows, truncated = function_flows("python", source, "a")
     assert truncated is False
-    assert {(flow["src"], flow["src_kind"], flow["dst_kind"], flow["alias"])
-            for flow in flows} == {
-        ("a", "param", "use", None),    # the ``b = a`` copy line
-        ("a", "alias", "use", "b"),     # ``c = b`` reads the copy
+    assert {(flow["src"], flow["src_kind"], flow["dst_kind"], flow["alias"]) for flow in flows} == {
+        ("a", "param", "use", None),  # the ``b = a`` copy line
+        ("a", "alias", "use", "b"),  # ``c = b`` reads the copy
         ("a", "alias", "return", "c"),  # the return reads the second copy
     }
 
 
 def test_alias_following_does_not_change_full_listing():
-    source = (
-        "def run(a):\n"
-        "    b = a\n"
-        "    return b\n"
-    )
+    source = "def run(a):\n    b = a\n    return b\n"
     flows, truncated = function_flows("python", source)
     assert truncated is False
     assert {(flow["src"], flow["dst_kind"], flow["alias"]) for flow in flows} == {
@@ -307,8 +288,9 @@ def test_dynamic_scope_variable_is_traced_when_requested():
     source = "def run():\n    return SETTINGS + 1\n"
     flows, truncated = function_flows("python", source, "SETTINGS")
     assert truncated is False
-    assert [(flow["src"], flow["src_kind"], flow["dst_kind"])
-            for flow in flows] == [("SETTINGS", "dynamic", "return")]
+    assert [(flow["src"], flow["src_kind"], flow["dst_kind"]) for flow in flows] == [
+        ("SETTINGS", "dynamic", "return")
+    ]
     # Without a variable filter, undefined names are still ignored.
     flows, _ = function_flows("python", source)
     assert flows == []

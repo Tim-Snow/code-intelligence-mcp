@@ -1,4 +1,3 @@
-
 import hashlib
 import logging
 from contextlib import nullcontext
@@ -45,9 +44,7 @@ def index_file(
         text = source.decode("utf-8", errors="replace")
         issues = lint_adr_document(relative_path, language, text)
         if issues:
-            logger.warning(
-                "adr_lint file=%s issues=%s", relative_path, "; ".join(issues)
-            )
+            logger.warning("adr_lint file=%s issues=%s", relative_path, "; ".join(issues))
     else:
         chunks = extract_chunks(
             path=file_path,
@@ -77,9 +74,7 @@ def index_file(
         lexical_store.mark_pending(project, relative_path)
         vector_store.replace_file(project, relative_path, embedded)
         lexical_store.replace_file_edges(project, relative_path, edges, imports)
-        lexical_store.replace_file(
-            project, relative_path, chunks, content_hash=content_hash
-        )
+        lexical_store.replace_file(project, relative_path, chunks, content_hash=content_hash)
 
     return len(chunks)
 

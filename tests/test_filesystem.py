@@ -26,9 +26,7 @@ def project(tmp_path):
     (root / "node_modules" / "pkg").mkdir(parents=True)
 
     (root / "README.md").write_text("# Readme\nline two\nline three\n")
-    (root / "src" / "app.py").write_text(
-        "\n".join(f"line {i}" for i in range(1, 11)) + "\n"
-    )
+    (root / "src" / "app.py").write_text("\n".join(f"line {i}" for i in range(1, 11)) + "\n")
     (root / "src" / "lib" / "util.py").write_text(
         "def helper():\n    return 1\n\ndef helper_two():\n    return 2\n"
     )
@@ -207,9 +205,7 @@ def test_read_files_empty_rejected(project):
 
 
 def test_read_files_propagates_flags(project):
-    result = fstools.read_files(
-        project, [{"path": "README.md", "start_line": 1, "end_line": 2}]
-    )
+    result = fstools.read_files(project, [{"path": "README.md", "start_line": 1, "end_line": 2}])
     assert result["files"][0]["content"] == "# Readme\nline two"
     assert result["files"][0]["truncated"] is False
     assert result["files"][0]["more_after"] is True
@@ -218,7 +214,7 @@ def test_read_files_propagates_flags(project):
 
 
 def test_read_files_too_many_entries_rejected(project):
-    batch = [{"path": f"src/app.py"} for _ in range(fstools.MAX_BATCH_FILES + 1)]
+    batch = [{"path": "src/app.py"} for _ in range(fstools.MAX_BATCH_FILES + 1)]
     with pytest.raises(FilesystemError, match=f"maximum of {fstools.MAX_BATCH_FILES}"):
         fstools.read_files(project, batch)
 
@@ -243,9 +239,7 @@ def test_read_files_byte_budget_trims_and_skips(project, monkeypatch):
 
 def test_read_files_total_content_within_budget(project, monkeypatch):
     monkeypatch.setattr(fstools, "MAX_BATCH_BYTES", 500)
-    result = fstools.read_files(
-        project, [{"path": "README.md"}, {"path": "src/lib/util.py"}]
-    )
+    result = fstools.read_files(project, [{"path": "README.md"}, {"path": "src/lib/util.py"}])
     total = sum(
         len(entry["content"].encode("utf-8")) for entry in result["files"] if "content" in entry
     )
@@ -412,8 +406,12 @@ def test_search_text_context_clamped_at_file_edges(project):
     # writes without a trailing newline), so no after-context exists, and
     # before-context is the 5 requested preceding lines.
     result = fstools.search_text(
-        project, r"\bline 10\b", regex=True, path="src/app.py",
-        context_before=5, context_after=5,
+        project,
+        r"\bline 10\b",
+        regex=True,
+        path="src/app.py",
+        context_before=5,
+        context_after=5,
     )
     match = result["results"][0]
     assert match["context_before"] == ["line 5", "line 6", "line 7", "line 8", "line 9"]
@@ -497,5 +495,3 @@ def test_project_roots(tmp_path):
     assert by_name["b-proj"]["index_path"] == str(
         fstools.resolve_index_path("b-proj", {"path": str(tmp_path / "b")})
     )
-
-

@@ -48,9 +48,7 @@ def callers(
     symbol when known. Results are bounded by ``limit`` and ordered by
     source file and line.
     """
-    return store.edges_for_name(
-        project, symbol_name, edge_type="call", limit=limit
-    )
+    return store.edges_for_name(project, symbol_name, edge_type="call", limit=limit)
 
 
 def references_in(
@@ -64,9 +62,7 @@ def references_in(
     Each row: ``{"edge_type": "reference", "src_file", "src_line",
     "src_symbol", "detail"}``.
     """
-    return store.edges_for_name(
-        project, symbol_name, edge_type="reference", limit=limit
-    )
+    return store.edges_for_name(project, symbol_name, edge_type="reference", limit=limit)
 
 
 def importers(
@@ -97,9 +93,7 @@ def callees(
 
     Each row: ``{"edge_type": "call", "dst_name", "src_line"}``.
     """
-    return store.outgoing_edges(
-        project, file_path, edge_type="call", limit=limit
-    )
+    return store.outgoing_edges(project, file_path, edge_type="call", limit=limit)
 
 
 def references_out(
@@ -112,9 +106,7 @@ def references_out(
 
     Each row: ``{"edge_type": "reference", "dst_name", "src_line"}``.
     """
-    return store.outgoing_edges(
-        project, file_path, edge_type="reference", limit=limit
-    )
+    return store.outgoing_edges(project, file_path, edge_type="reference", limit=limit)
 
 
 def importees(
@@ -199,9 +191,7 @@ def trace_symbol(
             if len(rows) >= limit:
                 truncated = True
             for row in rows:
-                caller_name = _enclosing_symbol(
-                    definitions_for(row["src_file"]), row["src_line"]
-                )
+                caller_name = _enclosing_symbol(definitions_for(row["src_file"]), row["src_line"])
                 # Collapse every call site of one caller into a single entry
                 # so repeated calls (e.g. several assertions in one test) do
                 # not flood the trace.
@@ -270,9 +260,7 @@ def explain_module(
         "imports": imports,
         "importers": importers,
         "callees": callees,
-        "truncated": (
-            len(imports) >= limit or len(importers) >= limit or len(callees) >= limit
-        ),
+        "truncated": (len(imports) >= limit or len(importers) >= limit or len(callees) >= limit),
     }
 
 
@@ -354,8 +342,7 @@ def impact(
                 truncated = True
                 break
             rows = store.fetchall(
-                "SELECT DISTINCT file_path FROM code_chunks "
-                "WHERE project = ? AND symbol_name = ?",
+                "SELECT DISTINCT file_path FROM code_chunks WHERE project = ? AND symbol_name = ?",
                 (project, name),
             )
             nodes.append(
@@ -409,8 +396,7 @@ def entry_points(store: LexicalStore, project: str, limit: int = 50) -> dict:
     out_files = {
         row[0]
         for row in store.fetchall(
-            "SELECT DISTINCT src_file FROM symbol_edges "
-            "WHERE project = ? AND edge_type = 'call'",
+            "SELECT DISTINCT src_file FROM symbol_edges WHERE project = ? AND edge_type = 'call'",
             (project,),
         )
     }
@@ -467,9 +453,7 @@ def hotspots(store: LexicalStore, project: str, limit: int = 20) -> dict:
 
     limit = max(1, min(limit, 1000))
     has_definitions = bool(
-        store.fetchall(
-            "SELECT 1 FROM code_chunks WHERE project = ? LIMIT 1", (project,)
-        )
+        store.fetchall("SELECT 1 FROM code_chunks WHERE project = ? LIMIT 1", (project,))
     )
     if has_definitions:
         symbols = store.symbol_fan_in(project, limit=limit)
@@ -611,8 +595,7 @@ def call_cycles(store: LexicalStore, project: str, limit: int = 20) -> dict:
     cycles = [
         sorted(component)
         for component in _strongly_connected_components(nodes, adj)
-        if len(component) > 1
-        or (len(component) == 1 and component[0] in adj.get(component[0], ()))
+        if len(component) > 1 or (len(component) == 1 and component[0] in adj.get(component[0], ()))
     ]
 
     # One-element cycles are the common case for same-named library-method
@@ -625,9 +608,7 @@ def call_cycles(store: LexicalStore, project: str, limit: int = 20) -> dict:
         for cycle in cycles:
             if len(cycle) == 1:
                 receivers = store.self_call_receivers(project, cycle[0])
-                if receivers and all(
-                    r is not None and r not in self_receivers for r in receivers
-                ):
+                if receivers and all(r is not None and r not in self_receivers for r in receivers):
                     continue
             kept.append(cycle)
         cycles = kept
@@ -743,16 +724,12 @@ def graph_summary(
 
     node_rows = store.fetchall(
         "SELECT DISTINCT symbol_name, file_path, symbol_kind FROM code_chunks "
-        "WHERE project = ? AND symbol_name IN ({})".format(
-            ", ".join("?" for _ in nodes)
-        ),
+        "WHERE project = ? AND symbol_name IN ({})".format(", ".join("?" for _ in nodes)),
         (project, *sorted(nodes)),
     )
     definitions: dict[str, dict] = {}
     for name, file_path, kind in node_rows:
-        entry = definitions.setdefault(
-            name, {"name": name, "files": set(), "kind": kind}
-        )
+        entry = definitions.setdefault(name, {"name": name, "files": set(), "kind": kind})
         entry["files"].add(file_path)
         if not entry["kind"]:
             entry["kind"] = kind
@@ -781,7 +758,5 @@ def graph_summary(
         "truncated": truncated,
         "edges_truncated": edges_truncated,
         "nodes": node_list,
-        "edges": sorted(
-            edges.values(), key=lambda e: (e["src"], e["dst"], e["edge_type"])
-        ),
+        "edges": sorted(edges.values(), key=lambda e: (e["src"], e["dst"], e["edge_type"])),
     }

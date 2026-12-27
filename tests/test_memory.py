@@ -12,18 +12,14 @@ from types import SimpleNamespace
 import pytest
 
 from code_intelligence.storage.memory import (
-    MEMORY_KINDS,
     MemoryError,
     MemoryStore,
 )
-
-from code_intelligence.tools.memory import (
-    memory_add as server_memory_add,
-    memory_list as server_memory_list,
-    memory_remove as server_memory_remove,
-    memory_search as server_memory_search,
-    memory_update as server_memory_update,
-)
+from code_intelligence.tools.memory import memory_add as server_memory_add
+from code_intelligence.tools.memory import memory_list as server_memory_list
+from code_intelligence.tools.memory import memory_remove as server_memory_remove
+from code_intelligence.tools.memory import memory_search as server_memory_search
+from code_intelligence.tools.memory import memory_update as server_memory_update
 
 
 @pytest.fixture
@@ -31,6 +27,8 @@ def store(tmp_path):
     scratch = MemoryStore(tmp_path / "indexes" / "proj" / "memory.db")
     yield scratch
     scratch.close()
+
+
 # ─── MemoryStore ─────────────────────────────────────────────────────────────
 
 
@@ -147,6 +145,8 @@ def test_update_rejects_oversized_content(tmp_path):
             scratch.update(note["id"], "x" * 21)
     finally:
         scratch.close()
+
+
 # ─── Handlers ────────────────────────────────────────────────────────────────
 
 
@@ -237,13 +237,11 @@ def test_handler_update_keeps_id_and_reports_error(tmp_path):
     first = store.add("fact", "wrong port")
     store.add("note", "unrelated")
 
-    payload = _call(server_memory_update, state, note_id=first["id"],
-                    content=" port 8080 ")
+    payload = _call(server_memory_update, state, note_id=first["id"], content=" port 8080 ")
     assert payload["note"]["id"] == first["id"]
     assert payload["note"]["content"] == "port 8080"
 
-    payload = _call(server_memory_update, state, note_id=first["id"],
-                    content="x", project="nope")
+    payload = _call(server_memory_update, state, note_id=first["id"], content="x", project="nope")
     assert "Unknown project" in payload["error"]
 
     payload = _call(server_memory_update, state, note_id=42, content="x")

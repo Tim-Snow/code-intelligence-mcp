@@ -33,7 +33,6 @@ from code_intelligence.storage.lexical import LexicalStore
 from code_intelligence.storage.metadata import load_index_metadata
 from code_intelligence.storage.qdrant import CodeVectorStore, collection_name_for
 
-
 BASE_DIR = Path(__file__).resolve().parents[2]
 # Git-ignored: question sets and results describe private repositories.
 LOCAL_DIR = BASE_DIR / "evaluation" / "local"
@@ -47,8 +46,7 @@ def first_relevant_rank(results: list[dict], expected: list[dict]) -> int | None
     for rank, result in enumerate(results, start=1):
         for answer in expected:
             if result.get("file_path") == answer["file"] and (
-                "symbol" not in answer
-                or result.get("symbol_name") == answer["symbol"]
+                "symbol" not in answer or result.get("symbol_name") == answer["symbol"]
             ):
                 return rank
     return None
@@ -57,8 +55,7 @@ def first_relevant_rank(results: list[dict], expected: list[dict]) -> int | None
 def summarize(ranks: list[int | None]) -> dict[str, float]:
     total = len(ranks)
     summary = {
-        f"recall@{k}": sum(1 for rank in ranks if rank and rank <= k) / total
-        for k in CUTOFFS
+        f"recall@{k}": sum(1 for rank in ranks if rank and rank <= k) / total for k in CUTOFFS
     }
     summary[f"mrr@{max(CUTOFFS)}"] = sum(1 / rank for rank in ranks if rank) / total
     return summary
@@ -72,10 +69,7 @@ def evaluate(cases: list[dict], search) -> dict:
     return {
         "cases": len(cases),
         **summarize(ranks),
-        "ranks": [
-            {"query": case["query"], "rank": rank}
-            for case, rank in zip(cases, ranks)
-        ],
+        "ranks": [{"query": case["query"], "rank": rank} for case, rank in zip(cases, ranks)],
     }
 
 
@@ -90,9 +84,7 @@ def load_cases(path: Path) -> list[dict]:
             and case.get("expected")
             and all("file" in answer for answer in case["expected"])
         ):
-            raise SystemExit(
-                f"{path}: case {number} needs a query and expected files"
-            )
+            raise SystemExit(f"{path}: case {number} needs a query and expected files")
     return cases
 
 
@@ -103,8 +95,7 @@ def symbol_hashes(store: LexicalStore, project: str) -> dict[tuple[str, str], st
     """
     sources: dict[tuple[str, str], list[str]] = {}
     for path, symbol, source in store.fetchall(
-        "SELECT file_path, symbol_name, source FROM code_chunks "
-        "WHERE project = ?",
+        "SELECT file_path, symbol_name, source FROM code_chunks WHERE project = ?",
         (project,),
     ):
         sources.setdefault((path, symbol), []).append(" ".join(source.split()))
@@ -128,9 +119,7 @@ def stale_reason(case: dict, hashes: dict[tuple[str, str], str]) -> str | None:
         for answer in case["expected"]
     ]
     if not any(found):
-        names = ", ".join(
-            f"{a['file']} {a.get('symbol', '')}".strip() for a in case["expected"]
-        )
+        names = ", ".join(f"{a['file']} {a.get('symbol', '')}".strip() for a in case["expected"])
         return f"not indexed: {names}"
 
     if "source_hash" in case:
@@ -150,27 +139,16 @@ def name_cases(store: LexicalStore, project: str, count: int = NAME_CASES) -> li
         (project,),
     ):
         files.setdefault(name, set()).add(path)
-    unique = sorted(
-        (name, next(iter(paths)))
-        for name, paths in files.items()
-        if len(paths) == 1
-    )
+    unique = sorted((name, next(iter(paths))) for name, paths in files.items() if len(paths) == 1)
     sample = random.Random(0).sample(unique, min(count, len(unique)))
-    return [
-        {"query": name, "expected": [{"file": path, "symbol": name}]}
-        for name, path in sample
-    ]
+    return [{"query": name, "expected": [{"file": path, "symbol": name}]} for name, path in sample]
 
 
-def compare_weights(
-    question_cases: list[dict], by_name: list[dict], candidates
-) -> list[dict]:
+def compare_weights(question_cases: list[dict], by_name: list[dict], candidates) -> list[dict]:
     """Score every weight on the same candidates, embedding each query once."""
     sets = {"questions": question_cases, "names": by_name}
     fetched = {
-        case["query"]: candidates(case["query"])
-        for cases in sets.values()
-        for case in cases
+        case["query"]: candidates(case["query"]) for cases in sets.values() for case in cases
     }
     rows = []
     for value in WEIGHTS:
@@ -254,9 +232,7 @@ def main():
         action="store_true",
         help="Only verify that expected answers are indexed (no services needed)",
     )
-    parser.add_argument(
-        "--root", type=Path, help="Source tree (lexical mode, no configured index)"
-    )
+    parser.add_argument("--root", type=Path, help="Source tree (lexical mode, no configured index)")
     parser.add_argument(
         "--mode",
         choices=("lexical", "semantic", "hybrid", "all"),
@@ -287,22 +263,20 @@ def main():
         if args.mode != "lexical" or args.check:
             parser.error("--root only supports --mode lexical")
         with tempfile.TemporaryDirectory() as directory:
-            store = build_lexical_index(
-                "evaluation", args.root, Path(directory) / "lexical.db"
-            )
+            store = build_lexical_index("evaluation", args.root, Path(directory) / "lexical.db")
             try:
-                report = {"lexical": evaluate(
-                    cases,
-                    lambda query: store.search(query, "evaluation", limit=40),
-                )}
+                report = {
+                    "lexical": evaluate(
+                        cases,
+                        lambda query: store.search(query, "evaluation", limit=40),
+                    )
+                }
             finally:
                 store.close()
     else:
         if not args.project:
             parser.error("Specify --project, or --root with --mode lexical")
-        report = _evaluate_project(
-            cases, args.project, args.mode, args.check, args.compare_weights
-        )
+        report = _evaluate_project(cases, args.project, args.mode, args.check, args.compare_weights)
 
     _finish(report, args.output)
 
@@ -317,9 +291,7 @@ def _run_local(mode: str, check: bool, compare: bool = False):
         project = path.stem
         print(f"\n=== {project} ===")
         try:
-            report = _evaluate_project(
-                load_cases(path), project, mode, check, compare
-            )
+            report = _evaluate_project(load_cases(path), project, mode, check, compare)
         except SystemExit as error:
             print(error)
             failed.append(project)
@@ -356,12 +328,10 @@ def _evaluate_project(
     check: bool = False,
     compare: bool = False,
 ) -> dict:
-    projects = yaml.safe_load(
-        (BASE_DIR / "config" / "projects.yaml").read_text(encoding="utf-8")
-    )["projects"]
-    indexing = yaml.safe_load(
-        (BASE_DIR / "config" / "indexing.yaml").read_text(encoding="utf-8")
-    )
+    projects = yaml.safe_load((BASE_DIR / "config" / "projects.yaml").read_text(encoding="utf-8"))[
+        "projects"
+    ]
+    indexing = yaml.safe_load((BASE_DIR / "config" / "indexing.yaml").read_text(encoding="utf-8"))
     if project not in projects:
         raise SystemExit(f"Unknown project: {project}")
 
@@ -405,9 +375,7 @@ def _evaluate_project(
             raise SystemExit("No usable cases left")
         cases = usable
         # Runs are only comparable when they scored the same questions.
-        question_set = hashlib.sha256(
-            json.dumps(cases, sort_keys=True).encode()
-        ).hexdigest()[:12]
+        question_set = hashlib.sha256(json.dumps(cases, sort_keys=True).encode()).hexdigest()[:12]
 
         vector = CodeVectorStore(
             url=qdrant.get("url", DEFAULT_QDRANT_URL),
@@ -418,21 +386,16 @@ def _evaluate_project(
         chunks = lexical.count(project)
         if mode != "lexical" and vector.count() != chunks:
             raise SystemExit(
-                "Qdrant and SQLite chunk counts differ; run "
-                f"index_project {project} first"
+                f"Qdrant and SQLite chunk counts differ; run index_project {project} first"
             )
         embedder = OllamaEmbedder(
             **{
                 key: settings[key]
-                for key in (
-                    "base_url", "model", "dimensions", "batch_size", "timeout"
-                )
+                for key in ("base_url", "model", "dimensions", "batch_size", "timeout")
             }
         )
         retriever = HybridRetriever(embedder, vector, lexical)
-        lexical_weight = float(
-            (indexing.get("retrieval") or {}).get("lexical_weight", 1.0)
-        )
+        lexical_weight = float((indexing.get("retrieval") or {}).get("lexical_weight", 1.0))
         searches = {
             "lexical": lambda q: lexical.search(q, project, limit=40),
             "semantic": lambda q: vector.search(
@@ -440,7 +403,10 @@ def _evaluate_project(
             ),
             # Same candidate depth as the search_code tool.
             "hybrid": lambda q: retriever.search(
-                q, project, limit=max(CUTOFFS), candidate_limit=40,
+                q,
+                project,
+                limit=max(CUTOFFS),
+                candidate_limit=40,
                 lexical_weight=lexical_weight,
             ),
         }

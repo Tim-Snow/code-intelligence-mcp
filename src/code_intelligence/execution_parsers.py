@@ -14,7 +14,6 @@ import xml.etree.ElementTree as ET
 MAX_FAILURE_DETAILS_CHARS = 2000
 
 
-
 def _failure(
     test: str,
     *,
@@ -37,9 +36,7 @@ def _failure(
 def parse_junit(xml_text: str) -> tuple[dict, list[dict]]:
     """Parse pytest JUnit XML into (summary, failures)."""
     root = ET.fromstring(xml_text)
-    suite = root if root.tag == "testsuite" else next(
-        (el for el in root.iter("testsuite")), None
-    )
+    suite = root if root.tag == "testsuite" else next((el for el in root.iter("testsuite")), None)
 
     def _count(name: str) -> int | None:
         if suite is None:
@@ -56,9 +53,7 @@ def parse_junit(xml_text: str) -> tuple[dict, list[dict]]:
         "errors": _count("errors"),
         "skipped": _count("skipped"),
     }
-    if all(
-        isinstance(summary[k], int) for k in ("total", "failed", "errors", "skipped")
-    ):
+    if all(isinstance(summary[k], int) for k in ("total", "failed", "errors", "skipped")):
         summary["passed"] = (
             summary["total"] - summary["failed"] - summary["errors"] - summary["skipped"]
         )
@@ -73,9 +68,7 @@ def parse_junit(xml_text: str) -> tuple[dict, list[dict]]:
             file = case.get("file") or None
             line = int(case.get("line")) if (case.get("line") or "").isdigit() else None
             if file is None and line is None and child.text:
-                loc = re.search(
-                    r'([^`\n:]+\.(?:py|pyi)):(\d+):', child.text
-                )
+                loc = re.search(r"([^`\n:]+\.(?:py|pyi)):(\d+):", child.text)
                 if not loc:
                     loc = re.search(r'File "([^"]+)", line (\d+)', child.text or "")
                 if loc:
@@ -117,9 +110,7 @@ def parse_go_json(text: str) -> tuple[dict, list[dict]]:
             passed += 1
         elif action == "fail":
             output = "".join(outputs.get(test, [])).strip()
-            file_match = re.search(
-                r"\t?([^\s:]+\.(?:go|c|h)):(\d+)", output
-            )
+            file_match = re.search(r"\t?([^\s:]+\.(?:go|c|h)):(\d+)", output)
             failed[test] = _failure(
                 (record.get("Package") or record.get("Pkg") or "") + "." + test,
                 file=file_match.group(1) if file_match else None,
@@ -173,10 +164,8 @@ def parse_cargo(text: str) -> tuple[dict, list[dict]]:
                 )
             )
         else:
-            first = next((l for l in body.splitlines() if l.strip()), None)
-            failures.append(
-                _failure(name, message=first, details=body)
-            )
+            first = next((line for line in body.splitlines() if line.strip()), None)
+            failures.append(_failure(name, message=first, details=body))
     return summary, failures
 
 
@@ -209,9 +198,9 @@ def parse_jest(text: str) -> tuple[dict, list[dict]]:
         )
         first_error = next(
             (
-                l.strip()
-                for l in block.group(0).splitlines()
-                if l.strip() and not l.strip().startswith(("at ", "  "))
+                line.strip()
+                for line in block.group(0).splitlines()
+                if line.strip() and not line.strip().startswith(("at ", "  "))
             ),
             None,
         )
@@ -230,9 +219,7 @@ def parse_jest(text: str) -> tuple[dict, list[dict]]:
 def parse_surefire(text: str) -> tuple[dict, list[dict]]:
     """Parse Maven surefire output (best effort)."""
     summary = {"total": None, "passed": None, "failed": None, "errors": None, "skipped": None}
-    runs = re.findall(
-        r"Tests run: (\d+), Failures: (\d+), Errors: (\d+), Skipped: (\d+)", text
-    )
+    runs = re.findall(r"Tests run: (\d+), Failures: (\d+), Errors: (\d+), Skipped: (\d+)", text)
     if runs:
         last = runs[-1]
         summary.update(

@@ -5,11 +5,11 @@ lexical schema: per-file edge persistence, navigation lookups and call-graph
 analytics. Mixed into :class:`code_intelligence.storage.lexical.LexicalStore`,
 which owns the schema, the connection and the locking conventions.
 """
+
 from datetime import datetime, timezone
 
 from code_intelligence.chunking.docs import DOC_CHUNK_KINDS
 from code_intelligence.discovery import ALL_LANGUAGES
-
 
 
 def _import_path_variants(file_path: str) -> list[str]:
@@ -64,9 +64,7 @@ def _parent_import_forms(file_path: str) -> tuple[list[str], str]:
         segments = parts.split(".")
     if len(segments) < 2:
         return [], ""
-    parents = [
-        ".".join(segments[i : len(segments) - 1]) for i in range(len(segments) - 1)
-    ]
+    parents = [".".join(segments[i : len(segments) - 1]) for i in range(len(segments) - 1)]
     return list(dict.fromkeys(parents)), segments[-1]
 
 
@@ -223,31 +221,35 @@ class LexicalGraphQueries:
 
         if edge_type in (None, "call"):
             for row in self.fetchall(call_sql + file_filter, (project, name, *file_params)):
-                results.append({
-                    "edge_type": "call",
-                    "src_file": row["src_file"],
-                    "src_line": row["src_line"],
-                    "src_symbol": row["src_symbol"],
-                    "detail": None,
-                })
+                results.append(
+                    {
+                        "edge_type": "call",
+                        "src_file": row["src_file"],
+                        "src_line": row["src_line"],
+                        "src_symbol": row["src_symbol"],
+                        "detail": None,
+                    }
+                )
         if edge_type in (None, "reference"):
             for row in self.fetchall(ref_sql + file_filter, (project, name, *file_params)):
-                results.append({
-                    "edge_type": "reference",
-                    "src_file": row["src_file"],
-                    "src_line": row["src_line"],
-                    "src_symbol": row["src_symbol"],
-                    "detail": None,
-                })
+                results.append(
+                    {
+                        "edge_type": "reference",
+                        "src_file": row["src_file"],
+                        "src_line": row["src_line"],
+                        "src_symbol": row["src_symbol"],
+                        "detail": None,
+                    }
+                )
         if edge_type in (None, "import"):
-            for row in self.fetchall(
-                imp_sql + file_filter, (project, name, name, *file_params)
-            ):
-                results.append({
-                    "edge_type": "import",
-                    "src_file": row["src_file"],
-                    "detail": row["import_path"],
-                })
+            for row in self.fetchall(imp_sql + file_filter, (project, name, name, *file_params)):
+                results.append(
+                    {
+                        "edge_type": "import",
+                        "src_file": row["src_file"],
+                        "detail": row["import_path"],
+                    }
+                )
 
         results.sort(
             key=lambda r: (
@@ -258,9 +260,7 @@ class LexicalGraphQueries:
         )
         return results[:limit]
 
-    def definitions_for_name(
-        self, project: str, name: str, limit: int = 200
-    ) -> list[dict]:
+    def definitions_for_name(self, project: str, name: str, limit: int = 200) -> list[dict]:
         """Every indexed code definition of the exact symbol ``name``.
 
         Documentation sections (readme, api-spec, adr, guide, note) are
@@ -306,8 +306,7 @@ class LexicalGraphQueries:
         return {
             row[0]
             for row in self.fetchall(
-                "SELECT file_path FROM edge_state "
-                "WHERE project = ? AND receivers = 1",
+                "SELECT file_path FROM edge_state WHERE project = ? AND receivers = 1",
                 (project,),
             )
         }
@@ -487,9 +486,7 @@ class LexicalGraphQueries:
         )
         return [(row[0], row[1]) for row in rows]
 
-    def imports_for_file(
-        self, project: str, file_path: str, limit: int = 100
-    ) -> list[dict]:
+    def imports_for_file(self, project: str, file_path: str, limit: int = 100) -> list[dict]:
         """Import records for one file: ``{import_path, import_name, language}``."""
         limit = max(1, min(limit, 1000))
         rows = self.fetchall(
@@ -530,9 +527,7 @@ class LexicalGraphQueries:
         )
         return [dict(row) for row in rows]
 
-    def files_importing(
-        self, project: str, file_path: str, limit: int = 100
-    ) -> list[dict]:
+    def files_importing(self, project: str, file_path: str, limit: int = 100) -> list[dict]:
         """Files whose import paths may point at ``file_path`` (heuristic).
 
         Matching covers dotted module forms of the file (``pkg.mod`` for
@@ -543,14 +538,11 @@ class LexicalGraphQueries:
         """
         variants = _import_path_variants(file_path)
         parents, final = _parent_import_forms(file_path)
-        conditions = [
-            f"import_path IN ({', '.join('?' for _ in variants)})"
-        ]
+        conditions = [f"import_path IN ({', '.join('?' for _ in variants)})"]
         parameters: list = [project, *variants]
         if parents:
             conditions.append(
-                f"(import_path IN ({', '.join('?' for _ in parents)}) "
-                "AND import_name = ?)"
+                f"(import_path IN ({', '.join('?' for _ in parents)}) AND import_name = ?)"
             )
             parameters.extend([*parents, final])
         rows = self.fetchall(

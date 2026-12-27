@@ -10,9 +10,7 @@ from code_intelligence.git_changeset import commit_message
 
 
 def _run(root, *args):
-    subprocess.run(
-        ["git", *args], cwd=str(root), check=True, capture_output=True
-    )
+    subprocess.run(["git", *args], cwd=str(root), check=True, capture_output=True)
 
 
 @pytest.fixture
@@ -442,9 +440,7 @@ def test_commit_message_staged(repo):
     assert result["scope"] is None
     assert result["subject"] == "feat: add d.py"
     assert result["message"] == "feat: add d.py"
-    assert result["files"] == [
-        {"action": "add", "status": "A", "path": "d.py", "old_path": None}
-    ]
+    assert result["files"] == [{"action": "add", "status": "A", "path": "d.py", "old_path": None}]
 
 
 def test_commit_message_worktree(repo):

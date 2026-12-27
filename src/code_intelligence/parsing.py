@@ -1,12 +1,9 @@
-
 import threading
-
 from dataclasses import dataclass
 from pathlib import Path
 
 from tree_sitter import Parser
 from tree_sitter_language_pack import Pack
-
 
 # tree-sitter-language-pack's Pack is thread-affine in the current
 # language-pack build. Each indexing worker therefore owns its Pack and
@@ -72,9 +69,7 @@ def parse_file(path: Path, relative_path: str, language: str) -> ParseResult:
         bytes=len(source),
         lines=len(source.splitlines()),
         root_type=root.type,
-        top_level_nodes=[
-            child.type for child in root.named_children
-        ],
+        top_level_nodes=[child.type for child in root.named_children],
         node_count=node_count,
         has_errors=root.has_error,
         error_count=error_count,

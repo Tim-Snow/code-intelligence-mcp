@@ -39,10 +39,7 @@ class MemoryVectorStore:
         self.fail = False
 
     def replace_file(self, _project, path, embedded):
-        self.files[path] = [
-            (path, item.chunk.symbol_id, item.chunk.source)
-            for item in embedded
-        ]
+        self.files[path] = [(path, item.chunk.symbol_id, item.chunk.source) for item in embedded]
         if self.fail:
             raise ConnectionError("lost connection after upsert")
 
@@ -78,16 +75,26 @@ def env(tmp_path):
 def reconcile(env, excluded_dirs=frozenset()):
     env.embedder.files.clear()
     return reconcile_project(
-        PROJECT, env.root, env.index_path,
-        env.vector, env.lexical, env.embedder, 1,
+        PROJECT,
+        env.root,
+        env.index_path,
+        env.vector,
+        env.lexical,
+        env.embedder,
+        1,
         excluded_dirs=excluded_dirs,
     )
 
 
 def watcher_index(env, name):
     index_file(
-        PROJECT, env.root / name, name, "python",
-        env.embedder, env.vector, env.lexical,
+        PROJECT,
+        env.root / name,
+        name,
+        "python",
+        env.embedder,
+        env.vector,
+        env.lexical,
     )
 
 
@@ -97,7 +104,11 @@ def indexed_sources(env):
 
 def is_consistent(env, excluded_dirs=frozenset()):
     return check_project(
-        PROJECT, env.root, env.index_path, env.vector, env.lexical,
+        PROJECT,
+        env.root,
+        env.index_path,
+        env.vector,
+        env.lexical,
         excluded_dirs,
     )[0].consistent
 
@@ -189,9 +200,7 @@ def test_missing_edges_are_backfilled_without_reembedding(env):
     env.lexical.connection.execute("DELETE FROM edge_state")
     env.lexical.connection.commit()
 
-    report, _, _ = check_project(
-        PROJECT, env.root, env.index_path, env.vector, env.lexical
-    )
+    report, _, _ = check_project(PROJECT, env.root, env.index_path, env.vector, env.lexical)
     assert report.missing_edges == {"a.py"}
     assert not report.consistent
 
@@ -205,18 +214,14 @@ def test_missing_edges_are_backfilled_without_reembedding(env):
 def test_legacy_receivers_are_backfilled_without_reembedding(env):
     # Simulate an index written before the receiver column: self-named call
     # edges keep NULL receivers and the edge_state rows are marked legacy.
-    (env.root / "m.py").write_text(
-        "def fetchall():\n    return cursor.fetchall()\n"
-    )
+    (env.root / "m.py").write_text("def fetchall():\n    return cursor.fetchall()\n")
     reconcile(env)
     env.embedder.files.clear()
     env.lexical.connection.execute("UPDATE symbol_edges SET receiver = NULL")
     env.lexical.connection.execute("UPDATE edge_state SET receivers = 0")
     env.lexical.connection.commit()
 
-    report, _, _ = check_project(
-        PROJECT, env.root, env.index_path, env.vector, env.lexical
-    )
+    report, _, _ = check_project(PROJECT, env.root, env.index_path, env.vector, env.lexical)
     assert report.missing_edges == {"a.py", "m.py"}
     # An unresolved receiver cannot be told from a bare call, so the false
     # one-element cycle is reported until the backfill runs.
@@ -396,9 +401,7 @@ def test_watcher_never_indexes_files_in_excluded_directory(env):
 
 
 def test_watcher_rename_replaces_old_path_in_both_stores(env):
-    (env.root / "old.py").write_text(
-        "def moved(): return 1\n\n\ndef caller(): return moved()\n"
-    )
+    (env.root / "old.py").write_text("def moved(): return 1\n\n\ndef caller(): return moved()\n")
     watcher_index(env, "old.py")
     watcher = make_watcher(env)
 
@@ -422,9 +425,7 @@ def test_watcher_rename_replaces_old_path_in_both_stores(env):
 
 
 def test_offline_rename_clears_stale_edges_and_state(env):
-    (env.root / "old.py").write_text(
-        "def moved(): return 1\n\n\ndef caller(): return moved()\n"
-    )
+    (env.root / "old.py").write_text("def moved(): return 1\n\n\ndef caller(): return moved()\n")
     watcher_index(env, "old.py")
     reconcile(env)
 
@@ -494,9 +495,7 @@ def test_watcher_run_loop_crash_is_logged(env, monkeypatch, caplog):
     assert "Watcher event loop crashed" in caplog.text
 
 
-def test_watcher_ignores_deletes_under_git_directory(
-    env, monkeypatch, caplog
-):
+def test_watcher_ignores_deletes_under_git_directory(env, monkeypatch, caplog):
     graph_dir = env.root / ".git" / "objects" / "info" / "commit-graphs"
     graph_dir.mkdir(parents=True)
     graph_file = graph_dir / "graph-abc123.graph"
@@ -514,9 +513,7 @@ def test_watcher_ignores_deletes_under_git_directory(
     # so no removal may be attempted.
     graph_file.unlink()
     with caplog.at_level("INFO", logger="code-intelligence.watcher"):
-        watcher._process_file(
-            PROJECT, ".git/objects/info/commit-graphs/graph-abc123.graph"
-        )
+        watcher._process_file(PROJECT, ".git/objects/info/commit-graphs/graph-abc123.graph")
 
     assert removals == []
     assert set(watcher.pending) == set()

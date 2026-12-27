@@ -29,9 +29,7 @@ async def test_submits_every_loaded_project_each_interval():
     indexer = RecordingIndexer()
     stop = asyncio.Event()
 
-    task = asyncio.create_task(
-        run_periodic_consistency_repair(state, indexer, 0.01, stop)
-    )
+    task = asyncio.create_task(run_periodic_consistency_repair(state, indexer, 0.01, stop))
     try:
         while len(indexer.submitted) < 4:
             await asyncio.sleep(0.01)
@@ -53,9 +51,7 @@ async def test_no_projects_means_no_submits():
     indexer = RecordingIndexer()
     stop = asyncio.Event()
 
-    task = asyncio.create_task(
-        run_periodic_consistency_repair(state, indexer, 0.01, stop)
-    )
+    task = asyncio.create_task(run_periodic_consistency_repair(state, indexer, 0.01, stop))
     try:
         await asyncio.sleep(0.05)
         assert indexer.submitted == []

@@ -28,17 +28,22 @@ from code_intelligence.evaluate_retrieval import (
 )
 from code_intelligence.storage.lexical import LexicalStore, normalize_identifiers
 
-
 # Declarations substantial enough to be the answer to a question.
 KINDS = (
-    "function", "method", "class", "struct", "interface",
-    "trait", "enum", "record", "object", "type",
+    "function",
+    "method",
+    "class",
+    "struct",
+    "interface",
+    "trait",
+    "enum",
+    "record",
+    "object",
+    "type",
 )
 MIN_LINES = 5
 MAX_SOURCE_CHARS = 4000
-TEST_PATH = re.compile(
-    r"(^|/)(tests?|__tests__)/|(^|/)test_|[._](test|spec)\.|Tests?\.(java|kt)$"
-)
+TEST_PATH = re.compile(r"(^|/)(tests?|__tests__)/|(^|/)test_|[._](test|spec)\.|Tests?\.(java|kt)$")
 
 PROMPT = """Write one search query for a code search tool, as a question.
 The person asking cannot see any code and does not know where it is. They want
@@ -132,9 +137,7 @@ def clean_question(reply: str, symbol_name: str) -> str | None:
     # one-word lower-case name such as "search" is ordinary English, though.
     words = normalize_identifiers(symbol_name).split()
     # So is a short code-like name such as "pt1".
-    distinctive = len(words) > 1 or not (
-        symbol_name.isalpha() and symbol_name.islower()
-    )
+    distinctive = len(words) > 1 or not (symbol_name.isalpha() and symbol_name.islower())
     if distinctive and (
         symbol_name.lower() in question.lower()
         or f" {' '.join(words)} " in f" {normalize_identifiers(question)} "
@@ -169,12 +172,14 @@ def generate_cases(
         if question is None or question.lower() in seen:
             continue
         seen.update({key, question.lower()})
-        cases.append({
-            "query": question,
-            "expected": [{"file": key[0], "symbol": key[1]}],
-            "generated_by": model,
-            "source_hash": hashes[key],
-        })
+        cases.append(
+            {
+                "query": question,
+                "expected": [{"file": key[0], "symbol": key[1]}],
+                "generated_by": model,
+                "source_hash": hashes[key],
+            }
+        )
     return cases
 
 
@@ -220,10 +225,17 @@ def update_question_set(
         for case in handwritten + kept
         for answer in case["expected"]
     }
-    added = generate_cases(
-        [s for s in symbols if (s["file_path"], s["symbol_name"]) not in covered],
-        ask, wanted, model, hashes,
-    ) if wanted else []
+    added = (
+        generate_cases(
+            [s for s in symbols if (s["file_path"], s["symbol_name"]) not in covered],
+            ask,
+            wanted,
+            model,
+            hashes,
+        )
+        if wanted
+        else []
+    )
 
     removed = len(generated) - len(kept)
     if not added and not removed:
@@ -246,16 +258,17 @@ def ollama_ask(client: httpx.Client, base_url: str, model: str):
     url = f"{base_url.rstrip('/')}/api/chat"
 
     def ask(prompt: str) -> str:
-        response = client.post(url, json={
-            "model": model,
-            "messages": [{"role": "user", "content": prompt}],
-            "stream": False,
-            "options": {"temperature": 0.2},
-        })
+        response = client.post(
+            url,
+            json={
+                "model": model,
+                "messages": [{"role": "user", "content": prompt}],
+                "stream": False,
+                "options": {"temperature": 0.2},
+            },
+        )
         if response.is_error:
-            raise RuntimeError(
-                f"Ollama returned {response.status_code}: {response.text}"
-            )
+            raise RuntimeError(f"Ollama returned {response.status_code}: {response.text}")
         return response.json()["message"]["content"]
 
     return ask
@@ -265,32 +278,25 @@ def main():
     parser = argparse.ArgumentParser(
         description="Draft retrieval evaluation questions with a local model"
     )
-    parser.add_argument(
-        "--model", required=True, help="Ollama chat model (see: ollama list)"
-    )
+    parser.add_argument("--model", required=True, help="Ollama chat model (see: ollama list)")
     parser.add_argument("--project", help="Default: every enabled project")
     parser.add_argument("--count", type=int, default=25)
-    parser.add_argument(
-        "--force", action="store_true", help="Regenerate all generated questions"
-    )
+    parser.add_argument("--force", action="store_true", help="Regenerate all generated questions")
     args = parser.parse_args()
 
-    projects = yaml.safe_load(
-        (BASE_DIR / "config" / "projects.yaml").read_text(encoding="utf-8")
-    )["projects"]
-    indexing = yaml.safe_load(
-        (BASE_DIR / "config" / "indexing.yaml").read_text(encoding="utf-8")
-    )["embedding"]
+    projects = yaml.safe_load((BASE_DIR / "config" / "projects.yaml").read_text(encoding="utf-8"))[
+        "projects"
+    ]
+    indexing = yaml.safe_load((BASE_DIR / "config" / "indexing.yaml").read_text(encoding="utf-8"))[
+        "embedding"
+    ]
 
     if args.project:
         if args.project not in projects:
             raise SystemExit(f"Unknown project: {args.project}")
         names = [args.project]
     else:
-        names = [
-            name for name, config in projects.items()
-            if config.get("enabled", True)
-        ]
+        names = [name for name, config in projects.items() if config.get("enabled", True)]
 
     failed = []
 
@@ -308,8 +314,13 @@ def main():
 
             try:
                 change = update_question_set(
-                    output, database, name, ask,
-                    args.count, args.model, args.force,
+                    output,
+                    database,
+                    name,
+                    ask,
+                    args.count,
+                    args.model,
+                    args.force,
                 )
             except (RuntimeError, httpx.HTTPError) as error:
                 raise SystemExit(f"Generation failed: {error}")

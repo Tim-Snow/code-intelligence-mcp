@@ -21,7 +21,10 @@ PROJECT = "demo"
 
 def _extract(relative_path: str, text: str, language: str):
     return extract_doc_chunks(
-        Path(relative_path), relative_path, language, text.encode("utf-8"),
+        Path(relative_path),
+        relative_path,
+        language,
+        text.encode("utf-8"),
         PROJECT,
     )
 
@@ -35,17 +38,13 @@ def _assert_within_budget(chunks):
 def test_text_dense_file_stays_within_char_budget():
     # Mirrors the advent-of-code res/2022/14.txt failure: 164 lines of
     # dense coordinate arrows, ~27k characters total.
-    text = "\n".join(
-        " -> ".join(f"{500 + i},{100 + i * 3}" for i in range(28))
-        for _ in range(164)
-    )
+    text = "\n".join(" -> ".join(f"{500 + i},{100 + i * 3}" for i in range(28)) for _ in range(164))
 
     chunks = _extract("res/2022/14.txt", text, "text")
 
     _assert_within_budget(chunks)
     # No content lost: rejoining the chunks reproduces the input.
-    assert "".join(chunk.source for chunk in chunks).replace("\n", "") == \
-        text.replace("\n", "")
+    assert "".join(chunk.source for chunk in chunks).replace("\n", "") == text.replace("\n", "")
 
 
 def test_text_single_huge_line_is_hard_split():
@@ -101,9 +100,7 @@ def test_yaml_one_chunk_per_top_level_key():
 
 
 def test_yaml_invalid_falls_back_to_text_split():
-    text = "not: [valid: yaml :::" + "\n".join(
-        "514,127 -> 518,127 -> 490,148" for _ in range(300)
-    )
+    text = "not: [valid: yaml :::" + "\n".join("514,127 -> 518,127 -> 490,148" for _ in range(300))
 
     chunks = _extract("data.yaml", text, "yaml")
 
@@ -112,7 +109,7 @@ def test_yaml_invalid_falls_back_to_text_split():
 
 
 def test_json_non_object_falls_back_to_text_split():
-    text = "[" + ",".join(f"\"entry-{i}\"" + "x" * 100 for i in range(400)) + "]"
+    text = "[" + ",".join(f'"entry-{i}"' + "x" * 100 for i in range(400)) + "]"
 
     chunks = _extract("data.json", text, "json")
 
@@ -161,8 +158,7 @@ def test_kind_classification(relative_path, language, expected):
 
 def test_markdown_adr_title_detected_by_content():
     text = (
-        "# Architecture Decision 0007: adopt Qdrant\n\n"
-        "The team chose a standalone Qdrant server.\n"
+        "# Architecture Decision 0007: adopt Qdrant\n\nThe team chose a standalone Qdrant server.\n"
     )
 
     chunks = _extract("docs/notes/record.md", text, "markdown")

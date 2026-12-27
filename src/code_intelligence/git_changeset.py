@@ -30,9 +30,7 @@ _ACTION_VERBS = {
     "T": "update",
 }
 
-_TEST_PATH = re.compile(
-    r"(^|/)(tests?|__tests__)/|(^|/)test_|[._](test|spec)\.|Tests?\.java"
-)
+_TEST_PATH = re.compile(r"(^|/)(tests?|__tests__)/|(^|/)test_|[._](test|spec)\.|Tests?\.java")
 _CI_PATH = re.compile(
     r"(^|/)\.github/workflows/|(^|/)\.circleci/|(^|/)\.gitlab/"
     r"|^\.gitlab-ci\.(yml|yaml)$|^Jenkinsfile$|(^|/)azure-pipelines\.(yml|yaml)$"
@@ -149,9 +147,7 @@ def _resolve_type(entries: list[dict]) -> str:
     """Pick the conventional commit type from the changed files."""
     categories = {entry["category"] for entry in entries}
     if "source" in categories:
-        actions = {
-            entry["action"] for entry in entries if entry["category"] == "source"
-        }
+        actions = {entry["action"] for entry in entries if entry["category"] == "source"}
         if "add" in actions:
             return "feat"
         if "update" in actions:
@@ -227,9 +223,7 @@ def _parse_changeset(output: str) -> list[dict]:
                 "action": action,
                 "status": code,
                 "path": parts[-1],
-                "old_path": (
-                    parts[-2] if code in ("R", "C") and len(parts) >= 3 else None
-                ),
+                "old_path": (parts[-2] if code in ("R", "C") and len(parts) >= 3 else None),
                 "category": _classify_file(parts[-1]),
             }
         )
@@ -276,8 +270,7 @@ def commit_message(
         if base is not None:
             raise GitError(f"No changes against {base}.")
         raise GitError(
-            "No unstaged changes to summarize. Modify files first, or call "
-            "with a base revision."
+            "No unstaged changes to summarize. Modify files first, or call with a base revision."
         )
     ctype = _resolve_type(entries)
     scope = _resolve_scope(entries)

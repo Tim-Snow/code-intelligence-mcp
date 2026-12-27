@@ -87,8 +87,7 @@ class ToolDispatchLogger:
         duration_ms = (time.monotonic() - started) * 1000.0
         is_error = bool(getattr(result, "is_error", False))
         logger.info(
-            "tool_dispatch tool=%s project=%s duration_ms=%.1f "
-            "response_bytes=%d ok=%s",
+            "tool_dispatch tool=%s project=%s duration_ms=%.1f response_bytes=%d ok=%s",
             tool,
             project,
             duration_ms,

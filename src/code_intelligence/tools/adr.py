@@ -3,6 +3,7 @@
 Search and inspection tools over the indexed ADR chunks, plus the
 record-grouping helper shared with ``investigate_symbol``.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -24,12 +25,11 @@ from code_intelligence.chunking.docs import (
     DOC_CHUNK_KINDS,
     extract_doc_chunks,
     is_adr_document,
-    lint_adr as lint_adr_record,
 )
+from code_intelligence.chunking.docs import lint_adr as lint_adr_record
 from code_intelligence.discovery import DOC_LANGUAGES
 from code_intelligence.pagination import clamp, envelope, paginate
 from code_intelligence.tools._shared import register
-
 
 # ``find_related_decisions`` returns a small set of non-ADR documentation
 # sections alongside the ADR records; both come from ONE hybrid search over
@@ -184,17 +184,21 @@ def search_adrs(
     total_available = None if capped else len(output)
 
     if all_projects:
-        return json_result({
-            "all_projects": True,
-            "query": query,
-            **envelope(page, total_available, results=list(page.items)),
-        })
+        return json_result(
+            {
+                "all_projects": True,
+                "query": query,
+                **envelope(page, total_available, results=list(page.items)),
+            }
+        )
 
-    return json_result({
-        "query": query,
-        "project": first_runtime.name,
-        **envelope(page, total_available, results=list(page.items)),
-    })
+    return json_result(
+        {
+            "query": query,
+            "project": first_runtime.name,
+            **envelope(page, total_available, results=list(page.items)),
+        }
+    )
 
 
 @register
@@ -229,33 +233,35 @@ async def lint_adr(
         return json_result({"error": str(exc), "project": runtime.name})
 
     if not resolved.is_file():
-        return json_result(
-            {"error": f"Not a file: {relative_path}", "project": runtime.name}
-        )
+        return json_result({"error": f"Not a file: {relative_path}", "project": runtime.name})
 
     language = DOC_LANGUAGES.get(resolved.suffix.lower())
     if language not in ("markdown", "mdx"):
-        return json_result({
-            "error": "Only Markdown ADR records (.md or .mdx) can be linted.",
-            "project": runtime.name,
-        })
+        return json_result(
+            {
+                "error": "Only Markdown ADR records (.md or .mdx) can be linted.",
+                "project": runtime.name,
+            }
+        )
 
     # The file read runs in a worker thread so disk I/O does not stall the
     # event loop; linting is in-memory over the small record text.
     text = await asyncio.to_thread(_read_document, resolved)
     result = lint_adr_record(text)
 
-    return json_result({
-        "project": runtime.name,
-        "file_path": relative_path,
-        "is_adr": is_adr_document(relative_path, language, text),
-        "valid": result["valid"],
-        "title": result["title"],
-        "status": result["status"],
-        "missing_sections": result["missing_sections"],
-        "empty_sections": result["empty_sections"],
-        "issues": result["issues"],
-    })
+    return json_result(
+        {
+            "project": runtime.name,
+            "file_path": relative_path,
+            "is_adr": is_adr_document(relative_path, language, text),
+            "valid": result["valid"],
+            "title": result["title"],
+            "status": result["status"],
+            "missing_sections": result["missing_sections"],
+            "empty_sections": result["empty_sections"],
+            "issues": result["issues"],
+        }
+    )
 
 
 @register
@@ -293,16 +299,16 @@ async def get_adr(
         return json_result({"error": str(exc), "project": runtime.name})
 
     if not resolved.is_file():
-        return json_result(
-            {"error": f"Not a file: {relative_path}", "project": runtime.name}
-        )
+        return json_result({"error": f"Not a file: {relative_path}", "project": runtime.name})
 
     language = DOC_LANGUAGES.get(resolved.suffix.lower())
     if language not in ("markdown", "mdx"):
-        return json_result({
-            "error": "Only Markdown ADR records (.md or .mdx) can be read.",
-            "project": runtime.name,
-        })
+        return json_result(
+            {
+                "error": "Only Markdown ADR records (.md or .mdx) can be read.",
+                "project": runtime.name,
+            }
+        )
 
     # The read and section split run in a worker thread: file I/O and the
     # chunker must not stall the event loop.
@@ -321,17 +327,19 @@ async def get_adr(
         for chunk in chunks
     ]
 
-    return json_result({
-        "project": runtime.name,
-        "file_path": relative_path,
-        "is_adr": is_adr_document(relative_path, language, text),
-        "title": lint["title"],
-        "status": lint["status"],
-        "valid": lint["valid"],
-        "issues": lint["issues"],
-        "section_count": len(sections),
-        "sections": sections,
-    })
+    return json_result(
+        {
+            "project": runtime.name,
+            "file_path": relative_path,
+            "is_adr": is_adr_document(relative_path, language, text),
+            "title": lint["title"],
+            "status": lint["status"],
+            "valid": lint["valid"],
+            "issues": lint["issues"],
+            "section_count": len(sections),
+            "sections": sections,
+        }
+    )
 
 
 def _adr_status(source: str) -> str | None:
@@ -349,7 +357,7 @@ def _adr_status(source: str) -> str | None:
             inline = heading.split(":", 1)[1].strip()
             if inline:
                 return inline[:300]
-        for follow in lines[index + 1:]:
+        for follow in lines[index + 1 :]:
             value = follow.strip()
             if value:
                 return value[:300]
@@ -531,24 +539,28 @@ def find_related_decisions(
     total_available = None if capped else len(output)
 
     if all_projects:
-        return json_result({
-            "all_projects": True,
+        return json_result(
+            {
+                "all_projects": True,
+                "query": query,
+                **envelope(
+                    page,
+                    total_available,
+                    decisions=list(page.items),
+                    related_docs=related_docs,
+                ),
+            }
+        )
+
+    return json_result(
+        {
             "query": query,
+            "project": first_runtime.name,
             **envelope(
                 page,
                 total_available,
                 decisions=list(page.items),
                 related_docs=related_docs,
             ),
-        })
-
-    return json_result({
-        "query": query,
-        "project": first_runtime.name,
-        **envelope(
-            page,
-            total_available,
-            decisions=list(page.items),
-            related_docs=related_docs,
-        ),
-    })
+        }
+    )

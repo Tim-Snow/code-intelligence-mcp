@@ -24,28 +24,35 @@ def test_questions_naming_the_symbol_are_rejected():
     assert clean_question("What does loadConfig do here?", "loadConfig") is None
     assert clean_question("How do we load config files?", "load_config") is None
     assert clean_question("Here is a question.", "load_config") is None
-    assert clean_question(
-        "<think>hmm?</think>\n\"How are settings read?\"", "load_config"
-    ) == "How are settings read?"
+    assert (
+        clean_question('<think>hmm?</think>\n"How are settings read?"', "load_config")
+        == "How are settings read?"
+    )
     # An ordinary word is allowed.
     assert clean_question("How does search rank results?", "search")
 
 
-@pytest.mark.parametrize("question", [
-    "What does this function do?",
-    "What does this Rust struct represent in the project?",
-    "What does the given code calculate?",
-])
+@pytest.mark.parametrize(
+    "question",
+    [
+        "What does this function do?",
+        "What does this Rust struct represent in the project?",
+        "What does the given code calculate?",
+    ],
+)
 def test_questions_that_only_point_at_code_are_rejected(question):
     assert clean_question(question, "total") is None
 
 
-@pytest.mark.parametrize("question, symbol", [
-    ("How are totals computed in src/shop/basket.ts?", "total"),
-    ("How does basket.go apply a discount?", "total"),
-    ("What does `total` add up for a basket?", "total"),
-    ("How does pt1 combine the basket prices?", "pt1"),
-])
+@pytest.mark.parametrize(
+    "question, symbol",
+    [
+        ("How are totals computed in src/shop/basket.ts?", "total"),
+        ("How does basket.go apply a discount?", "total"),
+        ("What does `total` add up for a basket?", "total"),
+        ("How does pt1 combine the basket prices?", "pt1"),
+    ],
+)
 def test_questions_that_give_away_the_answer_are_rejected(question, symbol):
     assert clean_question(question, symbol) is None
 
@@ -76,9 +83,7 @@ def test_generated_cases_are_valid_and_skip_tests(tmp_path):
 
         replies = iter(f"What is behaviour number {n}?" for n in range(3))
         hashes = symbol_hashes(store, "demo")
-        cases = generate_cases(
-            symbols, lambda _: next(replies), 2, "stub", hashes
-        )
+        cases = generate_cases(symbols, lambda _: next(replies), 2, "stub", hashes)
         assert len(cases) == 2
         assert not any(stale_reason(case, hashes) for case in cases)
 
@@ -134,9 +139,7 @@ def test_model_failure_leaves_the_set_untouched(tmp_path):
     path = tmp_path / "set.json"
     database = tmp_path / "lexical.db"
     build_lexical_index("demo", source, database).close()
-    update_question_set(
-        path, database, "demo", lambda _: "What is this doing?", 1, "stub"
-    )
+    update_question_set(path, database, "demo", lambda _: "What is this doing?", 1, "stub")
     original = path.read_text()
     (source / "a.py").write_text(f"def alpha():{BODY}    return x\n")
     build_lexical_index("demo", source, database).close()
@@ -165,7 +168,9 @@ def test_maintainer_generates_at_once_then_waits_for_quiet(tmp_path, monkeypatch
         state, {"model": "stub", "count": 1, "quiet_minutes": 10}, "http://unused"
     )
     path = tmp_path / "local" / "demo.json"
-    ask = lambda _: "What is this doing?"
+
+    def ask(_):
+        return "What is this doing?"
 
     maintainer.step(ask, now=0)
     original = path.read_text()

@@ -59,13 +59,15 @@ def store(tmp_path):
     """Index core.py: helper (lines 1-2), run (lines 4-6); run calls
     helper at line 5. notes.py defines note (lines 1-2)."""
     db = LexicalStore(tmp_path / "lexical.db")
-    db.replace_file(PROJECT, "core.py", [
-        _chunk("core.py", "helper", "function", 1, 2),
-        _chunk("core.py", "run", "function", 4, 6),
-    ])
-    db.replace_file_edges(PROJECT, "core.py", [
-        EdgeStub("core.py", 5, "helper", "call", "run")
-    ], [])
+    db.replace_file(
+        PROJECT,
+        "core.py",
+        [
+            _chunk("core.py", "helper", "function", 1, 2),
+            _chunk("core.py", "run", "function", 4, 6),
+        ],
+    )
+    db.replace_file_edges(PROJECT, "core.py", [EdgeStub("core.py", 5, "helper", "call", "run")], [])
     db.replace_file(PROJECT, "notes.py", [_chunk("notes.py", "note", "function", 1, 2)])
     yield db
     db.close()

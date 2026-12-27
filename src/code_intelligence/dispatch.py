@@ -4,6 +4,7 @@ Resolve the requested project and run an execution or filesystem operation
 in a worker thread, converting resolution and operation errors into the
 uniform JSON payloads the handlers return.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -159,5 +160,9 @@ async def _filesystem_call_paged(
     }
     page = paginate(items, offset, limit)
     return json_result(
-        {"project": name, **extras, **envelope(page, total_available, **{list_key: list(page.items)})}
+        {
+            "project": name,
+            **extras,
+            **envelope(page, total_available, **{list_key: list(page.items)}),
+        }
     )

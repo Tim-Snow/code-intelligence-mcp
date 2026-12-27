@@ -1,4 +1,3 @@
-
 import argparse
 from pathlib import Path
 
@@ -50,7 +49,6 @@ def main():
         batch_size=1,
         timeout=indexing_config["timeout"],
     ) as embedder:
-
         store = CodeVectorStore(
             url=qdrant_url,
             collection_name=collection_name_for(project_name),
@@ -79,10 +77,7 @@ def main():
                         f"{result['start_line']}-"
                         f"{result['end_line']})"
                     )
-                    print(
-                        f"   Kind: {result['symbol_kind']} | "
-                        f"Score: {result['score']:.4f}"
-                    )
+                    print(f"   Kind: {result['symbol_kind']} | Score: {result['score']:.4f}")
                     print(f"\n{result['source'][:500]}")
 
         finally:

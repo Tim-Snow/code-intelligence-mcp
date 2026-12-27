@@ -19,9 +19,7 @@ from code_intelligence.tools import git as git_handlers
 
 
 def _run(root, *args):
-    subprocess.run(
-        ["git", *args], cwd=str(root), check=True, capture_output=True
-    )
+    subprocess.run(["git", *args], cwd=str(root), check=True, capture_output=True)
 
 
 @pytest.fixture

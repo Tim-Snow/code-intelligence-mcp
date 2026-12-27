@@ -50,9 +50,7 @@ def env(tmp_path):
     """A project root with source files plus a real lexical store index."""
     root = tmp_path / "proj"
     root.mkdir()
-    (root / "core.py").write_text(
-        "def helper():\n    return 1\n", encoding="utf-8"
-    )
+    (root / "core.py").write_text("def helper():\n    return 1\n", encoding="utf-8")
     (root / "app.py").write_text(
         "from core import helper\n\n\ndef run():\n    return helper()\n",
         encoding="utf-8",
@@ -61,17 +59,12 @@ def env(tmp_path):
     index_path.mkdir()
 
     db = LexicalStore(tmp_path / "lexical.db")
-    db.replace_file(
-        PROJECT, "core.py", [_chunk("core.py", "helper", "function", 1, 2)]
-    )
-    db.replace_file_edges(
-        PROJECT, "app.py", [EdgeStub("app.py", 5, "helper", "call", "run")], []
-    )
+    db.replace_file(PROJECT, "core.py", [_chunk("core.py", "helper", "function", 1, 2)])
+    db.replace_file_edges(PROJECT, "app.py", [EdgeStub("app.py", 5, "helper", "call", "run")], [])
     db.replace_file(
         PROJECT,
         "app.py",
-        [_chunk("app.py", "run", "function", 4, 5,
-                source="def run():\n    return helper()\n")],
+        [_chunk("app.py", "run", "function", 4, 5, source="def run():\n    return helper()\n")],
     )
 
     recorded = {"pending": [], "indexed_events": []}
@@ -148,9 +141,7 @@ def test_reapply_after_rename_finds_nothing(env):
 
 
 def test_ambiguous_definitions_flag(env):
-    env.db.replace_file(
-        PROJECT, "other.py", [_chunk("other.py", "helper", "function", 1, 2)]
-    )
+    env.db.replace_file(PROJECT, "other.py", [_chunk("other.py", "helper", "function", 1, 2)])
     payload = _call(env, "helper", "helper_v2")
 
     assert payload["ambiguous"] is True

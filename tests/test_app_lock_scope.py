@@ -14,8 +14,7 @@ import asyncio
 import threading
 from types import SimpleNamespace
 
-from code_intelligence import dataflow
-from code_intelligence import server
+from code_intelligence import dataflow, server
 from code_intelligence.app import AppContext
 
 # A single result row with the fields the handlers and the ADR grouping
@@ -115,6 +114,8 @@ def test_investigate_symbol_releases_app_lock_during_retrieval():
         include_callers=False,
         include_impact=False,
     )
+
+
 # ---------------------------------------------------------------------------
 # Scan/walk tools: lexical queries and graph walks must not hold
 # ``state.lock`` across them either.
@@ -291,9 +292,7 @@ def test_navigate_traceback_releases_app_lock_during_walks(monkeypatch):
         }
 
     monkeypatch.setattr(graph_tools.tnav, "navigate", fake_navigate)
-    asyncio.run(
-        server.navigate_traceback(ctx, traceback="Traceback:\n  File ...")
-    )
+    asyncio.run(server.navigate_traceback(ctx, traceback="Traceback:\n  File ..."))
     assert probes, "navigation did not run"
     assert all(probes), "state.lock was held during traceback navigation"
 
@@ -386,14 +385,14 @@ def test_database_tools_release_app_lock_during_io(monkeypatch):
     monkeypatch.setattr(
         database_tools.databaseops,
         "discover_databases",
-        lambda *args: (probes.append(_probe_lock(app_lock)),
-                       {"databases": [], "truncated": False})[1],
+        lambda *args: (probes.append(_probe_lock(app_lock)), {"databases": [], "truncated": False})[
+            1
+        ],
     )
     monkeypatch.setattr(
         database_tools.databaseops,
         "run_query",
-        lambda *args: (probes.append(_probe_lock(app_lock)),
-                       {"rows": [], "truncated": False})[1],
+        lambda *args: (probes.append(_probe_lock(app_lock)), {"rows": [], "truncated": False})[1],
     )
     asyncio.run(server.db_list_databases(ctx))
     assert probes, "database discovery did not run"
@@ -439,13 +438,21 @@ def test_graph_walk_tools_release_app_lock(monkeypatch):
     # and returns an empty result in the shape its handler expects.
     stubs = {
         "graph_summary": lambda: {
-            "nodes": [], "truncated": False, "max_depth": 2,
-            "edge_type": "all", "node_count": 0, "edge_count": 0,
-            "edges_truncated": False, "edges": [],
+            "nodes": [],
+            "truncated": False,
+            "max_depth": 2,
+            "edge_type": "all",
+            "node_count": 0,
+            "edge_count": 0,
+            "edges_truncated": False,
+            "edges": [],
         },
         "explain_module": lambda: {
-            "symbols": [], "imports": [], "importers": [],
-            "callees": [], "truncated": False,
+            "symbols": [],
+            "imports": [],
+            "importers": [],
+            "callees": [],
+            "truncated": False,
         },
         "trace_symbol": lambda: {"hops": [], "truncated": False},
         "impact": lambda: {"nodes": [], "truncated": False, "ambiguous": False},
@@ -472,9 +479,7 @@ def test_graph_walk_tools_release_app_lock(monkeypatch):
         monkeypatch.setattr(
             graph_tools.nav,
             name,
-            lambda *args, _fn=result_fn, **kwargs: (
-                probes.append(_probe_lock(app_lock)), _fn()
-            )[1],
+            lambda *args, _fn=result_fn, **kwargs: (probes.append(_probe_lock(app_lock)), _fn())[1],
         )
     for name, args in calls.items():
         probes.clear()
@@ -532,9 +537,9 @@ def test_dataflow_trace_takes_index_lock_on_worker_thread(monkeypatch):
     monkeypatch.setattr(dataflow, "trace_data_flow", fake_trace)
     asyncio.run(server.dataflow_trace("sym", ctx))
     assert recorder.owner_tids, "index_lock was never acquired"
-    assert all(
-        tid != loop_tid for tid in recorder.owner_tids
-    ), "index_lock was acquired on the event-loop thread"
+    assert all(tid != loop_tid for tid in recorder.owner_tids), (
+        "index_lock was acquired on the event-loop thread"
+    )
 
 
 def test_navigate_traceback_takes_index_lock_on_worker_thread(monkeypatch):
@@ -556,10 +561,8 @@ def test_navigate_traceback_takes_index_lock_on_worker_thread(monkeypatch):
         }
 
     monkeypatch.setattr(graph_tools.tnav, "navigate", fake_navigate)
-    asyncio.run(
-        server.navigate_traceback(ctx, traceback="Traceback:\n  File ...")
-    )
+    asyncio.run(server.navigate_traceback(ctx, traceback="Traceback:\n  File ..."))
     assert recorder.owner_tids, "index_lock was never acquired"
-    assert all(
-        tid != loop_tid for tid in recorder.owner_tids
-    ), "index_lock was acquired on the event-loop thread"
+    assert all(tid != loop_tid for tid in recorder.owner_tids), (
+        "index_lock was acquired on the event-loop thread"
+    )

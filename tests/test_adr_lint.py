@@ -19,7 +19,6 @@ from code_intelligence.chunking.docs import (
 from code_intelligence.tools.adr import lint_adr as server_lint_adr
 from code_intelligence.tools.filesystem import write_file as server_write_file
 
-
 VALID_ADR = (
     "# 0007 - Use MADR for decision records\n\n"
     "## Status\n\nAccepted\n\n"
@@ -97,7 +96,8 @@ def test_lint_gate_reports_issues_for_adr_records():
 def test_content_based_adr_detection_lints():
     assert is_adr_document("docs/notes/record.md", "markdown", VALID_ADR)
     issues = lint_adr_document(
-        "docs/notes/record.md", "markdown",
+        "docs/notes/record.md",
+        "markdown",
         "## Status\n\nProposed\n\n## Context\n\nWe need records.\n",
     )
     assert "missing title heading" in issues
@@ -133,9 +133,7 @@ def test_tool_reports_missing_sections(tmp_path):
     state = _make_lint_state(
         tmp_path, {"docs/adr/0008-draft.md": "# 0008 - Draft\n\n## Status\n\nProposed\n"}
     )
-    payload = _call_async(
-        server_lint_adr, state, file_path="docs/adr/0008-draft.md"
-    )
+    payload = _call_async(server_lint_adr, state, file_path="docs/adr/0008-draft.md")
     assert payload["valid"] is False
     assert payload["missing_sections"] == ["context", "decision", "consequences"]
     assert "missing required section: context" in payload["issues"]
@@ -156,17 +154,13 @@ def test_tool_rejects_non_markdown(tmp_path):
 
 def test_tool_rejects_path_escape(tmp_path):
     state = _make_lint_state(tmp_path, {"docs/adr/0007.md": VALID_ADR})
-    payload = _call_async(
-        server_lint_adr, state, file_path="../outside.md"
-    )
+    payload = _call_async(server_lint_adr, state, file_path="../outside.md")
     assert "escapes the project root" in payload["error"]
 
 
 def test_tool_unknown_project(tmp_path):
     state = _make_lint_state(tmp_path, {"docs/adr/0007.md": VALID_ADR})
-    payload = _call_async(
-        server_lint_adr, state, project="nope", file_path="docs/adr/0007.md"
-    )
+    payload = _call_async(server_lint_adr, state, project="nope", file_path="docs/adr/0007.md")
     assert "Unknown project" in payload["error"]
     assert payload["available_projects"] == ["proj"]
 
@@ -203,9 +197,7 @@ def _make_write_state(tmp_path):
 def test_write_reports_adr_warnings(tmp_path):
     state = _make_write_state(tmp_path)
     text = "# 0008 - Draft\n\n## Status\n\nProposed\n"
-    payload = _call_async(
-        server_write_file, state, path="docs/adr/0008-draft.md", content=text
-    )
+    payload = _call_async(server_write_file, state, path="docs/adr/0008-draft.md", content=text)
     assert payload["reindexed"] is True
     assert "missing required section: context" in payload["adr_warnings"]
 

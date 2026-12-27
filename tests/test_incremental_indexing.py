@@ -3,8 +3,8 @@ import threading
 import pytest
 
 from code_intelligence.chunking.ast import CodeChunk
-from code_intelligence.storage.lexical import LexicalStore
 from code_intelligence.embedding import EmbeddedChunk
+from code_intelligence.storage.lexical import LexicalStore
 from code_intelligence.storage.qdrant import CodeVectorStore
 
 QDRANT_URL = "http://localhost:6333"
@@ -39,12 +39,15 @@ def make_vector_store(suffix: str) -> CodeVectorStore:
         collection_name=collection_name,
         dimensions=3,
     )
+
+
 from code_intelligence.storage.manifest import (
+    compare_files,
     file_hash,
     load_manifest,
     save_manifest,
-    compare_files,
 )
+
 
 def make_chunk(symbol_id, file_path, symbol_name):
     return CodeChunk(
@@ -210,10 +213,7 @@ def test_vector_replace_file_preserves_other_files(qdrant_available):
             with_vectors=False,
         )
 
-        by_symbol = {
-            record.payload["symbol_id"]: record.payload
-            for record in records
-        }
+        by_symbol = {record.payload["symbol_id"]: record.payload for record in records}
 
         assert set(by_symbol) == {"one-2", "two-1"}
         assert by_symbol["two-1"]["file_path"] == "src/two.py"
@@ -230,17 +230,11 @@ from code_intelligence.indexing import index_file
 
 def test_index_file_replaces_both_stores(tmp_path):
     source_file = tmp_path / "example.py"
-    source_file.write_text(
-        "def new_function():\n"
-        "    return 42\n"
-    )
+    source_file.write_text("def new_function():\n    return 42\n")
 
     class FakeEmbedder:
         def embed_chunks(self, chunks):
-            return [
-                EmbeddedChunk(chunk=chunk, vector=[1.0, 0.0, 0.0])
-                for chunk in chunks
-            ]
+            return [EmbeddedChunk(chunk=chunk, vector=[1.0, 0.0, 0.0]) for chunk in chunks]
 
     class FakeVectorStore:
         def __init__(self):
@@ -410,9 +404,7 @@ def test_vector_file_records_and_reset(qdrant_available):
             "src/one.py",
             [make_embedded_chunk("one-1", "src/one.py", "one", [1.0, 0.0, 0.0])],
         )
-        assert store.file_records("test-project") == [
-            ("src/one.py", "one-1", "def one(): pass")
-        ]
+        assert store.file_records("test-project") == [("src/one.py", "one-1", "def one(): pass")]
         assert store.file_records("other-project") == []
 
         store.reset()
@@ -441,6 +433,7 @@ def test_vector_replace_file_serializes_concurrent_writers(qdrant_available, tmp
     )
 
     try:
+
         def writer_chunks(writer: int):
             return [
                 make_embedded_chunk(
@@ -453,10 +446,7 @@ def test_vector_replace_file_serializes_concurrent_writers(qdrant_available, tmp
             ]
 
         versions = {
-            writer: {
-                chunk.chunk.symbol_id for chunk in writer_chunks(writer)
-            }
-            for writer in (1, 2)
+            writer: {chunk.chunk.symbol_id for chunk in writer_chunks(writer)} for writer in (1, 2)
         }
 
         rounds = 8
@@ -472,10 +462,7 @@ def test_vector_replace_file_serializes_concurrent_writers(qdrant_available, tmp
                     writer_chunks(writer),
                 )
 
-            threads = [
-                threading.Thread(target=worker, args=(writer,))
-                for writer in (1, 2)
-            ]
+            threads = [threading.Thread(target=worker, args=(writer,)) for writer in (1, 2)]
             for thread in threads:
                 thread.start()
             for thread in threads:

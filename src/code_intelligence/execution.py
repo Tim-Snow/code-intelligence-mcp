@@ -21,6 +21,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
@@ -29,12 +30,13 @@ from pathlib import Path
 from code_intelligence.discovery import EXCLUDED_DIRS
 from code_intelligence.execution_parsers import (
     parse_cargo,
-    parse_gradle,
     parse_go_json,
+    parse_gradle,
     parse_jest,
     parse_junit,
     parse_surefire,
 )
+from code_intelligence.paths import relative_posix_path
 
 DEFAULT_TIMEOUT = 600
 
@@ -82,8 +84,7 @@ def _looks_like_python(root: Path) -> bool:
             continue
         try:
             if any(
-                path.suffix in (".py", ".pyi") and path.is_file()
-                for path in entry.glob("*.py*")
+                path.suffix in (".py", ".pyi") and path.is_file() for path in entry.glob("*.py*")
             ):
                 return True
         except OSError:
@@ -150,13 +151,10 @@ def detect_runner(root: Path) -> Runner:
 
 def validate_package_dir(package_dir: str) -> Path:
     """Validate a caller-supplied package directory (relative to the root)."""
-    relative = Path(str(package_dir).replace("\\", "/"))
-    if relative.is_absolute() or ".." in relative.parts:
-        raise ExecutionError("Package directory must be relative to the project root.")
-    posix = relative.as_posix()
-    if not posix or posix == ".":
-        raise ExecutionError("Package directory must not be empty.")
-    return relative
+    try:
+        return Path(relative_posix_path(package_dir))
+    except ValueError as exc:
+        raise ExecutionError(str(exc).replace("Path", "Package directory")) from None
 
 
 def _require_runner(root: Path, package_dir: str | None = None) -> Runner:
@@ -191,12 +189,13 @@ def _require_runner(root: Path, package_dir: str | None = None) -> Runner:
 
 
 def validate_file_path(path: str) -> str:
-    relative = Path(str(path).replace("\\", "/"))
-    if relative.is_absolute() or ".." in relative.parts:
-        raise ExecutionError("File path must be relative to the project root.")
-    posix = relative.as_posix()
-    if not posix or posix == ".":
-        raise ExecutionError("File path must not be empty.")
+    try:
+        posix = relative_posix_path(path)
+    except ValueError as exc:
+        raise ExecutionError(str(exc)) from None
+    # A leading "-" would be parsed as a runner option, not a path.
+    if posix.startswith("-"):
+        raise ExecutionError("File path must not start with '-'.")
     return posix
 
 
@@ -207,6 +206,10 @@ def validate_test_name(name: str) -> str:
         raise ExecutionError("Test name filter must not be empty.")
     if "\x00" in text:
         raise ExecutionError("Test name filter must not contain NUL bytes.")
+    # A leading "-" would be parsed as a runner option in several
+    # templates (cargo positional filter, go -run value, ...).
+    if text.startswith("-"):
+        raise ExecutionError("Test name filter must not start with '-'.")
     return text
 
 
@@ -221,6 +224,39 @@ def _workdir_path(file_path: str, workdir: Path) -> str:
     return Path(os.path.relpath(file_path, workdir)).as_posix()
 
 
+# Only these variables reach runner subprocesses: the server's own
+# environment can hold credentials (tokens, API keys) that test/build
+# code must not inherit. Toolchain homes are kept so cargo/npm keep
+# working; option-injection vectors such as PYTEST_ADDOPTS,
+# PYTHONPATH and *_OPTS are deliberately excluded.
+_SUBPROCESS_ENV_ALLOWLIST = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "LANG",
+        "TERM",
+        "TMPDIR",
+        "XDG_CACHE_HOME",
+        "XDG_DATA_HOME",
+        "XDG_CONFIG_HOME",
+        "CARGO_HOME",
+        "RUSTUP_HOME",
+        "NPM_CONFIG_PREFIX",
+        "NODE_PATH",
+        "VIRTUAL_ENV",
+    }
+)
+
+
+def _subprocess_env() -> dict[str, str]:
+    env = {key: value for key, value in os.environ.items() if key in _SUBPROCESS_ENV_ALLOWLIST}
+    env.update({"LC_ALL": "C", "NO_COLOR": "1", "CI": "1"})
+    return env
+
+
 def _run(
     cwd: Path,
     cmd: list[str],
@@ -228,8 +264,7 @@ def _run(
     timeout: int,
 ) -> tuple[int, str, str]:
     """Run a command in the package working directory; kill the group on timeout."""
-    full_env = dict(os.environ)
-    full_env.update({"LC_ALL": "C", "NO_COLOR": "1", "CI": "1"})
+    full_env = _subprocess_env()
     try:
         proc = subprocess.Popen(
             cmd,
@@ -308,11 +343,7 @@ def _test_command(
         cmd = ["go", "test", "-count", "1"]
         if test_name:
             cmd.extend(["-run", test_name])
-        directory = (
-            str(Path(_workdir_path(file_path, runner.workdir)).parent)
-            if file_path
-            else ""
-        )
+        directory = str(Path(_workdir_path(file_path, runner.workdir)).parent) if file_path else ""
         cmd.append(directory if directory else "./...")
     elif runner.kind == "npm":
         cmd = ["npm", "test", "--silent"]
@@ -385,9 +416,7 @@ def _build_command(root: Path, runner: Runner) -> list[str]:
         except (OSError, ValueError, KeyError):
             scripts = {}
         if "build" not in scripts:
-            raise ExecutionError(
-                "package.json does not define a build script; nothing to build."
-            )
+            raise ExecutionError("package.json does not define a build script; nothing to build.")
         return ["npm", "run", "build", "--silent"]
     if runner.kind == "maven":
         return [_mvn_prefix(root), "-q", "compile"]
@@ -412,6 +441,21 @@ def _cap_output(text: str) -> tuple[str, bool]:
     )
 
 
+# One re-entrant lock per package workdir: concurrent MCP callers
+# (e.g. affected_tests fanning out over files) must not run two
+# test/build subprocesses in the same directory at once — they would
+# race on build artefacts and coverage data. Re-entrant because
+# get_test_failures / get_coverage nest _execute calls.
+_execution_locks: dict[str, threading.RLock] = {}
+_execution_locks_guard = threading.Lock()
+
+
+def _execution_lock(cwd: Path) -> threading.RLock:
+    key = str(cwd)
+    with _execution_locks_guard:
+        return _execution_locks.setdefault(key, threading.RLock())
+
+
 def _execute(
     root: Path,
     cmd: list[str],
@@ -420,7 +464,8 @@ def _execute(
     timeout: int,
 ) -> dict:
     started = time.monotonic()
-    returncode, stdout, stderr = _run(root / runner.workdir, cmd, timeout=timeout)
+    with _execution_lock(root / runner.workdir):
+        returncode, stdout, stderr = _run(root / runner.workdir, cmd, timeout=timeout)
     duration = time.monotonic() - started
     stdout, stdout_truncated = _cap_output(stdout)
     stderr, stderr_truncated = _cap_output(stderr)
@@ -486,25 +531,21 @@ CHECK_MODES = ("lint", "format", "all")
 def _validate_check_mode(mode: str) -> str:
     text = str(mode).strip().lower()
     if text not in CHECK_MODES:
-        raise ExecutionError(
-            f"Unknown check mode '{mode}'. Use one of: {', '.join(CHECK_MODES)}."
-        )
+        raise ExecutionError(f"Unknown check mode '{mode}'. Use one of: {', '.join(CHECK_MODES)}.")
     return text
 
 
 def _npm_scripts(root: Path, runner: Runner) -> dict:
     try:
-        scripts = json.loads(
-            (root / runner.workdir / "package.json").read_text(encoding="utf-8")
-        )["scripts"]
+        scripts = json.loads((root / runner.workdir / "package.json").read_text(encoding="utf-8"))[
+            "scripts"
+        ]
     except (OSError, ValueError, KeyError):
         return {}
     return scripts if isinstance(scripts, dict) else {}
 
 
-def _check_plan(
-    root: Path, runner: Runner, mode: str
-) -> list[dict]:
+def _check_plan(root: Path, runner: Runner, mode: str) -> list[dict]:
     """Build the read-only lint/format check plan for the detected runner.
 
     Each entry carries ``name`` (lint|typecheck|format) and ``cmd`` (empty when the
@@ -584,9 +625,7 @@ def _check_plan(
                     }
                 )
             if "typecheck" in scripts:
-                plan.append(
-                    {"name": "typecheck", "cmd": ["npm", "run", "typecheck", "--silent"]}
-                )
+                plan.append({"name": "typecheck", "cmd": ["npm", "run", "typecheck", "--silent"]})
         if mode in ("format", "all"):
             if prettier.is_file():
                 plan.append({"name": "format", "cmd": [str(prettier), "--check", "."]})
@@ -599,9 +638,7 @@ def _check_plan(
                     }
                 )
         return plan
-    raise ExecutionError(
-        "No lint/format checks are defined for maven or gradle projects yet."
-    )
+    raise ExecutionError("No lint/format checks are defined for maven or gradle projects yet.")
 
 
 def run_check(
@@ -730,9 +767,7 @@ def get_test_failures(
         try:
             result = _execute(root, cmd, runner=runner, timeout=timeout)
             try:
-                summary, failures = parse_junit(
-                    Path(report_path).read_text(encoding="utf-8")
-                )
+                summary, failures = parse_junit(Path(report_path).read_text(encoding="utf-8"))
             except (OSError, ET.ParseError):
                 summary, failures = {}, []
         finally:
@@ -741,11 +776,7 @@ def get_test_failures(
             except OSError:
                 pass
     elif runner.kind == "go":
-        directory = (
-            str(Path(_workdir_path(file_path, runner.workdir)).parent)
-            if file_path
-            else ""
-        )
+        directory = str(Path(_workdir_path(file_path, runner.workdir)).parent) if file_path else ""
         cmd = ["go", "test", "-count", "1", "-json"]
         cmd.append(directory if directory else "./...")
         result = _execute(root, cmd, runner=runner, timeout=timeout)
@@ -754,8 +785,7 @@ def get_test_failures(
         result = run_tests(root, file_path=file_path, package_dir=package_dir, timeout=timeout)
         combined = (
             result["stdout"]
-            + (("\n" if result["stdout"] and result["stderr"] else "")
-            )
+            + ("\n" if result["stdout"] and result["stderr"] else "")
             + result["stderr"]
         )
         summary, failures = _PARSERS[runner.kind](combined)
@@ -809,7 +839,9 @@ def get_coverage(
 
     prefix = _python_prefix(root)
     check = subprocess.run(
-        [*prefix, "-c", "import coverage"], capture_output=True
+        [*prefix, "-c", "import coverage"],
+        capture_output=True,
+        env=_subprocess_env(),
     )
     if check.returncode != 0:
         raise ExecutionError(
@@ -833,8 +865,10 @@ def get_coverage(
     try:
         run_result = _execute(root, run_cmd, runner=runner, timeout=timeout)
         json_result = _execute(
-            root, [*prefix, "-m", "coverage", "json", "-o", json_out],
-            runner=runner, timeout=timeout,
+            root,
+            [*prefix, "-m", "coverage", "json", "-o", json_out],
+            runner=runner,
+            timeout=timeout,
         )
         data = json.loads(Path(json_out).read_text(encoding="utf-8"))
     finally:
@@ -856,9 +890,7 @@ def get_coverage(
         # workdir); report them project-root-relative so ``file_path``
         # scoping matches. Scope to the exact file; a directory-prefix
         # match would wrongly include sibling files.
-        path = (
-            reported if workdir == Path(".") else Path(workdir, reported).as_posix()
-        )
+        path = reported if workdir == Path(".") else Path(workdir, reported).as_posix()
         if file_path and path != file_path:
             continue
         info = files_data[reported]
@@ -891,9 +923,7 @@ def get_coverage(
             "covered": total_covered,
             "missing": total_statements - total_covered,
             "percent": (
-                round(100.0 * total_covered / total_statements, 1)
-                if total_statements
-                else 0.0
+                round(100.0 * total_covered / total_statements, 1) if total_statements else 0.0
             ),
         },
         "files": entries[:MAX_COVERAGE_FILES],
@@ -901,8 +931,7 @@ def get_coverage(
         "truncated_files": len(entries) > MAX_COVERAGE_FILES,
         "output": (
             (run_result["stdout"] + "\n" + run_result["stderr"])
-            + (("\n" if run_result["stdout"] or run_result["stderr"] else "")
-            )
+            + ("\n" if run_result["stdout"] or run_result["stderr"] else "")
             + (json_result["stdout"] + json_result["stderr"])
         ),
         "truncated": run_result["truncated"] or json_result["truncated"],

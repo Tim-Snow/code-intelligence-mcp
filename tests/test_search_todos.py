@@ -4,6 +4,7 @@ Runs against a real ``LexicalStore`` (SQLite) so the LIKE pre-filter,
 LIKE-wildcard escaping, absolute line computation and word-boundary
 matching are all exercised end to end.
 """
+
 import json
 import threading
 from types import SimpleNamespace
@@ -67,10 +68,12 @@ def _payload(handler, *args, **kwargs):
 
 
 def test_search_todos_finds_markers_with_absolute_line_numbers(store):
-    store.rebuild([
-        _chunk("a.py", 10, "def f():\n    # TODO: fix this\n    return 1\n"),
-        _chunk("b.py", 1, "# HACK workaround\nx = 1\n"),
-    ])
+    store.rebuild(
+        [
+            _chunk("a.py", 10, "def f():\n    # TODO: fix this\n    return 1\n"),
+            _chunk("b.py", 1, "# HACK workaround\nx = 1\n"),
+        ]
+    )
     payload = _payload(server.search_todos, _make_ctx(store))
     rows = payload["results"]
     assert len(rows) == 2
@@ -90,18 +93,22 @@ def test_search_todos_finds_markers_with_absolute_line_numbers(store):
 
 
 def test_search_todos_markers_respect_word_boundaries(store):
-    store.rebuild([
-        _chunk("a.py", 1, "# TODOS and TODO here\nx = 1\n"),
-    ])
+    store.rebuild(
+        [
+            _chunk("a.py", 1, "# TODOS and TODO here\nx = 1\n"),
+        ]
+    )
     payload = _payload(server.search_todos, _make_ctx(store))
     assert len(payload["results"]) == 1
     assert payload["results"][0]["match"] == "TODO"
 
 
 def test_search_todos_custom_markers_override_defaults(store):
-    store.rebuild([
-        _chunk("a.py", 1, "# NOTE: revisit\n# TODO ignored\nx = 1\n"),
-    ])
+    store.rebuild(
+        [
+            _chunk("a.py", 1, "# NOTE: revisit\n# TODO ignored\nx = 1\n"),
+        ]
+    )
     payload = _payload(server.search_todos, _make_ctx(store), markers="NOTE")
     assert payload["markers"] == ["NOTE"]
     assert [(r["line"], r["match"]) for r in payload["results"]] == [(1, "NOTE")]
@@ -110,28 +117,26 @@ def test_search_todos_custom_markers_override_defaults(store):
 
 
 def test_search_todos_regex_pattern_mode(store):
-    store.rebuild([
-        _chunk("a.py", 5, "# TODO(42) later\n# plain comment\nx = 1\n"),
-    ])
-    payload = _payload(
-        server.search_todos, _make_ctx(store), pattern=r"TODO\(\d+\)"
+    store.rebuild(
+        [
+            _chunk("a.py", 5, "# TODO(42) later\n# plain comment\nx = 1\n"),
+        ]
     )
+    payload = _payload(server.search_todos, _make_ctx(store), pattern=r"TODO\(\d+\)")
     assert payload["pattern"] == r"TODO\(\d+\)"
-    assert [(r["line"], r["match"]) for r in payload["results"]] == [
-        (5, "TODO(42)")
-    ]
-    payload = _payload(
-        server.search_todos, _make_ctx(store), pattern="[unclosed"
-    )
+    assert [(r["line"], r["match"]) for r in payload["results"]] == [(5, "TODO(42)")]
+    payload = _payload(server.search_todos, _make_ctx(store), pattern="[unclosed")
     assert "Invalid pattern" in payload["error"]
     assert payload["project"] == PROJECT
 
 
 def test_search_todos_escapes_like_wildcards_in_markers(store):
-    store.rebuild([
-        _chunk("a.py", 1, "# 100% done marker\nx = 1\n"),
-        _chunk("b.py", 1, "# 100X not a marker\ny = 2\n"),
-    ])
+    store.rebuild(
+        [
+            _chunk("a.py", 1, "# 100% done marker\nx = 1\n"),
+            _chunk("b.py", 1, "# 100X not a marker\ny = 2\n"),
+        ]
+    )
     payload = _payload(server.search_todos, _make_ctx(store), markers="100%")
     files = [r["file_path"] for r in payload["results"]]
     assert files == ["a.py"]
@@ -149,23 +154,26 @@ def test_search_todos_rejects_absolute_file_path(store):
 
 
 def test_search_todos_file_path_filter(store):
-    store.rebuild([
-        _chunk("pkg/a.py", 1, "# TODO one\nx = 1\n"),
-        _chunk("pkg/b.py", 1, "# TODO two\ny = 2\n"),
-    ])
-    payload = _payload(
-        server.search_todos, _make_ctx(store), file_path="pkg/b.py"
+    store.rebuild(
+        [
+            _chunk("pkg/a.py", 1, "# TODO one\nx = 1\n"),
+            _chunk("pkg/b.py", 1, "# TODO two\ny = 2\n"),
+        ]
     )
+    payload = _payload(server.search_todos, _make_ctx(store), file_path="pkg/b.py")
     assert [r["file_path"] for r in payload["results"]] == ["pkg/b.py"]
 
 
 def test_search_todos_all_projects_merges_and_tags(store):
-    store.rebuild([
-        _chunk("a.py", 1, "# TODO alpha\nx = 1\n", project="alpha"),
-        _chunk("b.py", 1, "# FIXME beta\ny = 2\n", project="beta"),
-    ])
+    store.rebuild(
+        [
+            _chunk("a.py", 1, "# TODO alpha\nx = 1\n", project="alpha"),
+            _chunk("b.py", 1, "# FIXME beta\ny = 2\n", project="beta"),
+        ]
+    )
     payload = _payload(
-        server.search_todos, _make_ctx(store, ("alpha", "beta")),
+        server.search_todos,
+        _make_ctx(store, ("alpha", "beta")),
         all_projects=True,
     )
     assert payload["all_projects"] is True
@@ -177,10 +185,12 @@ def test_search_todos_scan_cap_truncates_and_flags(store, monkeypatch):
     from code_intelligence.tools import search as search_tools
 
     monkeypatch.setattr(search_tools, "_TODO_SCAN_CHUNK_CAP", 1)
-    store.rebuild([
-        _chunk("a.py", 1, "# TODO one\nx = 1\n"),
-        _chunk("b.py", 1, "# TODO two\ny = 2\n"),
-    ])
+    store.rebuild(
+        [
+            _chunk("a.py", 1, "# TODO one\nx = 1\n"),
+            _chunk("b.py", 1, "# TODO two\ny = 2\n"),
+        ]
+    )
     payload = _payload(server.search_todos, _make_ctx(store))
     # Only the first chunk (by file path) is scanned; the cap overflow is
     # reported so callers know the scan was cut short.
@@ -197,9 +207,7 @@ def test_search_todos_reports_scan_truncated_false_when_cap_not_hit(store):
 def test_search_todos_pages_results(store):
     source = "\n".join(f"# TODO item {i}" for i in range(5))
     store.rebuild([_chunk("a.py", 1, source)])
-    payload = _payload(
-        server.search_todos, _make_ctx(store), limit=2, offset=2
-    )
+    payload = _payload(server.search_todos, _make_ctx(store), limit=2, offset=2)
     assert payload["count"] == 2
     assert payload["offset"] == 2
     assert payload["total_available"] == 5

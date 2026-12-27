@@ -1,4 +1,3 @@
-
 import re
 import threading
 import time
@@ -121,13 +120,17 @@ class HybridRetriever:
             # Drop test candidates before fusion so tests cannot consume
             # the candidate budget for "how does X work" style queries.
             semantic_results = [
-                item for item in semantic_results if not is_test_chunk(
+                item
+                for item in semantic_results
+                if not is_test_chunk(
                     item.get("file_path") or "",
                     item.get("symbol_name") or "",
                 )
             ]
             lexical_results = [
-                item for item in lexical_results if not is_test_chunk(
+                item
+                for item in lexical_results
+                if not is_test_chunk(
                     item.get("file_path") or "",
                     item.get("symbol_name") or "",
                 )

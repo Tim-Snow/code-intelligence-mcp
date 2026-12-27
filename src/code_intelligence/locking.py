@@ -7,7 +7,6 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-
 logger = logging.getLogger("code-intelligence.locking")
 
 LOCK_FILENAME = "index.lock"
@@ -60,8 +59,9 @@ def _flock(lock_path: Path, *, exclusive: bool, blocking: bool, timeout: float |
 
 
 @contextmanager
-def project_lock(index_path: Path, *, exclusive: bool, blocking: bool = True,
-                 timeout: float | None = None):
+def project_lock(
+    index_path: Path, *, exclusive: bool, blocking: bool = True, timeout: float | None = None
+):
     """Lock a project index against writers in this and other processes.
 
     Whole-project operations (reconciliation, full rebuild) take the lock

@@ -49,9 +49,7 @@ def store(tmp_path):
     # core.py defines helper (1-3). app.py defines run (4-8) and calls
     # helper at line 5. A test file calls helper at line 3.
     db.replace_file(PROJECT, "core.py", [_chunk("core.py", "helper", "function", 1, 3)])
-    db.replace_file_edges(
-        PROJECT, "app.py", [EdgeStub("app.py", 5, "helper", "call", "run")], []
-    )
+    db.replace_file_edges(PROJECT, "app.py", [EdgeStub("app.py", 5, "helper", "call", "run")], [])
     db.replace_file(PROJECT, "app.py", [_chunk("app.py", "run", "function", 4, 8)])
     db.replace_file_edges(
         PROJECT,
@@ -62,16 +60,40 @@ def store(tmp_path):
     db.replace_file(
         PROJECT,
         "tests/test_core.py",
-        [_chunk("tests/test_core.py", "test_helper", "function", 1, 5,
-                 source="def test_helper():\n    helper()\n")],
+        [
+            _chunk(
+                "tests/test_core.py",
+                "test_helper",
+                "function",
+                1,
+                5,
+                source="def test_helper():\n    helper()\n",
+            )
+        ],
     )
     # A two-section ADR record whose first section carries a Status heading.
-    db.replace_file(PROJECT, "docs/adr/0001.md", [
-        _chunk("docs/adr/0001.md", "Use SQLite", "adr", 1, 6,
-               source="## Use SQLite\n\n## Status\n\nAccepted\n"),
-        _chunk("docs/adr/0001.md", "Consequences", "adr", 7, 10,
-               source="## Consequences\n\nBounded store.\n"),
-    ])
+    db.replace_file(
+        PROJECT,
+        "docs/adr/0001.md",
+        [
+            _chunk(
+                "docs/adr/0001.md",
+                "Use SQLite",
+                "adr",
+                1,
+                6,
+                source="## Use SQLite\n\n## Status\n\nAccepted\n",
+            ),
+            _chunk(
+                "docs/adr/0001.md",
+                "Consequences",
+                "adr",
+                7,
+                10,
+                source="## Consequences\n\nBounded store.\n",
+            ),
+        ],
+    )
     yield db
     db.close()
 
@@ -97,8 +119,15 @@ def _make_ctx(store, adr_hits=None):
     """
     hits = adr_hits if adr_hits is not None else [_ADR_HIT]
 
-    def search(query, project=None, limit=10, candidate_limit=40,
-               lexical_weight=1.0, kinds=None, exclude_tests=False):
+    def search(
+        query,
+        project=None,
+        limit=10,
+        candidate_limit=40,
+        lexical_weight=1.0,
+        kinds=None,
+        exclude_tests=False,
+    ):
         if kinds and "adr" in kinds:
             return hits[:limit]
         return []
@@ -117,6 +146,8 @@ def _make_ctx(store, adr_hits=None):
         configured_projects={},
     )
     return SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
+
+
 def test_full_report_sections(store):  # noqa: F811
     ctx = _make_ctx(store)
     payload = json.loads(investigate_symbol("helper", ctx))
@@ -157,7 +188,8 @@ def test_include_flags_omit_sections(store):  # noqa: F811
     ctx = _make_ctx(store)
     payload = json.loads(
         investigate_symbol(
-            "helper", ctx,
+            "helper",
+            ctx,
             include_callers=False,
             include_impact=False,
             include_tests=False,

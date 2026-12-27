@@ -82,26 +82,25 @@ def _existing_test_hits(store: LexicalStore, project: str, symbol_name: str) -> 
         if is_test_chunk(file_path, row["symbol_name"]):
             hits.setdefault(file_path, set()).add(row["symbol_name"])
     return [
-        {"file_path": path, "test_symbols": sorted(names)}
-        for path, names in sorted(hits.items())
+        {"file_path": path, "test_symbols": sorted(names)} for path, names in sorted(hits.items())
     ]
 
 
 def _indexed_test_files(store: LexicalStore, project: str) -> list[str]:
     """Distinct indexed file paths that match the test-file convention."""
     rows = store.fetchall(
-        "SELECT DISTINCT file_path FROM code_chunks WHERE project = ? "
-        "ORDER BY file_path LIMIT ?",
+        "SELECT DISTINCT file_path FROM code_chunks WHERE project = ? ORDER BY file_path LIMIT ?",
         (project, MAX_INDEXED_PATHS),
     )
-    return [row[0] for row in rows if is_test_chunk(row[0])][:MAX_SAMPLE_FILES * 2]
+    return [row[0] for row in rows if is_test_chunk(row[0])][: MAX_SAMPLE_FILES * 2]
 
 
 def _rank_candidates(candidates: list[str], def_file: str) -> list[str]:
     """Order convention samples: module-matching tests first, then the rest."""
     stem = Path(def_file).stem
     module_matches = [
-        path for path in candidates
+        path
+        for path in candidates
         if stem and re.search(rf"(^|[/_]){re.escape(stem)}([./_]|$)", path)
     ]
     others = [path for path in candidates if path not in module_matches]
@@ -162,7 +161,11 @@ def _target_path(def_file: str, language: str, candidates: list[str]) -> str:
     for candidate in candidates:
         candidate_stem = Path(candidate).stem
         if candidate_stem in (
-            f"test_{stem}", f"{stem}_test", f"{stem}.test", f"{stem}Test", f"{stem}Tests",
+            f"test_{stem}",
+            f"{stem}_test",
+            f"{stem}.test",
+            f"{stem}Test",
+            f"{stem}Tests",
         ):
             return candidate
 
@@ -181,9 +184,7 @@ def _target_path(def_file: str, language: str, candidates: list[str]) -> str:
     if language in ("typescript", "tsx"):
         return (path.parent / f"{stem}.test{path.suffix}").as_posix()
     if language in ("java", "kotlin"):
-        suffix = "Tests" if any(
-            Path(c).stem.endswith("Tests") for c in candidates
-        ) else "Test"
+        suffix = "Tests" if any(Path(c).stem.endswith("Tests") for c in candidates) else "Test"
         return (path.parent / f"{_java_name(stem)}{suffix}{path.suffix}").as_posix()
     return (path.parent / f"test_{stem}{path.suffix}").as_posix()
 
@@ -348,8 +349,7 @@ def scaffold_for_symbol(
 
     existing_tests = _existing_test_hits(store, project, symbol_name)
     candidates = _rank_candidates(
-        _indexed_test_files(store, project)
-        + [hit["file_path"] for hit in existing_tests],
+        _indexed_test_files(store, project) + [hit["file_path"] for hit in existing_tests],
         def_file,
     )
 

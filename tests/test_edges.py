@@ -6,7 +6,6 @@ from code_intelligence.chunking.edges import extract_edges
 from code_intelligence.indexing import index_file, remove_file
 from code_intelligence.storage.lexical import LexicalStore
 
-
 PROJECT = "edges-project"
 
 PY_SRC = b"""import os
@@ -97,11 +96,7 @@ def test_self_named_calls_record_receiver():
         b"        return cursor.fetchall()\n"
     )
     edges, _ = extract_edges(src, "python", "file")
-    calls = {
-        e.dst_name: e
-        for e in edges
-        if e.edge_type == "call" and e.src_symbol == e.dst_name
-    }
+    calls = {e.dst_name: e for e in edges if e.edge_type == "call" and e.src_symbol == e.dst_name}
     # `self.fetchall()` inside `fetchall`: receiver recorded.
     assert calls["fetchall"].receiver == "self"
     # Bare `recurse()` inside `recurse`: no receiver.
@@ -109,9 +104,9 @@ def test_self_named_calls_record_receiver():
     # `cursor.fetchall()` inside `run` is not self-named: no receiver stored,
     # and the edge is attributed to `run`.
     cursor_call = [
-        e for e in edges
-        if e.edge_type == "call" and e.dst_name == "fetchall"
-        and e.src_symbol == "run"
+        e
+        for e in edges
+        if e.edge_type == "call" and e.dst_name == "fetchall" and e.src_symbol == "run"
     ]
     assert cursor_call and cursor_call[0].receiver is None
 
@@ -146,7 +141,8 @@ def test_symbol_edges_receiver_column_migration(tmp_path):
         # Legacy rows read as an unresolved (NULL) receiver; new writes populate it.
         assert store.self_call_receivers("p", "fetchall") == [None]
         store.replace_file_edges(
-            "p", "a.py",
+            "p",
+            "a.py",
             [EdgeStub("a.py", 2, "fetchall", "call", symbol="fetchall", receiver="cursor")],
             [],
         )
@@ -172,8 +168,7 @@ def test_same_line_duplicate_keys_collapse_without_constraint_error(tmp_path):
     try:
         store.replace_file_edges("p", "a.py", edges, [])
         rows = store.fetchall(
-            "SELECT receiver FROM symbol_edges "
-            "WHERE project = 'p' AND dst_name = 'foo'",
+            "SELECT receiver FROM symbol_edges WHERE project = 'p' AND dst_name = 'foo'",
             (),
         )
         assert len(rows) == 1
@@ -183,10 +178,7 @@ def test_same_line_duplicate_keys_collapse_without_constraint_error(tmp_path):
 
 def test_python_calls_at_module_level_have_no_symbol():
     edges, _ = extract_edges(
-        b"def f():\n"
-        b"    return inner()\n"
-        b"\n"
-        b"outer()\n",
+        b"def f():\n    return inner()\n\nouter()\n",
         "python",
         "file",
     )
@@ -358,18 +350,14 @@ class ImportStub:
 
 def test_replace_file_edges_is_idempotent_per_file(store):
     store.replace_file_edges(PROJECT, "a.py", [EdgeStub("a.py", 1, "foo", "call")], [])
-    store.replace_file_edges(
-        PROJECT, "a.py", [EdgeStub("a.py", 9, "bar", "reference")], []
-    )
+    store.replace_file_edges(PROJECT, "a.py", [EdgeStub("a.py", 9, "bar", "reference")], [])
     assert store.edge_count(PROJECT) == 1
     assert store.edges_for_name(PROJECT, "bar")
     assert store.edges_for_name(PROJECT, "foo") == []
 
 
 def test_replace_file_edges_stores_imports(store):
-    store.replace_file_edges(
-        PROJECT, "a.py", [], [ImportStub("a.py", "pathlib", "Path", "python")]
-    )
+    store.replace_file_edges(PROJECT, "a.py", [], [ImportStub("a.py", "pathlib", "Path", "python")])
     rows = store.edges_for_name(PROJECT, "Path", edge_type="import")
     assert len(rows) == 1
     assert rows[0]["edge_type"] == "import"
@@ -413,24 +401,11 @@ def test_replace_file_edges_collapses_extraction_duplicates(store):
     store.replace_file_edges(PROJECT, "a.py", edges, imports)
 
     assert (
-        len(
-            [
-                r
-                for r in store.edges_for_name(PROJECT, "self")
-                if r["edge_type"] == "reference"
-            ]
-        )
+        len([r for r in store.edges_for_name(PROJECT, "self") if r["edge_type"] == "reference"])
         == 1
     )
     assert (
-        len(
-            [
-                r
-                for r in store.edges_for_name(PROJECT, "x")
-                if r["edge_type"] == "reference"
-            ]
-        )
-        == 1
+        len([r for r in store.edges_for_name(PROJECT, "x") if r["edge_type"] == "reference"]) == 1
     )
     assert len(store.edges_for_name(PROJECT, "os", edge_type="import")) == 1
 
@@ -449,12 +424,9 @@ def test_edges_for_name_filters_by_type(store):
         "call",
         "reference",
     }
+    assert all(r["edge_type"] == "call" for r in store.edges_for_name(PROJECT, "helper", "call"))
     assert all(
-        r["edge_type"] == "call" for r in store.edges_for_name(PROJECT, "helper", "call")
-    )
-    assert all(
-        r["edge_type"] == "reference"
-        for r in store.edges_for_name(PROJECT, "helper", "reference")
+        r["edge_type"] == "reference" for r in store.edges_for_name(PROJECT, "helper", "reference")
     )
 
 
@@ -549,9 +521,7 @@ class MemoryVectorStore:
         self.files = {}
 
     def replace_file(self, _project, path, embedded):
-        self.files[path] = [
-            (path, item.chunk.symbol_id, item.chunk.source) for item in embedded
-        ]
+        self.files[path] = [(path, item.chunk.symbol_id, item.chunk.source) for item in embedded]
 
     def delete_file(self, _project, path):
         self.files.pop(path, None)

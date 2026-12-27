@@ -121,14 +121,14 @@ class MemoryStore:
             )
             self.connection.commit()
             row = self.connection.execute(
-                "SELECT id, kind, content, created_at, updated_at "
-                "FROM memory_notes WHERE id = ?",
+                "SELECT id, kind, content, created_at, updated_at FROM memory_notes WHERE id = ?",
                 (note_id,),
             ).fetchone()
         return self._as_dict(row)
 
-    def list_notes(self, kind: str | None = None, offset: int = 0,
-                   limit: int = 50) -> tuple[list[dict], int]:
+    def list_notes(
+        self, kind: str | None = None, offset: int = 0, limit: int = 50
+    ) -> tuple[list[dict], int]:
         """Return ``(rows, total)`` with newest notes first.
 
         ``total`` is the exact number of notes (filtered by ``kind`` when
@@ -146,8 +146,7 @@ class MemoryStore:
             ).fetchall()
         return [self._as_dict(row) for row in rows], total
 
-    def search(self, query: str, offset: int = 0,
-               limit: int = 50) -> tuple[list[dict], int]:
+    def search(self, query: str, offset: int = 0, limit: int = 50) -> tuple[list[dict], int]:
         """Case-insensitive literal substring search over note content.
 
         Returns ``(rows, total)`` with newest matches first; ``total`` is
@@ -193,8 +192,7 @@ class MemoryStore:
                 raise MemoryError(f"no note with id {note_id}")
             self.connection.commit()
             row = self.connection.execute(
-                "SELECT id, kind, content, created_at, updated_at "
-                "FROM memory_notes WHERE id = ?",
+                "SELECT id, kind, content, created_at, updated_at FROM memory_notes WHERE id = ?",
                 (note_id,),
             ).fetchone()
         return self._as_dict(row)
@@ -202,17 +200,13 @@ class MemoryStore:
     def remove(self, note_id: int) -> bool:
         """Delete one note by ``id``; return whether it existed."""
         with self._lock:
-            cursor = self.connection.execute(
-                "DELETE FROM memory_notes WHERE id = ?", (note_id,)
-            )
+            cursor = self.connection.execute("DELETE FROM memory_notes WHERE id = ?", (note_id,))
             self.connection.commit()
             return cursor.rowcount > 0
 
     def count(self) -> int:
         with self._lock:
-            return self.connection.execute(
-                "SELECT COUNT(*) FROM memory_notes"
-            ).fetchone()[0]
+            return self.connection.execute("SELECT COUNT(*) FROM memory_notes").fetchone()[0]
 
     def close(self):
         with self._lock:

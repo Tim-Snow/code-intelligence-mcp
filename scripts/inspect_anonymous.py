@@ -1,4 +1,3 @@
-
 from _common import root_parser
 
 from code_intelligence.discovery import discover_files
@@ -34,10 +33,7 @@ def main():
                 print(f"Parent: {parent.type if parent else None}")
                 print(f"Grandparent: {grandparent.type if grandparent else None}")
                 print(f"Line: {node.start_point.row + 1}")
-                print(
-                    node.text.decode("utf-8", errors="replace")[:120]
-                    .replace("\n", " ")
-                )
+                print(node.text.decode("utf-8", errors="replace")[:120].replace("\n", " "))
 
                 counts[language] += 1
 

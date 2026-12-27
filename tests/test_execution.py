@@ -28,7 +28,7 @@ def python_project(tmp_path):
     """A minimal pytest project with one passing and one failing test."""
     root = tmp_path / "proj"
     (root / "pkg").mkdir(parents=True)
-    (root / "pyproject.toml").write_text("[project]\nname = \"demo\"\n")
+    (root / "pyproject.toml").write_text('[project]\nname = "demo"\n')
     (root / "pkg" / "__init__.py").write_text("")
     (root / "pkg" / "app.py").write_text(
         "def add(a, b):\n    return a + b\n\n"
@@ -98,9 +98,7 @@ def test_no_runner_raises(tmp_path):
 def test_detect_npm_subdir_monorepo(tmp_path):
     (tmp_path / "client").mkdir()
     (tmp_path / "client" / "package.json").write_text("{}")
-    assert execops.detect_runner(tmp_path) == execops.Runner(
-        "npm", "javascript", Path("client")
-    )
+    assert execops.detect_runner(tmp_path) == execops.Runner("npm", "javascript", Path("client"))
 
 
 def test_detect_ambiguous_monorepo(tmp_path):
@@ -153,9 +151,7 @@ def test_npm_build_reads_subpackage_manifest(tmp_path):
         '{"name": "c", "scripts": {"build": "vite build"}}'
     )
     runner = execops.Runner("npm", "javascript", Path("client"))
-    assert execops._build_command(tmp_path, runner) == [
-        "npm", "run", "build", "--silent"
-    ]
+    assert execops._build_command(tmp_path, runner) == ["npm", "run", "build", "--silent"]
 
 
 def test_npm_build_missing_script_in_package_dir(tmp_path):
@@ -181,7 +177,7 @@ def test_validate_file_path_ok():
     assert execops.validate_file_path("a\\b.py") == "a/b.py"
 
 
-@pytest.mark.parametrize("bad", ["/abs.py", "a/../b.py", "..", ".", ""])
+@pytest.mark.parametrize("bad", ["/abs.py", "a/../b.py", "..", ".", "", "-q", "--help"])
 def test_validate_file_path_rejects(bad):
     with pytest.raises(ExecutionError):
         execops.validate_file_path(bad)
@@ -192,10 +188,26 @@ def test_missing_test_file_rejected(python_project):
         execops.run_tests(python_project, file_path="nope.py")
 
 
-@pytest.mark.parametrize("bad", ["", "   ", "a\x00b"])
+@pytest.mark.parametrize("bad", ["", "   ", "a\x00b", "-k", "--run"])
 def test_empty_test_name_rejected(python_project, bad):
     with pytest.raises(ExecutionError):
         execops.run_tests(python_project, test_name=bad)
+
+
+def test_subprocess_env_is_allowlisted(monkeypatch):
+    monkeypatch.setenv("PATH", "/usr/bin")
+    monkeypatch.setenv("SECRET_TOKEN", "do-not-leak")
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-x")
+    env = execops._subprocess_env()
+    assert env["PATH"] == "/usr/bin"
+    assert "SECRET_TOKEN" not in env
+    assert "PYTEST_ADDOPTS" not in env
+    assert env["CI"] == "1"
+
+
+def test_execution_lock_is_per_workdir(tmp_path):
+    assert execops._execution_lock(tmp_path) is execops._execution_lock(tmp_path)
+    assert execops._execution_lock(tmp_path) is not execops._execution_lock(tmp_path / "sub")
 
 
 # --- Command construction ----------------------------------------------------
@@ -211,7 +223,7 @@ def test_pytest_command_with_test_name(python_project):
     runner = execops.Runner("pytest", "python")
     cmd = execops._test_command(python_project, runner, None, "test_ok")
     assert "-k" in cmd and cmd[cmd.index("-k") + 1] == "test_ok"
-    assert not any(part.endswith(".py") for part in cmd[cmd.index("-k") + 1:])
+    assert not any(part.endswith(".py") for part in cmd[cmd.index("-k") + 1 :])
 
 
 def test_cargo_command_with_test_name(tmp_path):
@@ -260,7 +272,7 @@ def test_npm_build_requires_script(tmp_path):
 
 
 def test_check_mode_rejected(tmp_path):
-    (tmp_path / "pyproject.toml").write_text("[project]\nname = \"demo\"\n")
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "demo"\n')
     with pytest.raises(ExecutionError):
         execops.run_check(tmp_path, mode="styles")
 
@@ -293,21 +305,15 @@ def test_check_plan_go_format_flags_unformatted(tmp_path):
 
 def test_check_plan_npm_requires_lint_and_prettier(tmp_path):
     (tmp_path / "package.json").write_text('{"name": "x"}')
-    plan = execops._check_plan(
-        tmp_path, execops.Runner("npm", "javascript"), "all"
-    )
+    plan = execops._check_plan(tmp_path, execops.Runner("npm", "javascript"), "all")
     assert all(not item["cmd"] and item.get("reason") for item in plan)
     with pytest.raises(ExecutionError, match="No lint/format checks"):
         execops.run_check(tmp_path, mode="all")
 
 
 def test_check_plan_npm_lint_script(tmp_path):
-    (tmp_path / "package.json").write_text(
-        '{"name": "x", "scripts": {"lint": "eslint ."}}'
-    )
-    plan = execops._check_plan(
-        tmp_path, execops.Runner("npm", "javascript"), "lint"
-    )
+    (tmp_path / "package.json").write_text('{"name": "x", "scripts": {"lint": "eslint ."}}')
+    plan = execops._check_plan(tmp_path, execops.Runner("npm", "javascript"), "lint")
     assert plan[0]["cmd"][:4] == ["npm", "run", "lint", "--silent"]
 
 
@@ -315,9 +321,7 @@ def test_check_plan_npm_typecheck_script(tmp_path):
     (tmp_path / "package.json").write_text(
         '{"name": "x", "scripts": {"typecheck": "tsc --noEmit"}}'
     )
-    plan = execops._check_plan(
-        tmp_path, execops.Runner("npm", "javascript"), "lint"
-    )
+    plan = execops._check_plan(tmp_path, execops.Runner("npm", "javascript"), "lint")
     typecheck = next(item for item in plan if item["name"] == "typecheck")
     assert typecheck["cmd"][:4] == ["npm", "run", "typecheck", "--silent"]
     lint = next(item for item in plan if item["name"] == "lint")
@@ -328,9 +332,7 @@ def test_check_plan_npm_typecheck_omitted_in_format_mode(tmp_path):
     (tmp_path / "package.json").write_text(
         '{"name": "x", "scripts": {"typecheck": "tsc --noEmit"}}'
     )
-    plan = execops._check_plan(
-        tmp_path, execops.Runner("npm", "javascript"), "format"
-    )
+    plan = execops._check_plan(tmp_path, execops.Runner("npm", "javascript"), "format")
     assert all(item["name"] != "typecheck" for item in plan)
 
 
@@ -526,9 +528,7 @@ def test_run_tests_live(python_project):
 @pytest.mark.skipif(not PYTEST_AVAILABLE, reason="no venv pytest")
 def test_run_test_for_file_live(python_project):
     _link_venv(python_project)
-    (python_project / "test_only_ok.py").write_text(
-        "def test_ok():\n    assert 1\n"
-    )
+    (python_project / "test_only_ok.py").write_text("def test_ok():\n    assert 1\n")
     result = execops.run_tests(python_project, file_path="test_only_ok.py")
     assert result["success"] is True
     assert "test_bad" not in result["stdout"]
@@ -556,7 +556,7 @@ def test_build_scope_excludes_test_dirs(tmp_path):
     root = tmp_path / "proj"
     (root / "pkg").mkdir(parents=True)
     (root / "tests").mkdir()
-    (root / "pyproject.toml").write_text("[project]\nname = \"demo\"\n")
+    (root / "pyproject.toml").write_text('[project]\nname = "demo"\n')
     (root / "pkg" / "app.py").write_text("def add(a, b):\n    return a + b\n")
     (root / "tests" / "test_app.py").write_text("def test_ok():\n    assert 1\n")
     dirs = execops._python_source_dirs(root)
@@ -591,10 +591,7 @@ def test_run_tests_output_capped(python_project):
     _link_venv(python_project)
     # Failing test so pytest emits the captured stdout for it.
     (python_project / "test_big.py").write_text(
-        "def test_big():\n"
-        "    print('x' * 60000)\n"
-        "    print('y' * 60000)\n"
-        "    assert False\n"
+        "def test_big():\n    print('x' * 60000)\n    print('y' * 60000)\n    assert False\n"
     )
     result = execops.run_tests(python_project, file_path="test_big.py")
     assert result["truncated"] is True
@@ -620,7 +617,7 @@ def test_get_test_failures_live(python_project):
 def test_get_test_failures_passed_project(tmp_path):
     root = tmp_path / "ok"
     root.mkdir()
-    (root / "pyproject.toml").write_text("[project]\nname = \"ok\"\n")
+    (root / "pyproject.toml").write_text('[project]\nname = "ok"\n')
     (root / "test_one.py").write_text("def test_one():\n    assert 1\n")
     _link_venv(root)
     result = execops.get_test_failures(root)
@@ -674,11 +671,8 @@ def test_get_coverage_file_scoping(python_project):
 def test_timeout_kills_process(tmp_path):
     root = tmp_path / "slow"
     root.mkdir()
-    (root / "pyproject.toml").write_text("[project]\nname = \"slow\"\n")
-    (root / "test_slow.py").write_text(
-        "import time\n\n"
-        "def test_slow():\n    time.sleep(30)\n"
-    )
+    (root / "pyproject.toml").write_text('[project]\nname = "slow"\n')
+    (root / "test_slow.py").write_text("import time\n\ndef test_slow():\n    time.sleep(30)\n")
     _link_venv(root)
     started = time.monotonic()
     with pytest.raises(ExecutionError) as exc:
@@ -705,7 +699,7 @@ def _skip_if_no_ruff():
 def test_run_check_python_live(tmp_path):
     root = tmp_path / "clean"
     root.mkdir()
-    (root / "pyproject.toml").write_text("[project]\nname = \"clean\"\n")
+    (root / "pyproject.toml").write_text('[project]\nname = "clean"\n')
     (root / "app.py").write_text("def add(a, b):\n    return a + b\n")
     _link_venv(root)
     _skip_if_no_ruff()
@@ -721,7 +715,7 @@ def test_run_check_python_live(tmp_path):
 def test_run_check_reports_findings(tmp_path):
     root = tmp_path / "dirty"
     root.mkdir()
-    (root / "pyproject.toml").write_text("[project]\nname = \"dirty\"\n")
+    (root / "pyproject.toml").write_text('[project]\nname = "dirty"\n')
     # F401 (unused import) fails the lint check; the file is formatted fine.
     (root / "app.py").write_text("import os\n\n\ndef add(a, b):\n    return a + b\n")
     _link_venv(root)
@@ -739,7 +733,7 @@ def test_run_check_reports_findings(tmp_path):
 def test_run_check_requires_ruff(tmp_path):
     root = tmp_path / "no_ruff"
     root.mkdir()
-    (root / "pyproject.toml").write_text("[project]\nname = \"no_ruff\"\n")
+    (root / "pyproject.toml").write_text('[project]\nname = "no_ruff"\n')
     (root / "app.py").write_text("def add(a, b):\n    return a + b\n")
     _link_venv(root)
     import importlib.util

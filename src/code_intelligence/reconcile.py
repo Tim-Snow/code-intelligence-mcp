@@ -20,7 +20,6 @@ from code_intelligence.storage.manifest import (
 )
 from code_intelligence.storage.metadata import save_index_metadata
 
-
 logger = logging.getLogger("code-intelligence.reconcile")
 
 MANIFEST_FILENAME = "file_manifest.json"
@@ -51,12 +50,7 @@ class ConsistencyReport:
 
     @property
     def consistent(self) -> bool:
-        return not (
-            self.diverged
-            or self.stale
-            or self.orphaned
-            or self.missing_edges
-        )
+        return not (self.diverged or self.stale or self.orphaned or self.missing_edges)
 
 
 def _records(rows) -> dict[str, Counter]:
@@ -96,9 +90,7 @@ def check_project(
 
     current, changed, deleted, _unchanged = compare_files(root, files, previous)
     diverged = {
-        path
-        for path in set(lexical) | set(vector)
-        if lexical.get(path) != vector.get(path)
+        path for path in set(lexical) | set(vector) if lexical.get(path) != vector.get(path)
     }
     orphaned = (deleted | set(lexical) | set(vector)) - set(current)
     stale = set(changed) | (diverged & set(current))
@@ -141,6 +133,7 @@ def reconcile_project(
 
     Returns the report describing what was wrong before the repair.
     """
+
     def stopped():
         if stop_check is not None:
             stop_check()
@@ -170,9 +163,7 @@ def reconcile_project(
             )
         except FileNotFoundError:
             # Deleted after discovery.
-            remove_file(
-                project, source_file.relative_path, vector_store, lexical_store
-            )
+            remove_file(project, source_file.relative_path, vector_store, lexical_store)
             current.pop(source_file.relative_path, None)
             return
         if on_indexed:
@@ -198,8 +189,7 @@ def reconcile_project(
     lexical_count = lexical_store.count(project)
     if vector_count != lexical_count:
         logger.warning(
-            "Index count mismatch for %s (Qdrant=%d, SQLite=%d); "
-            "rebuilding project index",
+            "Index count mismatch for %s (Qdrant=%d, SQLite=%d); rebuilding project index",
             project,
             vector_count,
             lexical_count,
@@ -232,9 +222,7 @@ def reconcile_project(
                 )
             except FileNotFoundError:
                 # Deleted after discovery; drop it from both stores.
-                remove_file(
-                    project, source_file.relative_path, vector_store, lexical_store
-                )
+                remove_file(project, source_file.relative_path, vector_store, lexical_store)
                 current.pop(source_file.relative_path, None)
         if report.missing_edges:
             logger.info(

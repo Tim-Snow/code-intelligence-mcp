@@ -12,7 +12,6 @@ from code_intelligence.chunking.ast import CodeChunk
 from code_intelligence.retrieval.hybrid import HybridRetriever
 from code_intelligence.storage.lexical import LexicalStore
 
-
 FIXTURE = Path(__file__).parent / "fixtures" / "retrieval_cases.json"
 
 CORPUS = [
@@ -99,22 +98,21 @@ def test_hybrid_retrieval_quality_regression(tmp_path):
         for file_path, file_chunks in by_file.items():
             lexical.replace_file("evaluation", file_path, file_chunks)
 
-        semantic_orders = {
-            case["query"]: case["semantic_order"]
-            for case in cases
-        }
+        semantic_orders = {case["query"]: case["semantic_order"] for case in cases}
         retriever = HybridRetriever(
             embedder=FakeEmbedder(),
-            vector_store=FixtureVectorStore([
-                {
-                    "symbol_name": chunk.symbol_name,
-                    "symbol_id": chunk.symbol_id,
-                    "file_path": chunk.file_path,
-                    "source": chunk.source,
-                    "qualified_name": chunk.qualified_name,
-                }
-                for chunk in chunks
-            ]),
+            vector_store=FixtureVectorStore(
+                [
+                    {
+                        "symbol_name": chunk.symbol_name,
+                        "symbol_id": chunk.symbol_id,
+                        "file_path": chunk.file_path,
+                        "source": chunk.source,
+                        "qualified_name": chunk.qualified_name,
+                    }
+                    for chunk in chunks
+                ]
+            ),
             lexical_store=lexical,
         )
 
@@ -124,9 +122,9 @@ def test_hybrid_retrieval_quality_regression(tmp_path):
         for case in cases:
             # The fake embedding adapter returns this fixed candidate order;
             # the real lexical index supplies the independent second ranking.
-            retriever.embedder.embed_texts = (
-                lambda _texts, order=semantic_orders[case["query"]]: [order]
-            )
+            retriever.embedder.embed_texts = lambda _texts, order=semantic_orders[case["query"]]: [
+                order
+            ]
             results = retriever.search(
                 case["query"],
                 project="evaluation",

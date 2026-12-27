@@ -21,8 +21,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from code_intelligence import dataflow
-from code_intelligence import server
+from code_intelligence import dataflow, server
 from code_intelligence.app import AppContext
 
 
@@ -64,19 +63,14 @@ def _make_runtime(name: str, root: Path) -> SimpleNamespace:
 
 
 def _make_ctx(project_names: list[str], roots: dict[str, Path]) -> SimpleNamespace:
-    projects = {
-        name: _make_runtime(name, roots.get(name, Path(".")))
-        for name in project_names
-    }
+    projects = {name: _make_runtime(name, roots.get(name, Path("."))) for name in project_names}
     state = AppContext(
         projects=projects,
         embedder=object(),
         lock=threading.RLock(),
         configured_projects={},
     )
-    return SimpleNamespace(
-        request_context=SimpleNamespace(lifespan_context=state)
-    )
+    return SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
 
 
 def _payload(handler, *args, **kwargs):
@@ -183,9 +177,7 @@ def test_search_code_all_projects_exact_total_when_no_project_capped():
         configured_projects={},
     )
     ctx = SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
-    payload = _payload(
-        server.search_code, "q", ctx, all_projects=True, limit=2, offset=0
-    )
+    payload = _payload(server.search_code, "q", ctx, all_projects=True, limit=2, offset=0)
     assert payload["total_available"] == 2
     assert payload["count"] == 2
     assert payload["truncated"] is False
@@ -220,9 +212,7 @@ def test_search_code_all_projects_total_unknown_when_project_capped():
         configured_projects={},
     )
     ctx = SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
-    payload = _payload(
-        server.search_code, "q", ctx, all_projects=True, limit=2, offset=0
-    )
+    payload = _payload(server.search_code, "q", ctx, all_projects=True, limit=2, offset=0)
     assert payload["total_available"] is None
     assert payload["truncated"] is True
 
@@ -270,9 +260,7 @@ def test_dataflow_trace_inner_error_stays_plain(monkeypatch):
         raise ValueError("bad symbol id")
 
     monkeypatch.setattr(dataflow, "trace_data_flow", _raise)
-    payload = asyncio.run(
-        _async_payload(server.dataflow_trace, "sym", ctx, project="alpha")
-    )
+    payload = asyncio.run(_async_payload(server.dataflow_trace, "sym", ctx, project="alpha"))
     assert "error" in payload
     assert payload["project"] == "alpha"
     assert payload["symbol_id"] == "sym"
@@ -296,9 +284,7 @@ def project_roots(tmp_path: Path):
 
 def test_find_files_all_projects_merges(project_roots):
     ctx = _make_ctx(list(project_roots), project_roots)
-    payload = asyncio.run(
-        _async_payload(server.find_files, ctx, pattern="*.py", all_projects=True)
-    )
+    payload = asyncio.run(_async_payload(server.find_files, ctx, pattern="*.py", all_projects=True))
     assert payload["all_projects"] is True
     assert payload["count"] == 2
     projects = {entry["project"] for entry in payload["files"]}
@@ -308,9 +294,7 @@ def test_find_files_all_projects_merges(project_roots):
 
 def test_find_files_single_project_unchanged(project_roots):
     ctx = _make_ctx(list(project_roots), project_roots)
-    payload = asyncio.run(
-        _async_payload(server.find_files, ctx, pattern="*.py", project="alpha")
-    )
+    payload = asyncio.run(_async_payload(server.find_files, ctx, pattern="*.py", project="alpha"))
     # Non-all_projects mode goes through _filesystem_call.
     assert "all_projects" not in payload
     assert payload["count"] == 1
@@ -321,9 +305,7 @@ def test_find_files_recursive_flag_threads_through(project_roots):
     (project_roots["alpha"] / "pkg" / "sub.py").write_text("x = 1\n")
     ctx = _make_ctx(list(project_roots), project_roots)
 
-    recursive = asyncio.run(
-        _async_payload(server.find_files, ctx, pattern="*.py", project="alpha")
-    )
+    recursive = asyncio.run(_async_payload(server.find_files, ctx, pattern="*.py", project="alpha"))
     assert {entry["path"] for entry in recursive["files"]} == {
         "module.py",
         "pkg/sub.py",
@@ -345,9 +327,7 @@ def test_find_files_recursive_flag_threads_through(project_roots):
 
 def test_search_text_all_projects_merges(project_roots):
     ctx = _make_ctx(list(project_roots), project_roots)
-    payload = asyncio.run(
-        _async_payload(server.search_text, ctx, query="token", all_projects=True)
-    )
+    payload = asyncio.run(_async_payload(server.search_text, ctx, query="token", all_projects=True))
     assert payload["all_projects"] is True
     assert payload["count"] == 4  # 'token' appears in two files per project
     projects = {entry["project"] for entry in payload["results"]}
@@ -358,9 +338,7 @@ def test_search_text_all_projects_merges(project_roots):
 def test_search_text_all_projects_no_hint(project_roots):
     # all_projects=True must not raise the ambiguity hint with N projects.
     ctx = _make_ctx(list(project_roots), project_roots)
-    payload = asyncio.run(
-        _async_payload(server.search_text, ctx, query="token", all_projects=True)
-    )
+    payload = asyncio.run(_async_payload(server.search_text, ctx, query="token", all_projects=True))
     assert "error" not in payload
     assert "available_projects" not in payload
 
@@ -687,9 +665,7 @@ def test_references_out_all_projects_merges_and_tags(monkeypatch):
     monkeypatch.setattr(
         navigation,
         "references_out",
-        lambda store, project, path, limit: [
-            {"symbol_name": f"ref_{project}", "src_line": 3}
-        ],
+        lambda store, project, path, limit: [{"symbol_name": f"ref_{project}", "src_line": 3}],
     )
     ctx = _make_ctx(["alpha", "beta"], {})
     payload = _payload(server.references_out, "module.py", ctx, all_projects=True)
@@ -803,20 +779,36 @@ def _make_symbol_store_ctx(matching: dict) -> SimpleNamespace:
 def test_get_symbol_all_projects_lists_every_match():
     # A symbol_id is only unique within its project: both projects carry the
     # same id and both matches must be reported.
-    ctx = _make_symbol_store_ctx({
-        "alpha": {"symbol_id": "main.py::main", "symbol_name": "main", "source": "def main_alpha(): ..."},
-        "beta": {"symbol_id": "main.py::main", "symbol_name": "main", "source": "def main_beta(): ..."},
-    })
+    ctx = _make_symbol_store_ctx(
+        {
+            "alpha": {
+                "symbol_id": "main.py::main",
+                "symbol_name": "main",
+                "source": "def main_alpha(): ...",
+            },
+            "beta": {
+                "symbol_id": "main.py::main",
+                "symbol_name": "main",
+                "source": "def main_beta(): ...",
+            },
+        }
+    )
     payload = _payload(server.get_symbol, "main.py::main", ctx, all_projects=True)
     assert payload["all_projects"] is True
     assert {match["project"] for match in payload["matches"]} == {"alpha", "beta"}
 
 
 def test_get_symbol_all_projects_reports_only_matching_projects():
-    ctx = _make_symbol_store_ctx({
-        "alpha": {"symbol_id": "main.py::main", "symbol_name": "main", "source": "def main_alpha(): ..."},
-        "beta": None,
-    })
+    ctx = _make_symbol_store_ctx(
+        {
+            "alpha": {
+                "symbol_id": "main.py::main",
+                "symbol_name": "main",
+                "source": "def main_alpha(): ...",
+            },
+            "beta": None,
+        }
+    )
     payload = _payload(server.get_symbol, "main.py::main", ctx, all_projects=True)
     assert payload["all_projects"] is True
     assert len(payload["matches"]) == 1
@@ -833,9 +825,15 @@ def test_get_symbol_all_projects_not_found_error():
 
 
 def test_get_symbol_single_project_shape_unchanged():
-    ctx = _make_symbol_store_ctx({
-        "alpha": {"symbol_id": "main.py::main", "symbol_name": "main", "source": "def main_alpha(): ..."},
-    })
+    ctx = _make_symbol_store_ctx(
+        {
+            "alpha": {
+                "symbol_id": "main.py::main",
+                "symbol_name": "main",
+                "source": "def main_alpha(): ...",
+            },
+        }
+    )
     payload = _payload(server.get_symbol, "main.py::main", ctx, project="alpha")
     assert "all_projects" not in payload
     assert "project" not in payload

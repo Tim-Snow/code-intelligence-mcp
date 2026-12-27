@@ -20,14 +20,20 @@ PROJECT = "demo"
 
 def _code(relative_path: str, source: str, language: str):
     return extract_chunks(
-        Path(relative_path), relative_path, language, source.encode("utf-8"),
+        Path(relative_path),
+        relative_path,
+        language,
+        source.encode("utf-8"),
         PROJECT,
     )
 
 
 def _doc(relative_path: str, text: str, language: str):
     return extract_doc_chunks(
-        Path(relative_path), relative_path, language, text.encode("utf-8"),
+        Path(relative_path),
+        relative_path,
+        language,
+        text.encode("utf-8"),
         PROJECT,
     )
 
@@ -42,9 +48,7 @@ def _assert_readable(relative_path: str, symbol_id: str) -> None:
 
 
 def test_code_symbol_id_is_position_based_and_readable():
-    chunks = _code(
-        "clause.ts", "const a = () => 1;\nexport const c = () => 3;\n", "typescript"
-    )
+    chunks = _code("clause.ts", "const a = () => 1;\nexport const c = () => 3;\n", "typescript")
     assert chunks
     for chunk in chunks:
         _assert_readable("clause.ts", chunk.symbol_id)
@@ -84,12 +88,7 @@ def test_code_symbol_ids_unique_within_a_file():
 def test_doc_symbol_ids_are_span_based_and_unique():
     # Repeated headings used to collide on ``file:start_line``; the span
     # (start_line..end_line) must disambiguate them.
-    text = (
-        "# Overview\nintro\n"
-        "## Setup\nsteps\n"
-        "## Setup\nmore steps\n"
-        "# Overview\nagain\n"
-    )
+    text = "# Overview\nintro\n## Setup\nsteps\n## Setup\nmore steps\n# Overview\nagain\n"
     chunks = _doc("dup.md", text, "markdown")
     assert [c.symbol_name for c in chunks].count("Setup") >= 2
     ids = [c.symbol_id for c in chunks]

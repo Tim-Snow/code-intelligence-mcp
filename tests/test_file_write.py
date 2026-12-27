@@ -17,11 +17,8 @@ import pytest
 
 from code_intelligence import filesystem_tools as fstools
 from code_intelligence.filesystem_tools import FilesystemError
-
-from code_intelligence.tools.filesystem import (
-    delete_file as server_delete_file,
-    write_file as server_write_file,
-)
+from code_intelligence.tools.filesystem import delete_file as server_delete_file
+from code_intelligence.tools.filesystem import write_file as server_write_file
 
 
 @pytest.fixture
@@ -169,7 +166,11 @@ def test_handler_write_existing_is_error(tmp_path):
 def test_handler_write_overwrite_reindexes(tmp_path):
     state, recorded, root = _make_state(tmp_path)
     payload = _call(
-        server_write_file, state, path="mod.py", content="def other():\n    return 3\n", overwrite=True
+        server_write_file,
+        state,
+        path="mod.py",
+        content="def other():\n    return 3\n",
+        overwrite=True,
     )
     assert payload["created"] is False
     assert payload["reindexed"] is True
@@ -205,9 +206,7 @@ def test_handler_write_defers_when_project_lock_held(tmp_path):
     lock_path = state.projects["proj"].index_path / "index.lock"
     with lock_path.open("a") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        payload = _call(
-            server_write_file, state, path="added.py", content="x = 1\n", wait=False
-        )
+        payload = _call(server_write_file, state, path="added.py", content="x = 1\n", wait=False)
     assert payload["reindexed"] is False
     assert "deferred" in payload["index_note"]
     assert (root / "added.py").exists()
@@ -221,7 +220,9 @@ def test_handler_write_waits_for_project_lock(tmp_path):
     releaser = threading.Timer(0.3, release.set)
     releaser.start()
     try:
-        payload = _call(server_write_file, state, path="added.py", content="def new():\n    return 2\n")
+        payload = _call(
+            server_write_file, state, path="added.py", content="def new():\n    return 2\n"
+        )
     finally:
         release.set()
         holder.join(10)

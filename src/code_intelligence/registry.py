@@ -5,6 +5,7 @@ prepare the index directory, open the stores, build the retriever, register
 the runtime and watcher), the ``projects.yaml`` reconciler and the MCP
 application lifespan. Application state lives in :mod:`code_intelligence.app`.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -19,14 +20,14 @@ from typing import AsyncIterator
 import yaml
 from mcp.server import MCPServer
 
-from code_intelligence.app import AppContext, ProjectRuntime
-from code_intelligence.background_indexing import BackgroundIndexer
 from code_intelligence import commit_message as cmops
 from code_intelligence import database as databaseops
 from code_intelligence import diagnostics as diagops
 from code_intelligence import execution as execops
 from code_intelligence import filesystem_tools as fstools
 from code_intelligence import git as gitops
+from code_intelligence.app import AppContext, ProjectRuntime
+from code_intelligence.background_indexing import BackgroundIndexer
 from code_intelligence.constants import (
     DEFAULT_OLLAMA_BASE_URL,
     DEFAULT_QDRANT_TIMEOUT,
@@ -46,7 +47,6 @@ from code_intelligence.storage.qdrant import (
 )
 from code_intelligence.watcher import ProjectWatcher
 
-
 BASE_DIR = Path(__file__).resolve().parents[2]
 PROJECTS_CONFIG = BASE_DIR / "config" / "projects.yaml"
 INDEXING_CONFIG = BASE_DIR / "config" / "indexing.yaml"
@@ -54,6 +54,7 @@ INDEXING_CONFIG = BASE_DIR / "config" / "indexing.yaml"
 DEFAULT_REPAIR_INTERVAL_SECONDS = 300.0
 
 logger = logging.getLogger("code-intelligence")
+
 
 def initialize_project_index(
     name: str,
@@ -82,17 +83,11 @@ def initialize_project_index(
 
     if metadata:
         if metadata.get("project") != name:
-            raise ValueError(
-                f"Index at {index_path} belongs to another project"
-            )
+            raise ValueError(f"Index at {index_path} belongs to another project")
         if metadata.get("embedding_model") != embedder.model:
-            raise ValueError(
-                f"Embedding model mismatch for project '{name}'"
-            )
+            raise ValueError(f"Embedding model mismatch for project '{name}'")
         if metadata.get("embedding_dimensions") != dimensions:
-            raise ValueError(
-                f"Embedding dimensions mismatch for project '{name}'"
-            )
+            raise ValueError(f"Embedding dimensions mismatch for project '{name}'")
 
     vector_store = CodeVectorStore(
         url=qdrant_url,
@@ -194,15 +189,17 @@ async def _initialize_project_index_async(
     qdrant_url: str,
     qdrant_timeout: int,
 ) -> ProjectRuntime:
-    task = asyncio.create_task(asyncio.to_thread(
-        initialize_project_index,
-        name,
-        config,
-        embedder,
-        dimensions,
-        qdrant_url,
-        qdrant_timeout,
-    ))
+    task = asyncio.create_task(
+        asyncio.to_thread(
+            initialize_project_index,
+            name,
+            config,
+            embedder,
+            dimensions,
+            qdrant_url,
+            qdrant_timeout,
+        )
+    )
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:
@@ -216,6 +213,29 @@ async def _initialize_project_index_async(
         else:
             _close_project_runtime(runtime)
         raise
+
+
+def _delete_qdrant_collection(name: str, *, qdrant_url: str, qdrant_timeout: int) -> None:
+    """Delete a project's Qdrant collection, if present.
+
+    Only ever called after the runtime has been unloaded, so this
+    short-lived client never competes with an open project store.
+    """
+    from qdrant_client import QdrantClient
+
+    client = QdrantClient(url=qdrant_url, timeout=qdrant_timeout)
+    try:
+        collection = collection_name_for(name)
+        if client.collection_exists(collection):
+            client.delete_collection(collection)
+            logger.info(
+                "Deleted Qdrant collection for removed/reconfigured project '%s': %s",
+                name,
+                collection,
+            )
+    finally:
+        client.close()
+
 
 async def _unload_project(
     state: AppContext,
@@ -242,20 +262,8 @@ async def _unload_project(
         logger.info("Unloaded project runtime: %s", name)
 
     if delete_collection:
-        from qdrant_client import QdrantClient
+        _delete_qdrant_collection(name, qdrant_url=qdrant_url, qdrant_timeout=qdrant_timeout)
 
-        client = QdrantClient(url=qdrant_url, timeout=qdrant_timeout)
-        try:
-            collection = collection_name_for(name)
-            if client.collection_exists(collection):
-                client.delete_collection(collection)
-                logger.info(
-                    "Deleted Qdrant collection for removed/reconfigured project '%s': %s",
-                    name,
-                    collection,
-                )
-        finally:
-            client.close()
 
 async def reconcile_project_config(
     state: AppContext,
@@ -276,7 +284,9 @@ async def reconcile_project_config(
     added_names = set(configured_projects) - set(previous)
     for name in sorted(removed_names):
         await _unload_project(
-            state, watcher, name,
+            state,
+            watcher,
+            name,
             delete_collection=True,
             qdrant_url=qdrant_url,
             qdrant_timeout=qdrant_timeout,
@@ -289,14 +299,15 @@ async def reconcile_project_config(
     for new_name in sorted(added_names):
         new_index_path = resolve_index_path(new_name, configured_projects[new_name])
         renamed_from = [
-            old_name for old_name in removed_names
+            old_name
+            for old_name in removed_names
             if resolve_index_path(old_name, previous[old_name]) == new_index_path
         ]
         if renamed_from:
             other_owners = [
-                name for name, config in configured_projects.items()
-                if name != new_name
-                and resolve_index_path(name, config) == new_index_path
+                name
+                for name, config in configured_projects.items()
+                if name != new_name and resolve_index_path(name, config) == new_index_path
             ]
             if other_owners:
                 raise ValueError(
@@ -323,14 +334,15 @@ async def reconcile_project_config(
         active = name in state.projects
         # Exclusion changes need no rebuild: reconciliation removes files
         # that became excluded and indexes any that became included.
-        excluded_changed = (
-            frozenset(old_config.get("excluded_dirs") or ())
-            != frozenset(new_config.get("excluded_dirs") or ())
+        excluded_changed = frozenset(old_config.get("excluded_dirs") or ()) != frozenset(
+            new_config.get("excluded_dirs") or ()
         )
 
         if (old_paths != new_paths or excluded_changed) and active:
             await _unload_project(
-                state, watcher, name,
+                state,
+                watcher,
+                name,
                 delete_collection=(old_paths[1] != new_paths[1]),
                 qdrant_url=qdrant_url,
                 qdrant_timeout=qdrant_timeout,
@@ -338,18 +350,13 @@ async def reconcile_project_config(
             )
         elif old_paths[1] != new_paths[1] and not active:
             # A disabled project can still have a retained collection.
-            from qdrant_client import QdrantClient
-            client = QdrantClient(url=qdrant_url, timeout=qdrant_timeout)
-            try:
-                collection = collection_name_for(name)
-                if client.collection_exists(collection):
-                    client.delete_collection(collection)
-            finally:
-                client.close()
+            _delete_qdrant_collection(name, qdrant_url=qdrant_url, qdrant_timeout=qdrant_timeout)
 
         if was_enabled and not is_enabled and name in state.projects:
             await _unload_project(
-                state, watcher, name,
+                state,
+                watcher,
+                name,
                 delete_collection=False,
                 qdrant_url=qdrant_url,
                 qdrant_timeout=qdrant_timeout,
@@ -363,7 +370,9 @@ async def reconcile_project_config(
         if not enabled:
             if name in state.projects:
                 await _unload_project(
-                    state, watcher, name,
+                    state,
+                    watcher,
+                    name,
                     delete_collection=False,
                     qdrant_url=qdrant_url,
                     qdrant_timeout=qdrant_timeout,
@@ -397,10 +406,7 @@ async def reconcile_project_config(
             indexer.submit(name, runtime, state.embedder)
         logger.info("Project '%s' loaded; indexing in background.", name)
 
-    state.configured_projects = {
-        name: dict(config)
-        for name, config in configured_projects.items()
-    }
+    state.configured_projects = {name: dict(config) for name, config in configured_projects.items()}
 
 
 async def monitor_project_config(
@@ -414,9 +420,7 @@ async def monitor_project_config(
 ):
     while stop_event is None or not stop_event.is_set():
         try:
-            config = yaml.safe_load(
-                PROJECTS_CONFIG.read_text(encoding="utf-8")
-            )
+            config = yaml.safe_load(PROJECTS_CONFIG.read_text(encoding="utf-8"))
             if not isinstance(config, dict) or "projects" not in config:
                 raise ValueError("projects.yaml must contain a 'projects' mapping")
             configured_projects = config["projects"]
@@ -442,6 +446,7 @@ async def monitor_project_config(
                 await asyncio.wait_for(stop_event.wait(), timeout=2)
             except asyncio.TimeoutError:
                 pass
+
 
 async def run_periodic_consistency_repair(
     state: AppContext,
@@ -474,22 +479,16 @@ async def run_periodic_consistency_repair(
             if stop_event.is_set():
                 break
             indexer.submit(name, runtime, state.embedder)
-        logger.debug(
-            "Periodic consistency repair queued for %d project(s)", len(jobs)
-        )
+        logger.debug("Periodic consistency repair queued for %d project(s)", len(jobs))
 
 
 @asynccontextmanager
 async def app_lifespan(
     server: MCPServer,
 ) -> AsyncIterator[AppContext]:
-    projects_config = yaml.safe_load(
-        PROJECTS_CONFIG.read_text(encoding="utf-8")
-    )
+    projects_config = yaml.safe_load(PROJECTS_CONFIG.read_text(encoding="utf-8"))
 
-    indexing = yaml.safe_load(
-        INDEXING_CONFIG.read_text(encoding="utf-8")
-    )
+    indexing = yaml.safe_load(INDEXING_CONFIG.read_text(encoding="utf-8"))
     indexing_config = indexing["embedding"]
 
     qdrant_config = indexing.get("qdrant") or {}
@@ -498,23 +497,17 @@ async def app_lifespan(
 
     git_settings = indexing.get("git") or {}
     git_timeout = int(git_settings.get("timeout", gitops.DEFAULT_TIMEOUT))
-    git_write_enabled = bool(
-        (git_settings.get("write") or {}).get("enabled", False)
-    )
+    git_write_enabled = bool((git_settings.get("write") or {}).get("enabled", False))
 
     execution_settings = indexing.get("execution") or {}
-    execution_timeout = int(
-        execution_settings.get("timeout", execops.DEFAULT_TIMEOUT)
-    )
+    execution_timeout = int(execution_settings.get("timeout", execops.DEFAULT_TIMEOUT))
 
     database_settings = indexing.get("database") or {}
     db_timeout = int(database_settings.get("timeout", databaseops.DEFAULT_TIMEOUT))
     db_max_query_rows = int(
         database_settings.get("max_query_rows", databaseops.DEFAULT_MAX_QUERY_ROWS)
     )
-    db_max_scan_files = int(
-        database_settings.get("max_scan_files", databaseops.MAX_SCAN_FILES)
-    )
+    db_max_scan_files = int(database_settings.get("max_scan_files", databaseops.MAX_SCAN_FILES))
 
     filesystem_settings = indexing.get("filesystem") or {}
     filesystem_max_scan_files = int(
@@ -523,48 +516,34 @@ async def app_lifespan(
 
     diagnostics_settings = indexing.get("diagnostics") or {}
     diagnostics_max_entries = int(
-        diagnostics_settings.get(
-            "max_log_entries", diagops.DEFAULT_MAX_LOG_ENTRIES
-        )
+        diagnostics_settings.get("max_log_entries", diagops.DEFAULT_MAX_LOG_ENTRIES)
     )
     diagnostics_max_message_chars = int(
-        diagnostics_settings.get(
-            "max_log_message_chars", diagops.DEFAULT_MAX_LOG_MESSAGE_CHARS
-        )
+        diagnostics_settings.get("max_log_message_chars", diagops.DEFAULT_MAX_LOG_MESSAGE_CHARS)
     )
-    diagnostics_capture_level = str(
-        diagnostics_settings.get("capture_level", "DEBUG")
-    ).upper()
+    diagnostics_capture_level = str(diagnostics_settings.get("capture_level", "DEBUG")).upper()
 
     log_buffer = diagops.RingBufferLogHandler(
         max_entries=diagnostics_max_entries,
         max_message_chars=diagnostics_max_message_chars,
     )
-    log_buffer.setLevel(
-        getattr(logging, diagnostics_capture_level, logging.DEBUG)
-    )
+    log_buffer.setLevel(getattr(logging, diagnostics_capture_level, logging.DEBUG))
     logging.getLogger("code-intelligence").addHandler(log_buffer)
     service_started_at = datetime.now(timezone.utc).isoformat()
     service_started_wall = time.time()
 
     commit_message_settings = indexing.get("commit_message") or {}
     commit_message_model = commit_message_settings.get("model")
-    commit_message_model = (
-        str(commit_message_model) if commit_message_model else None
-    )
+    commit_message_model = str(commit_message_model) if commit_message_model else None
     commit_message_base_url = str(
         commit_message_settings.get(
             "base_url",
             indexing_config.get("base_url", DEFAULT_OLLAMA_BASE_URL),
         )
     )
-    commit_message_timeout = float(
-        commit_message_settings.get("timeout", cmops.DEFAULT_TIMEOUT)
-    )
+    commit_message_timeout = float(commit_message_settings.get("timeout", cmops.DEFAULT_TIMEOUT))
     commit_message_max_diff_chars = int(
-        commit_message_settings.get(
-            "max_diff_chars", cmops.DEFAULT_MAX_DIFF_CHARS
-        )
+        commit_message_settings.get("max_diff_chars", cmops.DEFAULT_MAX_DIFF_CHARS)
     )
 
     embedding = OllamaEmbedder(
@@ -587,9 +566,7 @@ async def app_lifespan(
     # Qdrant/SQLite update stays inconsistent without a restart.
     consistency_settings = indexing.get("consistency") or {}
     repair_interval = float(
-        consistency_settings.get(
-            "repair_interval_seconds", DEFAULT_REPAIR_INTERVAL_SECONDS
-        )
+        consistency_settings.get("repair_interval_seconds", DEFAULT_REPAIR_INTERVAL_SECONDS)
     )
     repair_task = None
     repair_stop_event = asyncio.Event()
@@ -621,13 +598,10 @@ async def app_lifespan(
             embedder=embedding,
             lock=threading.RLock(),
             configured_projects={
-                name: dict(config)
-                for name, config in projects_config.get("projects", {}).items()
+                name: dict(config) for name, config in projects_config.get("projects", {}).items()
             },
             indexer=indexer,
-            lexical_weight=float(
-                (indexing.get("retrieval") or {}).get("lexical_weight", 1.0)
-            ),
+            lexical_weight=float((indexing.get("retrieval") or {}).get("lexical_weight", 1.0)),
             git_timeout=git_timeout,
             git_write_enabled=git_write_enabled,
             execution_timeout=execution_timeout,
@@ -675,16 +649,12 @@ async def app_lifespan(
 
         if repair_interval > 0:
             repair_task = asyncio.create_task(
-                run_periodic_consistency_repair(
-                    state, indexer, repair_interval, repair_stop_event
-                )
+                run_periodic_consistency_repair(state, indexer, repair_interval, repair_stop_event)
             )
 
         question_settings = indexing.get("question_generation") or {}
         if question_settings.get("model"):
-            questions = QuestionMaintainer(
-                state, question_settings, indexing_config["base_url"]
-            )
+            questions = QuestionMaintainer(state, question_settings, indexing_config["base_url"])
             questions.start()
 
         yield state

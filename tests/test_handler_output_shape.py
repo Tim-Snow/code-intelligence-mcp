@@ -11,11 +11,8 @@ import sqlite3
 import threading
 from types import SimpleNamespace
 
-from code_intelligence import dataflow
-from code_intelligence import navigation
-from code_intelligence import server
+from code_intelligence import dataflow, navigation, server
 from code_intelligence.app import AppContext
-
 
 # A single result row carrying every field a handler might emit, so the
 # handlers' per-field selection (not our fixture) is what under test.
@@ -63,9 +60,7 @@ def _make_ctx() -> SimpleNamespace:
         lock=threading.RLock(),
         configured_projects={},
     )
-    return SimpleNamespace(
-        request_context=SimpleNamespace(lifespan_context=state)
-    )
+    return SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
 
 
 def _results(handler, *args, **kwargs):
@@ -172,13 +167,16 @@ def test_get_symbol_omits_internal_normalized_columns():
         "normalized_text": "main pkg main a.py def main",
         "project": "proj",
     }
+
     def fake_fetchone(sql, _params):
         # Emulate the query's column selection so a ``SELECT *`` regression
         # (leaking the internal normalized_* columns) is caught by the test.
         selection = sql.split("SELECT", 1)[1].split("FROM", 1)[0].strip()
-        columns = list(full_row) if "*" in selection else [
-            column.strip() for column in selection.split(",")
-        ]
+        columns = (
+            list(full_row)
+            if "*" in selection
+            else [column.strip() for column in selection.split(",")]
+        )
         return {key: full_row[key] for key in columns if key in full_row}
 
     lexical_store = SimpleNamespace(fetchone=fake_fetchone)
@@ -200,8 +198,15 @@ def test_get_symbol_omits_internal_normalized_columns():
     payload = _payload(server.get_symbol, "a.py:1:1", ctx)
     assert "error" not in payload
     for key in (
-        "symbol_id", "symbol_name", "qualified_name", "symbol_kind",
-        "language", "file_path", "start_line", "end_line", "source",
+        "symbol_id",
+        "symbol_name",
+        "qualified_name",
+        "symbol_kind",
+        "language",
+        "file_path",
+        "start_line",
+        "end_line",
+        "source",
     ):
         assert key in payload, f"missing user-facing key {key!r}"
     for key in ("normalized_symbol", "normalized_qualified", "normalized_text", "project"):
@@ -264,9 +269,7 @@ def test_find_symbol_envelope_offset_past_end():
 
 
 def test_get_file_structure_envelope_fields():
-    payload = _payload(
-        server.get_file_structure, "a.py", _make_ctx(), limit=10, offset=0
-    )
+    payload = _payload(server.get_file_structure, "a.py", _make_ctx(), limit=10, offset=0)
     _assert_envelope_fields(payload)
     assert payload["offset"] == 0
     assert payload["count"] == 1
@@ -276,9 +279,7 @@ def test_get_file_structure_envelope_fields():
 
 
 def test_get_file_structure_envelope_offset_past_end():
-    payload = _payload(
-        server.get_file_structure, "a.py", _make_ctx(), limit=10, offset=200
-    )
+    payload = _payload(server.get_file_structure, "a.py", _make_ctx(), limit=10, offset=200)
     _assert_envelope_fields(payload)
     assert payload["offset"] == 200
     assert payload["count"] == 0
@@ -348,7 +349,9 @@ def test_trace_symbol_envelope_unknown_total(monkeypatch):
 def test_impact_envelope(monkeypatch):
     nodes = [{"symbol_name": f"s{i}", "depth": 1, "definition": []} for i in range(6)]
     monkeypatch.setattr(
-        navigation, "impact", lambda *a, **k: {"nodes": nodes, "truncated": False, "ambiguous": False}
+        navigation,
+        "impact",
+        lambda *a, **k: {"nodes": nodes, "truncated": False, "ambiguous": False},
     )
     payload = _payload(server.impact, "main", _make_ctx(), limit=3, offset=0)
     _assert_envelope_fields(payload)
@@ -385,7 +388,10 @@ def test_impact_unknown_symbol_id_error(monkeypatch):
     monkeypatch.setattr(
         navigation,
         "impact",
-        lambda *a, **k: {"error": f"Symbol not found: {k['symbol_id']}", "symbol_id": k["symbol_id"]},
+        lambda *a, **k: {
+            "error": f"Symbol not found: {k['symbol_id']}",
+            "symbol_id": k["symbol_id"],
+        },
     )
     payload = _payload(
         server.impact, "main", _make_ctx(), symbol_id="ghost::main", limit=10, offset=0
@@ -502,9 +508,7 @@ def test_dataflow_trace_envelope(monkeypatch):
     }
     monkeypatch.setattr(dataflow, "trace_data_flow", lambda *a, **k: result)
     payload = json.loads(
-        asyncio.run(
-            server.dataflow_trace("a.py:1:1", _make_ctx(), limit=2, offset=0)
-        )
+        asyncio.run(server.dataflow_trace("a.py:1:1", _make_ctx(), limit=2, offset=0))
     )
     _assert_envelope_fields(payload)
     assert payload["count"] == 2
@@ -557,9 +561,7 @@ def test_graph_summary_forwards_edge_filter(monkeypatch):
         }
 
     monkeypatch.setattr(navigation, "graph_summary", fake_nav)
-    payload = _payload(
-        server.graph_summary, "main", _make_ctx(), edge_type="call", edge_limit=50
-    )
+    payload = _payload(server.graph_summary, "main", _make_ctx(), edge_type="call", edge_limit=50)
     assert seen["edge_type"] == "call"
     assert seen["edge_limit"] == 50
     assert payload["edge_type"] == "call"
@@ -714,9 +716,7 @@ def _traceback_ctx() -> SimpleNamespace:
 
 
 def test_navigate_traceback_requires_input():
-    payload = asyncio.run(
-        server.navigate_traceback(_traceback_ctx())
-    )
+    payload = asyncio.run(server.navigate_traceback(_traceback_ctx()))
     assert "error" in json.loads(payload)
 
 
@@ -750,9 +750,7 @@ def test_navigate_traceback_chains_test_failures(monkeypatch):
             {"test": "test_b", "details": "tb B"},
         ],
     }
-    monkeypatch.setattr(
-        graph_tools.execops, "get_test_failures", lambda *a, **k: run
-    )
+    monkeypatch.setattr(graph_tools.execops, "get_test_failures", lambda *a, **k: run)
     seen_texts: list[str] = []
 
     def fake_navigate(store, project, text, **kwargs):
@@ -761,9 +759,7 @@ def test_navigate_traceback_chains_test_failures(monkeypatch):
 
     monkeypatch.setattr(graph_tools.tnav, "navigate", fake_navigate)
 
-    payload = asyncio.run(
-        server.navigate_traceback(_traceback_ctx(), test_file="tests/test_a.py")
-    )
+    payload = asyncio.run(server.navigate_traceback(_traceback_ctx(), test_file="tests/test_a.py"))
     data = json.loads(payload)
     _assert_envelope_fields(data)
     assert data["count"] == 2
@@ -783,9 +779,7 @@ def test_navigate_traceback_combined_mode_counts_explicit_traceback(monkeypatch)
             {"test": "test_b", "details": "tb B"},
         ],
     }
-    monkeypatch.setattr(
-        graph_tools.execops, "get_test_failures", lambda *a, **k: run
-    )
+    monkeypatch.setattr(graph_tools.execops, "get_test_failures", lambda *a, **k: run)
     monkeypatch.setattr(
         graph_tools.tnav,
         "navigate",
@@ -838,9 +832,7 @@ def test_navigate_traceback_rejects_invalid_max_depth(monkeypatch):
 
     monkeypatch.setattr(graph_tools.tnav, "navigate", fake_navigate)
     payload = asyncio.run(
-        server.navigate_traceback(
-            _traceback_ctx(), traceback="Traceback:\n  ...", max_depth=0
-        )
+        server.navigate_traceback(_traceback_ctx(), traceback="Traceback:\n  ...", max_depth=0)
     )
     data = json.loads(payload)
     assert data["error"] == "max_depth must be at least 1."
@@ -849,9 +841,7 @@ def test_navigate_traceback_rejects_invalid_max_depth(monkeypatch):
 
 
 def test_navigate_traceback_rejects_absolute_test_file():
-    payload = asyncio.run(
-        server.navigate_traceback(_traceback_ctx(), test_file="/etc/passwd")
-    )
+    payload = asyncio.run(server.navigate_traceback(_traceback_ctx(), test_file="/etc/passwd"))
     assert "relative to the project root" in json.loads(payload)["error"]
 
 
@@ -860,12 +850,8 @@ def test_navigate_traceback_flags_failure_without_frames(monkeypatch):
 
     run = {"failure_count": 1, "failures": [{"test": "test_a", "details": "no frames"}]}
     monkeypatch.setattr(graph_tools.execops, "get_test_failures", lambda *a, **k: run)
-    monkeypatch.setattr(
-        graph_tools.tnav, "navigate", lambda *a, **k: _navigation_result([], [])
-    )
-    payload = asyncio.run(
-        server.navigate_traceback(_traceback_ctx(), test_file="tests/test_a.py")
-    )
+    monkeypatch.setattr(graph_tools.tnav, "navigate", lambda *a, **k: _navigation_result([], []))
+    payload = asyncio.run(server.navigate_traceback(_traceback_ctx(), test_file="tests/test_a.py"))
     entry = json.loads(payload)["results"][0]
     assert "error" in entry
     assert entry["frame_count"] == 0
@@ -902,11 +888,7 @@ def test_data_flow_envelope(tmp_path, monkeypatch):
     )
     ctx = SimpleNamespace(request_context=SimpleNamespace(lifespan_context=state))
 
-    payload = json.loads(
-        asyncio.run(
-            server.data_flow("a.py:1:1", ctx, limit=2, offset=0)
-        )
-    )
+    payload = json.loads(asyncio.run(server.data_flow("a.py:1:1", ctx, limit=2, offset=0)))
     _assert_envelope_fields(payload)
     assert payload["count"] == 2
     assert payload["total_available"] == 4
@@ -918,6 +900,7 @@ def test_data_flow_envelope(tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 # Docs list handlers (get_doc_config list mode + list_docs)
 # ---------------------------------------------------------------------------
+
 
 def test_get_config_returns_live_project_config():
     ctx = _make_ctx()
@@ -954,9 +937,11 @@ def test_get_config_falls_back_to_runtime_without_config_entry():
 
 
 def test_get_doc_config_list_envelope_offset_zero():
-    ctx = _make_grouped_config_ctx([
-        {"file_path": "config/app.yaml", "keys_blob": "server" + "\x1f" + "logging"},
-    ])
+    ctx = _make_grouped_config_ctx(
+        [
+            {"file_path": "config/app.yaml", "keys_blob": "server" + "\x1f" + "logging"},
+        ]
+    )
     payload = _payload(server.get_doc_config, ctx, "proj", limit=10, offset=0)
     _assert_envelope_fields(payload)
     assert payload["count"] == 1
@@ -966,9 +951,11 @@ def test_get_doc_config_list_envelope_offset_zero():
 
 
 def test_get_doc_config_list_envelope_past_end():
-    ctx = _make_grouped_config_ctx([
-        {"file_path": "config/app.yaml", "keys_blob": "server"},
-    ])
+    ctx = _make_grouped_config_ctx(
+        [
+            {"file_path": "config/app.yaml", "keys_blob": "server"},
+        ]
+    )
     payload = _payload(server.get_doc_config, ctx, "proj", limit=10, offset=99)
     _assert_envelope_fields(payload)
     assert payload["count"] == 0
@@ -1003,15 +990,30 @@ def _make_grouped_config_ctx(rows: list) -> SimpleNamespace:
 def test_get_doc_config_name_mode_returns_full_file_content():
     """Regression: a file path match must return every chunk, not just the first."""
     rows = [
-        {"file_path": "config/app.yaml", "symbol_name": "server",
-         "symbol_kind": "note", "start_line": 1, "end_line": 3,
-         "source": "server:\n  port: 8080"},
-        {"file_path": "config/app.yaml", "symbol_name": "logging",
-         "symbol_kind": "note", "start_line": 4, "end_line": 6,
-         "source": "logging:\n  level: info"},
-        {"file_path": "config/other.yaml", "symbol_name": "server",
-         "symbol_kind": "note", "start_line": 1, "end_line": 2,
-         "source": "server:\n  port: 9090"},
+        {
+            "file_path": "config/app.yaml",
+            "symbol_name": "server",
+            "symbol_kind": "note",
+            "start_line": 1,
+            "end_line": 3,
+            "source": "server:\n  port: 8080",
+        },
+        {
+            "file_path": "config/app.yaml",
+            "symbol_name": "logging",
+            "symbol_kind": "note",
+            "start_line": 4,
+            "end_line": 6,
+            "source": "logging:\n  level: info",
+        },
+        {
+            "file_path": "config/other.yaml",
+            "symbol_name": "server",
+            "symbol_kind": "note",
+            "start_line": 1,
+            "end_line": 2,
+            "source": "server:\n  port: 9090",
+        },
     ]
     ctx = _make_config_ctx(rows)
     payload = _payload(server.get_doc_config, ctx, "proj", name="config/app.yaml")
@@ -1026,9 +1028,14 @@ def test_get_doc_config_name_mode_returns_full_file_content():
 
 def test_get_doc_config_name_mode_key_match_returns_key_chunk():
     rows = [
-        {"file_path": "config/app.yaml", "symbol_name": "logging",
-         "symbol_kind": "note", "start_line": 4, "end_line": 6,
-         "source": "logging:\n  level: info"},
+        {
+            "file_path": "config/app.yaml",
+            "symbol_name": "logging",
+            "symbol_kind": "note",
+            "start_line": 4,
+            "end_line": 6,
+            "source": "logging:\n  level: info",
+        },
     ]
     ctx = _make_config_ctx(rows)
     payload = _payload(server.get_doc_config, ctx, "proj", name="logging")
@@ -1040,12 +1047,22 @@ def test_get_doc_config_name_mode_lists_candidates_for_ambiguous_name():
     """Regression: a substring fallback matching several files must not
     silently return the first one; the candidates are listed instead."""
     rows = [
-        {"file_path": "config/app.yaml", "symbol_name": "server",
-         "symbol_kind": "note", "start_line": 1, "end_line": 3,
-         "source": "server:\n  port: 8080"},
-        {"file_path": "config/app-staging.yaml", "symbol_name": "server",
-         "symbol_kind": "note", "start_line": 1, "end_line": 3,
-         "source": "server:\n  port: 9090"},
+        {
+            "file_path": "config/app.yaml",
+            "symbol_name": "server",
+            "symbol_kind": "note",
+            "start_line": 1,
+            "end_line": 3,
+            "source": "server:\n  port: 8080",
+        },
+        {
+            "file_path": "config/app-staging.yaml",
+            "symbol_name": "server",
+            "symbol_kind": "note",
+            "start_line": 1,
+            "end_line": 3,
+            "source": "server:\n  port: 9090",
+        },
     ]
     ctx = _make_config_ctx(rows)
     payload = _payload(server.get_doc_config, ctx, "proj", name="app")
@@ -1102,8 +1119,14 @@ def test_list_docs_offset_applied_once():
     receive rows 5..9, not rows 10+ (which a double offset would return).
     """
     doc_files = [
-        {"file_path": f"doc{i:02d}.md", "symbol_kind": "guide",
-         "language": "markdown", "chunk_count": 1, "first_line": 1, "last_line": 2}
+        {
+            "file_path": f"doc{i:02d}.md",
+            "symbol_kind": "guide",
+            "language": "markdown",
+            "chunk_count": 1,
+            "first_line": 1,
+            "last_line": 2,
+        }
         for i in range(10)
     ]
     lexical_store = SimpleNamespace(
@@ -1146,8 +1169,14 @@ def test_list_docs_envelope_intermediate_offset():
     and the exact ``total_available`` of 12.
     """
     doc_files = [
-        {"file_path": f"doc{i:02d}.md", "symbol_kind": "guide",
-         "language": "markdown", "chunk_count": 1, "first_line": 1, "last_line": 2}
+        {
+            "file_path": f"doc{i:02d}.md",
+            "symbol_kind": "guide",
+            "language": "markdown",
+            "chunk_count": 1,
+            "first_line": 1,
+            "last_line": 2,
+        }
         for i in range(12)
     ]
     lexical_store = SimpleNamespace(
@@ -1350,9 +1379,7 @@ def test_get_readme_file_selects_a_nested_readme():
 
 def test_get_readme_file_selects_nested_readme_section():
     ctx = _readme_ctx(list(_README_ROWS) + [_NESTED_README_ROW])
-    payload = _payload(
-        server.get_readme, ctx, file="docs/guide/README.md", section="guide"
-    )
+    payload = _payload(server.get_readme, ctx, file="docs/guide/README.md", section="guide")
     assert payload["section"] == "Guide"
     assert payload["content"] == _NESTED_README_ROW["source"]
 
@@ -1419,9 +1446,7 @@ def _sqlite_row(mapping: dict) -> sqlite3.Row:
 def test_explain_architecture_handles_sqlite_row_records():
     # Regression: the handler once used row.get(...) on sqlite3.Row records,
     # which only dicts support; dict-based fakes masked the crash.
-    count_row = _sqlite_row(
-        {"symbol_kind": "readme", "chunk_count": 2, "file_count": 1}
-    )
+    count_row = _sqlite_row({"symbol_kind": "readme", "chunk_count": 2, "file_count": 1})
     section_row = _sqlite_row(
         {
             "file_path": "README.md",
@@ -1477,15 +1502,22 @@ def test_find_related_decisions_envelope_fields():
 def test_find_related_decisions_omits_symbol_id_by_default():
     row = _payload(server.find_related_decisions, "q", _make_adr_ctx())["decisions"][0]
     assert "symbol_id" not in row
-    for key in ("title", "file_path", "start_line", "end_line",
-                "sections_in_record", "status", "preview"):
+    for key in (
+        "title",
+        "file_path",
+        "start_line",
+        "end_line",
+        "sections_in_record",
+        "status",
+        "preview",
+    ):
         assert key in row
 
 
 def test_find_related_decisions_includes_symbol_id_when_verbose():
-    row = _payload(
-        server.find_related_decisions, "q", _make_adr_ctx(), verbose=True
-    )["decisions"][0]
+    row = _payload(server.find_related_decisions, "q", _make_adr_ctx(), verbose=True)["decisions"][
+        0
+    ]
     assert row["symbol_id"] == _SAMPLE_ROW["symbol_id"]
 
 
@@ -1543,46 +1575,105 @@ def test_every_tool_module_is_registered_on_the_shared_server():
     names = {tool.name for tool in asyncio.run(mcp.list_tools())}
     expected = {
         # search
-        "search_code", "search_todos",
+        "search_code",
+        "search_todos",
         # docs
-        "search_docs", "get_readme", "get_config", "get_doc_config",
-        "list_docs", "explain_architecture",
+        "search_docs",
+        "get_readme",
+        "get_config",
+        "get_doc_config",
+        "list_docs",
+        "explain_architecture",
         # adr
-        "search_adrs", "find_related_decisions", "lint_adr", "get_adr",
+        "search_adrs",
+        "find_related_decisions",
+        "lint_adr",
+        "get_adr",
         # symbols
-        "find_symbol", "query_symbol_edges", "get_file_structure", "get_symbol",
+        "find_symbol",
+        "query_symbol_edges",
+        "get_file_structure",
+        "get_symbol",
         "rename_symbol",
         # filesystem
-        "list_directory", "read_file", "read_files", "get_file_info",
-        "find_files", "search_text", "get_directory_tree", "file_exists",
-        "get_project_roots", "append_file", "write_file", "delete_file",
+        "list_directory",
+        "read_file",
+        "read_files",
+        "get_file_info",
+        "find_files",
+        "search_text",
+        "get_directory_tree",
+        "file_exists",
+        "get_project_roots",
+        "append_file",
+        "write_file",
+        "delete_file",
         # git
-        "git_status", "git_diff", "git_log", "git_blame", "git_show",
+        "git_status",
+        "git_diff",
+        "git_log",
+        "git_blame",
+        "git_show",
         "git_changed_files",
-        "git_commit_summary", "git_branch_context", "git_stage", "git_commit",
-        "git_restore", "git_checkout", "generate_conventional_commit_message",
+        "git_commit_summary",
+        "git_branch_context",
+        "git_stage",
+        "git_commit",
+        "git_restore",
+        "git_checkout",
+        "generate_conventional_commit_message",
         # database
-        "db_list_databases", "db_inspect_schema", "db_relationships",
-        "db_migrations", "db_search_sql", "db_query", "db_explain",
+        "db_list_databases",
+        "db_inspect_schema",
+        "db_relationships",
+        "db_migrations",
+        "db_search_sql",
+        "db_query",
+        "db_explain",
         # diagnostics
-        "index_status", "reindex_project", "get_service_status",
-        "get_recent_logs", "search_logs", "get_application_errors",
-        "inspect_process", "get_system_resources", "run_tests",
-        "run_test_for_file", "run_build", "run_check",
-        "get_test_failures", "get_coverage",
+        "index_status",
+        "reindex_project",
+        "get_service_status",
+        "get_recent_logs",
+        "search_logs",
+        "get_application_errors",
+        "inspect_process",
+        "get_system_resources",
+        "run_tests",
+        "run_test_for_file",
+        "run_build",
+        "run_check",
+        "get_test_failures",
+        "get_coverage",
         # graph
-        "graph_summary", "explain_module", "entry_points", "dead_code",
+        "graph_summary",
+        "explain_module",
+        "entry_points",
+        "dead_code",
         "hotspots",
-        "call_cycles", "impact", "trace_symbol", "callers", "callees",
-        "references_in", "references_out", "importees", "importers",
+        "call_cycles",
+        "impact",
+        "trace_symbol",
+        "callers",
+        "callees",
+        "references_in",
+        "references_out",
+        "importees",
+        "importers",
         "navigate_traceback",
         # flow
-        "data_flow", "dataflow_trace",
+        "data_flow",
+        "dataflow_trace",
         # reports
-        "investigate_symbol", "review_changes", "affected_tests",
+        "investigate_symbol",
+        "review_changes",
+        "affected_tests",
         "generate_test_scaffold",
         # memory
-        "memory_add", "memory_update", "memory_list", "memory_search",
+        "memory_add",
+        "memory_update",
+        "memory_list",
+        "memory_search",
         "memory_remove",
     }
     assert names == expected
@@ -1593,14 +1684,32 @@ def test_every_tool_module_is_registered_on_the_shared_server():
 
 _EDGE_ROWS = [
     {"edge_type": "call", "src_file": "a.py", "src_line": 3, "src_symbol": "main", "detail": None},
-    {"edge_type": "reference", "src_file": "b.py", "src_line": 9, "src_symbol": None, "detail": None},
+    {
+        "edge_type": "reference",
+        "src_file": "b.py",
+        "src_line": 9,
+        "src_symbol": None,
+        "detail": None,
+    },
 ]
 
 _DEFINITION_ROWS = [
-    {"file_path": "a.py", "symbol_id": "a.py:1:0", "qualified_name": "pkg.helper",
-     "symbol_kind": "function", "start_line": 1, "end_line": 2},
-    {"file_path": "c.py", "symbol_id": "c.py:1:0", "qualified_name": "other.helper",
-     "symbol_kind": "function", "start_line": 1, "end_line": 2},
+    {
+        "file_path": "a.py",
+        "symbol_id": "a.py:1:0",
+        "qualified_name": "pkg.helper",
+        "symbol_kind": "function",
+        "start_line": 1,
+        "end_line": 2,
+    },
+    {
+        "file_path": "c.py",
+        "symbol_id": "c.py:1:0",
+        "qualified_name": "other.helper",
+        "symbol_kind": "function",
+        "start_line": 1,
+        "end_line": 2,
+    },
 ]
 
 
@@ -1614,8 +1723,13 @@ def _make_edges_ctx(project_names=("proj",)):
 
     def edges_for_name(project, name, edge_type=None, limit=50, src_file=None):
         calls.append(
-            {"project": project, "name": name, "edge_type": edge_type,
-             "limit": limit, "src_file": src_file}
+            {
+                "project": project,
+                "name": name,
+                "edge_type": edge_type,
+                "limit": limit,
+                "src_file": src_file,
+            }
         )
         return [dict(row) for row in _EDGE_ROWS]
 
@@ -1661,9 +1775,7 @@ def test_query_symbol_edges_reports_definitions_and_ambiguity():
 
 def test_query_symbol_edges_passes_file_path_filter():
     ctx, calls = _make_edges_ctx()
-    payload = _payload(
-        server.query_symbol_edges, "helper", ctx, file_path="pkg\\a.py"
-    )
+    payload = _payload(server.query_symbol_edges, "helper", ctx, file_path="pkg\\a.py")
     assert payload["file_path"] == "pkg/a.py"
     edge_call = next(c for c in calls if "src_file" in c)
     assert edge_call["src_file"] == "pkg/a.py"
@@ -1679,9 +1791,7 @@ def test_query_symbol_edges_rejects_non_relative_file_path():
 
 def test_query_symbol_edges_all_projects_merges_and_tags():
     ctx, _calls = _make_edges_ctx(("alpha", "beta"))
-    payload = _payload(
-        server.query_symbol_edges, "helper", ctx, all_projects=True
-    )
+    payload = _payload(server.query_symbol_edges, "helper", ctx, all_projects=True)
     assert payload["all_projects"] is True
     assert payload["count"] == 4
     assert {row["project"] for row in payload["results"]} == {"alpha", "beta"}
@@ -1789,14 +1899,10 @@ def _find_symbol_probe_ctx(seen: dict):
     """
 
     def is_contains(params):
-        return any(
-            isinstance(p, str) and p.startswith("%we") for p in params
-        )
+        return any(isinstance(p, str) and p.startswith("%we") for p in params)
 
     def fetchall(_sql, params):
-        seen.setdefault("queries", []).append(
-            "contains" if is_contains(params) else "prefix"
-        )
+        seen.setdefault("queries", []).append("contains" if is_contains(params) else "prefix")
         if is_contains(params):
             return [dict(_SAMPLE_ROW)]
         return []
@@ -1838,9 +1944,7 @@ def test_find_symbol_prefix_match_skips_substring_scan():
     seen: dict = {"queries": [], "contains_rows": [dict(_SAMPLE_ROW)]}
 
     def fetchall(_sql, params):
-        contains = any(
-            isinstance(p, str) and p.startswith("%we") for p in params
-        )
+        contains = any(isinstance(p, str) and p.startswith("%we") for p in params)
         seen["queries"].append("contains" if contains else "prefix")
         if contains:
             return seen["contains_rows"]
@@ -1871,9 +1975,7 @@ def test_find_symbol_prefix_match_skips_substring_scan():
 
 
 def test_find_symbol_offset_applied_once():
-    payload = _payload(
-        server.find_symbol, "row", _paging_ctx(), limit=1, offset=2
-    )
+    payload = _payload(server.find_symbol, "row", _paging_ctx(), limit=1, offset=2)
     names = [row["symbol_name"] for row in payload["results"]]
     # Window [2:3] of the fetched rows exactly once — a double-applied
     # offset would have skipped to row_4 (or returned nothing).
@@ -1885,9 +1987,7 @@ def test_find_symbol_offset_applied_once():
 
 
 def test_get_file_structure_offset_applied_once():
-    payload = _payload(
-        server.get_file_structure, "a.py", _paging_ctx(), limit=1, offset=2
-    )
+    payload = _payload(server.get_file_structure, "a.py", _paging_ctx(), limit=1, offset=2)
     names = [row["symbol_name"] for row in payload["symbols"]]
     assert names == ["row_2"]
     assert payload["offset"] == 2

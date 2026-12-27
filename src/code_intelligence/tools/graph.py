@@ -1,4 +1,5 @@
 """graph MCP tool handlers."""
+
 from __future__ import annotations
 
 import asyncio
@@ -7,6 +8,7 @@ from typing import Any
 
 from mcp.server.mcpserver import Context
 
+from code_intelligence import execution as execops
 from code_intelligence import navigation as nav
 from code_intelligence import traceback_nav as tnav
 from code_intelligence.app import (
@@ -17,7 +19,6 @@ from code_intelligence.app import (
     json_result,
     resolve_project,
 )
-from code_intelligence import execution as execops
 from code_intelligence.execution import ExecutionError
 from code_intelligence.pagination import clamp, envelope, paginate
 from code_intelligence.tools._shared import register
@@ -86,11 +87,13 @@ def graph_summary(
             return json_result(_project_error_payload(exc))
         error = _walk_arguments_error(max_depth, edge_type)
         if error is not None:
-            return json_result({
-                "error": error,
-                "project": runtime.name,
-                "symbol_name": symbol_name,
-            })
+            return json_result(
+                {
+                    "error": error,
+                    "project": runtime.name,
+                    "symbol_name": symbol_name,
+                }
+            )
 
     # Graph analysis runs outside ``state.lock``: the edge walk is
     # per-runtime work guarded by ``runtime.index_lock``; unrelated tools
@@ -120,9 +123,7 @@ def graph_summary(
     }
     if not nodes_only:
         payload["edges"] = result["edges"]
-    payload.update(
-        envelope(page, total_available, nodes=list(page.items))
-    )
+    payload.update(envelope(page, total_available, nodes=list(page.items)))
     return json_result(payload)
 
 
@@ -163,10 +164,12 @@ def explain_module(
         error_project = None if all_projects else selected[0].name
 
         if relative.is_absolute() or ".." in relative.parts:
-            return json_result({
-                "error": "File path must be relative to the project root.",
-                "project": error_project,
-            })
+            return json_result(
+                {
+                    "error": "File path must be relative to the project root.",
+                    "project": error_project,
+                }
+            )
 
     # The edge walk runs outside ``state.lock`` under ``runtime.index_lock``
     # (same convention as entry_points/dead_code): unrelated tools must not
@@ -175,28 +178,30 @@ def explain_module(
         if first_runtime is None:
             first_runtime = runtime
         with runtime.index_lock:
-            result = nav.explain_module(
-                runtime.lexical_store, runtime.name, relative_path, limit
-            )
+            result = nav.explain_module(runtime.lexical_store, runtime.name, relative_path, limit)
         if all_projects:
             modules.append({"project": runtime.name, **result})
 
     if all_projects:
-        return json_result({
-            "all_projects": True,
-            "file_path": relative_path,
-            "modules": modules,
-        })
+        return json_result(
+            {
+                "all_projects": True,
+                "file_path": relative_path,
+                "modules": modules,
+            }
+        )
 
-    return json_result({
-        "project": first_runtime.name,
-        "file_path": relative_path,
-        "symbols": result["symbols"],
-        "imports": result["imports"],
-        "importers": result["importers"],
-        "callees": result["callees"],
-        "truncated": result["truncated"],
-    })
+    return json_result(
+        {
+            "project": first_runtime.name,
+            "file_path": relative_path,
+            "symbols": result["symbols"],
+            "imports": result["imports"],
+            "importers": result["importers"],
+            "callees": result["callees"],
+            "truncated": result["truncated"],
+        }
+    )
 
 
 @register
@@ -257,16 +262,20 @@ def entry_points(
     total_available = None if truncated else len(entries)
 
     if all_projects:
-        return json_result({
-            "all_projects": True,
-            **envelope(page, total_available, entries=list(page.items)),
-        })
+        return json_result(
+            {
+                "all_projects": True,
+                **envelope(page, total_available, entries=list(page.items)),
+            }
+        )
 
-    return json_result({
-        "project": first_runtime.name,
-        "granularity": granularity,
-        **envelope(page, total_available, entries=list(page.items)),
-    })
+    return json_result(
+        {
+            "project": first_runtime.name,
+            "granularity": granularity,
+            **envelope(page, total_available, entries=list(page.items)),
+        }
+    )
 
 
 @register
@@ -326,16 +335,20 @@ def dead_code(
     total_available = None if truncated else len(entries)
 
     if all_projects:
-        return json_result({
-            "all_projects": True,
-            **envelope(page, total_available, dead_code=list(page.items)),
-        })
+        return json_result(
+            {
+                "all_projects": True,
+                **envelope(page, total_available, dead_code=list(page.items)),
+            }
+        )
 
-    return json_result({
-        "project": first_runtime.name,
-        "granularity": "symbol",
-        **envelope(page, total_available, dead_code=list(page.items)),
-    })
+    return json_result(
+        {
+            "project": first_runtime.name,
+            "granularity": "symbol",
+            **envelope(page, total_available, dead_code=list(page.items)),
+        }
+    )
 
 
 @register
@@ -399,17 +412,21 @@ def hotspots(
     total_available = None if capped else len(entries)
 
     if all_projects:
-        return json_result({
-            "all_projects": True,
+        return json_result(
+            {
+                "all_projects": True,
+                "granularity": granularity,
+                **envelope(page, total_available, hotspots=list(page.items)),
+            }
+        )
+
+    return json_result(
+        {
+            "project": first_runtime.name,
             "granularity": granularity,
             **envelope(page, total_available, hotspots=list(page.items)),
-        })
-
-    return json_result({
-        "project": first_runtime.name,
-        "granularity": granularity,
-        **envelope(page, total_available, hotspots=list(page.items)),
-    })
+        }
+    )
 
 
 @register
@@ -479,17 +496,21 @@ def call_cycles(
     total_available = None if truncated else len(cycles)
 
     if all_projects:
-        return json_result({
-            "all_projects": True,
+        return json_result(
+            {
+                "all_projects": True,
+                "granularity": granularity,
+                **envelope(page, total_available, cycles=list(page.items)),
+            }
+        )
+
+    return json_result(
+        {
+            "project": first_runtime.name,
             "granularity": granularity,
             **envelope(page, total_available, cycles=list(page.items)),
-        })
-
-    return json_result({
-        "project": first_runtime.name,
-        "granularity": granularity,
-        **envelope(page, total_available, cycles=list(page.items)),
-    })
+        }
+    )
 
 
 @register
@@ -543,10 +564,12 @@ def impact(
 
         depth_error = _walk_arguments_error(max_depth)
         if depth_error is not None:
-            return json_result({
-                "error": depth_error,
-                "project": None if all_projects else selected[0].name,
-            })
+            return json_result(
+                {
+                    "error": depth_error,
+                    "project": None if all_projects else selected[0].name,
+                }
+            )
 
     # Graph analysis runs outside ``state.lock``: the edge walks are
     # per-runtime work guarded by ``runtime.index_lock``; unrelated tools
@@ -566,10 +589,12 @@ def impact(
         if "error" in result:
             # Keep every project's resolution failure; a success on one
             # project must not hide another project's error.
-            resolution_errors.append({
-                **result,
-                **({"project": runtime.name} if all_projects else {}),
-            })
+            resolution_errors.append(
+                {
+                    **result,
+                    **({"project": runtime.name} if all_projects else {}),
+                }
+            )
             continue
         truncated = truncated or result["truncated"]
         ambiguous = ambiguous or result["ambiguous"]
@@ -585,15 +610,19 @@ def impact(
 
     if resolution_errors and not nodes:
         if len(resolution_errors) == 1:
-            return json_result({
-                "project": first_runtime.name if not all_projects else None,
+            return json_result(
+                {
+                    "project": first_runtime.name if not all_projects else None,
+                    "symbol_name": symbol_name,
+                    **resolution_errors[0],
+                }
+            )
+        return json_result(
+            {
                 "symbol_name": symbol_name,
-                **resolution_errors[0],
-            })
-        return json_result({
-            "symbol_name": symbol_name,
-            "errors": resolution_errors,
-        })
+                "errors": resolution_errors,
+            }
+        )
 
     page = paginate(nodes, offset, limit)
     total_available = None if truncated else len(nodes)
@@ -608,17 +637,21 @@ def impact(
         # surface the failures alongside the merged result.
         payload["errors"] = resolution_errors
     if all_projects:
-        return json_result({
-            "all_projects": True,
+        return json_result(
+            {
+                "all_projects": True,
+                **payload,
+                **envelope(page, total_available, nodes=list(page.items)),
+            }
+        )
+
+    return json_result(
+        {
+            "project": first_runtime.name,
             **payload,
             **envelope(page, total_available, nodes=list(page.items)),
-        })
-
-    return json_result({
-        "project": first_runtime.name,
-        **payload,
-        **envelope(page, total_available, nodes=list(page.items)),
-    })
+        }
+    )
 
 
 @register
@@ -665,10 +698,12 @@ def trace_symbol(
         # aggregated mode the error is not tied to one runtime, so it is None.
         depth_error = _walk_arguments_error(max_depth)
         if depth_error is not None:
-            return json_result({
-                "error": depth_error,
-                "project": None if all_projects else selected[0].name,
-            })
+            return json_result(
+                {
+                    "error": depth_error,
+                    "project": None if all_projects else selected[0].name,
+                }
+            )
 
     # Graph analysis runs outside ``state.lock``: the edge walks are
     # per-runtime work guarded by ``runtime.index_lock``; unrelated tools
@@ -694,17 +729,21 @@ def trace_symbol(
     total_available = None if truncated else len(hops)
 
     if all_projects:
-        return json_result({
-            "all_projects": True,
+        return json_result(
+            {
+                "all_projects": True,
+                "symbol_name": symbol_name,
+                **envelope(page, total_available, hops=list(page.items)),
+            }
+        )
+
+    return json_result(
+        {
+            "project": first_runtime.name,
             "symbol_name": symbol_name,
             **envelope(page, total_available, hops=list(page.items)),
-        })
-
-    return json_result({
-        "project": first_runtime.name,
-        "symbol_name": symbol_name,
-        **envelope(page, total_available, hops=list(page.items)),
-    })
+        }
+    )
 
 
 @register
@@ -750,9 +789,7 @@ def callers(
         if first_runtime is None:
             first_runtime = runtime
         with runtime.index_lock:
-            edge_rows = nav.callers(
-                runtime.lexical_store, runtime.name, symbol_name, fetch_count
-            )
+            edge_rows = nav.callers(runtime.lexical_store, runtime.name, symbol_name, fetch_count)
             if len(edge_rows) >= fetch_count:
                 capped = True
             for row in edge_rows:
@@ -764,19 +801,23 @@ def callers(
     total_available = None if capped else len(rows)
 
     if all_projects:
-        return json_result({
-            "all_projects": True,
+        return json_result(
+            {
+                "all_projects": True,
+                "symbol_name": symbol_name,
+                "edge_type": "call",
+                **envelope(page, total_available, results=list(page.items)),
+            }
+        )
+
+    return json_result(
+        {
+            "project": first_runtime.name,
             "symbol_name": symbol_name,
             "edge_type": "call",
             **envelope(page, total_available, results=list(page.items)),
-        })
-
-    return json_result({
-        "project": first_runtime.name,
-        "symbol_name": symbol_name,
-        "edge_type": "call",
-        **envelope(page, total_available, results=list(page.items)),
-    })
+        }
+    )
 
 
 @register
@@ -823,10 +864,12 @@ def callees(
         error_project = None if all_projects else selected[0].name
 
         if relative.is_absolute() or ".." in relative.parts:
-            return json_result({
-                "error": "File path must be relative to the project root.",
-                "project": error_project,
-            })
+            return json_result(
+                {
+                    "error": "File path must be relative to the project root.",
+                    "project": error_project,
+                }
+            )
 
     # Edge lookups run outside ``state.lock``: they are per-runtime work
     # guarded by ``runtime.index_lock``; unrelated tools must not stall
@@ -835,9 +878,7 @@ def callees(
         if first_runtime is None:
             first_runtime = runtime
         with runtime.index_lock:
-            edge_rows = nav.callees(
-                runtime.lexical_store, runtime.name, relative_path, fetch_count
-            )
+            edge_rows = nav.callees(runtime.lexical_store, runtime.name, relative_path, fetch_count)
             if len(edge_rows) >= fetch_count:
                 capped = True
             for row in edge_rows:
@@ -849,19 +890,23 @@ def callees(
     total_available = None if capped else len(rows)
 
     if all_projects:
-        return json_result({
-            "all_projects": True,
+        return json_result(
+            {
+                "all_projects": True,
+                "file_path": relative_path,
+                "edge_type": "call",
+                **envelope(page, total_available, results=list(page.items)),
+            }
+        )
+
+    return json_result(
+        {
+            "project": first_runtime.name,
             "file_path": relative_path,
             "edge_type": "call",
             **envelope(page, total_available, results=list(page.items)),
-        })
-
-    return json_result({
-        "project": first_runtime.name,
-        "file_path": relative_path,
-        "edge_type": "call",
-        **envelope(page, total_available, results=list(page.items)),
-    })
+        }
+    )
 
 
 @register
@@ -921,19 +966,23 @@ def references_in(
     total_available = None if capped else len(rows)
 
     if all_projects:
-        return json_result({
-            "all_projects": True,
+        return json_result(
+            {
+                "all_projects": True,
+                "symbol_name": symbol_name,
+                "edge_type": "reference",
+                **envelope(page, total_available, results=list(page.items)),
+            }
+        )
+
+    return json_result(
+        {
+            "project": first_runtime.name,
             "symbol_name": symbol_name,
             "edge_type": "reference",
             **envelope(page, total_available, results=list(page.items)),
-        })
-
-    return json_result({
-        "project": first_runtime.name,
-        "symbol_name": symbol_name,
-        "edge_type": "reference",
-        **envelope(page, total_available, results=list(page.items)),
-    })
+        }
+    )
 
 
 @register
@@ -980,10 +1029,12 @@ def references_out(
         error_project = None if all_projects else selected[0].name
 
         if relative.is_absolute() or ".." in relative.parts:
-            return json_result({
-                "error": "File path must be relative to the project root.",
-                "project": error_project,
-            })
+            return json_result(
+                {
+                    "error": "File path must be relative to the project root.",
+                    "project": error_project,
+                }
+            )
 
     # Edge lookups run outside ``state.lock``: they are per-runtime work
     # guarded by ``runtime.index_lock``; unrelated tools must not stall
@@ -1006,19 +1057,23 @@ def references_out(
     total_available = None if capped else len(rows)
 
     if all_projects:
-        return json_result({
-            "all_projects": True,
+        return json_result(
+            {
+                "all_projects": True,
+                "file_path": relative_path,
+                "edge_type": "reference",
+                **envelope(page, total_available, results=list(page.items)),
+            }
+        )
+
+    return json_result(
+        {
+            "project": first_runtime.name,
             "file_path": relative_path,
             "edge_type": "reference",
             **envelope(page, total_available, results=list(page.items)),
-        })
-
-    return json_result({
-        "project": first_runtime.name,
-        "file_path": relative_path,
-        "edge_type": "reference",
-        **envelope(page, total_available, results=list(page.items)),
-    })
+        }
+    )
 
 
 @register
@@ -1065,10 +1120,12 @@ def importees(
         error_project = None if all_projects else selected[0].name
 
         if relative.is_absolute() or ".." in relative.parts:
-            return json_result({
-                "error": "File path must be relative to the project root.",
-                "project": error_project,
-            })
+            return json_result(
+                {
+                    "error": "File path must be relative to the project root.",
+                    "project": error_project,
+                }
+            )
 
     # Edge lookups run outside ``state.lock``: they are per-runtime work
     # guarded by ``runtime.index_lock``; unrelated tools must not stall
@@ -1091,17 +1148,21 @@ def importees(
     total_available = None if capped else len(rows)
 
     if all_projects:
-        return json_result({
-            "all_projects": True,
+        return json_result(
+            {
+                "all_projects": True,
+                "file_path": relative_path,
+                **envelope(page, total_available, results=list(page.items)),
+            }
+        )
+
+    return json_result(
+        {
+            "project": first_runtime.name,
             "file_path": relative_path,
             **envelope(page, total_available, results=list(page.items)),
-        })
-
-    return json_result({
-        "project": first_runtime.name,
-        "file_path": relative_path,
-        **envelope(page, total_available, results=list(page.items)),
-    })
+        }
+    )
 
 
 @register
@@ -1151,9 +1212,7 @@ def importers(
         if first_runtime is None:
             first_runtime = runtime
         with runtime.index_lock:
-            edge_rows = nav.importers(
-                runtime.lexical_store, runtime.name, target, fetch_count
-            )
+            edge_rows = nav.importers(runtime.lexical_store, runtime.name, target, fetch_count)
             if len(edge_rows) >= fetch_count:
                 capped = True
             for row in edge_rows:
@@ -1165,17 +1224,21 @@ def importers(
     total_available = None if capped else len(rows)
 
     if all_projects:
-        return json_result({
-            "all_projects": True,
+        return json_result(
+            {
+                "all_projects": True,
+                "target": target,
+                **envelope(page, total_available, results=list(page.items)),
+            }
+        )
+
+    return json_result(
+        {
+            "project": first_runtime.name,
             "target": target,
             **envelope(page, total_available, results=list(page.items)),
-        })
-
-    return json_result({
-        "project": first_runtime.name,
-        "target": target,
-        **envelope(page, total_available, results=list(page.items)),
-    })
+        }
+    )
 
 
 @register
@@ -1217,16 +1280,20 @@ async def navigate_traceback(
         except ValueError as exc:
             return json_result(_project_error_payload(exc))
         if not traceback and not test_file:
-            return json_result({
-                "error": "Provide traceback text or test_file to run the tests and navigate their failures.",
-                "project": runtime.name,
-            })
+            return json_result(
+                {
+                    "error": "Provide traceback text or test_file to run the tests and navigate their failures.",
+                    "project": runtime.name,
+                }
+            )
         depth_error = _walk_arguments_error(max_depth)
         if depth_error is not None:
-            return json_result({
-                "error": depth_error,
-                "project": runtime.name,
-            })
+            return json_result(
+                {
+                    "error": depth_error,
+                    "project": runtime.name,
+                }
+            )
 
     tests: list[str | None] = []
     texts: list[str] = []
@@ -1240,10 +1307,12 @@ async def navigate_traceback(
     if test_file:
         relative = Path(test_file.replace("\\", "/"))
         if relative.is_absolute() or ".." in relative.parts:
-            return json_result({
-                "error": "File path must be relative to the project root.",
-                "project": runtime.name,
-            })
+            return json_result(
+                {
+                    "error": "File path must be relative to the project root.",
+                    "project": runtime.name,
+                }
+            )
         try:
             run = await asyncio.to_thread(
                 execops.get_test_failures,
@@ -1254,7 +1323,7 @@ async def navigate_traceback(
         except ExecutionError as exc:
             return json_result({"error": str(exc), "project": runtime.name})
 
-        failures = run["failures"][:tnav.MAX_FAILURES_TO_NAVIGATE]
+        failures = run["failures"][: tnav.MAX_FAILURES_TO_NAVIGATE]
         # ``tests`` already carries the explicit traceback entry when both
         # inputs are provided; include it in the exact total so ``truncated``
         # and offset paging stay aligned with the full result set.
@@ -1263,6 +1332,7 @@ async def navigate_traceback(
         texts.extend(failure.get("details") or failure.get("message") or "" for failure in failures)
 
     entries: list[dict[str, Any]] = []
+
     # Frame resolution and caller traces run in a worker thread that acquires
     # ``runtime.index_lock`` itself: the lock is never held on the event-loop
     # thread across the ``await``, so other coroutines are not blocked, and
@@ -1292,8 +1362,9 @@ async def navigate_traceback(
     entries = await asyncio.to_thread(_navigate)
 
     page = paginate(entries, offset, limit)
-    return json_result({
-        "project": runtime.name,
-        **envelope(page, total_available, results=list(page.items)),
-    })
-
+    return json_result(
+        {
+            "project": runtime.name,
+            **envelope(page, total_available, results=list(page.items)),
+        }
+    )

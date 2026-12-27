@@ -43,9 +43,7 @@ def _chunk(file, name, kind, start, end):
 def store(tmp_path):
     """app.py: main (1-5) calls helper at line 3; core.py: helper (7-12)."""
     db = LexicalStore(tmp_path / "lexical.db")
-    db.replace_file_edges(
-        PROJECT, "app.py", [EdgeStub("app.py", 3, "helper", symbol="main")], []
-    )
+    db.replace_file_edges(PROJECT, "app.py", [EdgeStub("app.py", 3, "helper", symbol="main")], [])
     db.replace_file(PROJECT, "app.py", [_chunk("app.py", "main", "function", 1, 5)])
     db.replace_file_edges(PROJECT, "core.py", [], [])
     db.replace_file(PROJECT, "core.py", [_chunk("core.py", "helper", "function", 7, 12)])

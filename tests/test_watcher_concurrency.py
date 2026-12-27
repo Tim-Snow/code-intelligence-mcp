@@ -1,6 +1,6 @@
+import time
 from threading import Lock
 from types import SimpleNamespace
-import time
 
 from code_intelligence import watcher as watcher_module
 from code_intelligence.watcher import ProjectWatcher

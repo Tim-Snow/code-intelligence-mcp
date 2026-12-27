@@ -1,7 +1,6 @@
-
-from pathlib import Path
 import argparse
 import time
+from pathlib import Path
 
 import yaml
 
@@ -10,8 +9,8 @@ from code_intelligence.constants import (
     DEFAULT_QDRANT_URL,
     resolve_index_path,
 )
-from code_intelligence.embedding import OllamaEmbedder
 from code_intelligence.discovery import validate_excluded_dirs
+from code_intelligence.embedding import OllamaEmbedder
 from code_intelligence.locking import project_lock
 from code_intelligence.reconcile import (
     MANIFEST_FILENAME,
@@ -19,12 +18,11 @@ from code_intelligence.reconcile import (
     reconcile_project,
 )
 from code_intelligence.storage.lexical import LexicalStore
+from code_intelligence.storage.metadata import load_index_metadata
 from code_intelligence.storage.qdrant import (
     CodeVectorStore,
     collection_name_for,
 )
-from code_intelligence.storage.metadata import load_index_metadata
-
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 CONFIG_PATH = BASE_DIR / "config" / "projects.yaml"
@@ -51,12 +49,8 @@ def main():
     )
     args = parser.parse_args()
 
-    projects_config = yaml.safe_load(
-        CONFIG_PATH.read_text(encoding="utf-8")
-    )
-    indexing = yaml.safe_load(
-        INDEXING_CONFIG_PATH.read_text(encoding="utf-8")
-    )
+    projects_config = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
+    indexing = yaml.safe_load(INDEXING_CONFIG_PATH.read_text(encoding="utf-8"))
     indexing_config = indexing["embedding"]
 
     qdrant_config = indexing.get("qdrant") or {}
@@ -67,8 +61,7 @@ def main():
 
     if args.project_name not in projects:
         raise SystemExit(
-            f"Unknown project: {args.project_name}. "
-            f"Available projects: {', '.join(projects)}"
+            f"Unknown project: {args.project_name}. Available projects: {', '.join(projects)}"
         )
 
     project_name = args.project_name
@@ -93,18 +86,13 @@ def main():
         existing = load_index_metadata(storage_path)
 
         if existing and existing.get("project") != project_name:
-            raise RuntimeError(
-                f"Index belongs to {existing.get('project')}, "
-                f"not {project_name}"
-            )
+            raise RuntimeError(f"Index belongs to {existing.get('project')}, not {project_name}")
 
         if existing and (
-            existing["embedding_model"] != model
-            or existing["embedding_dimensions"] != dimensions
+            existing["embedding_model"] != model or existing["embedding_dimensions"] != dimensions
         ):
             raise RuntimeError(
-                "Embedding configuration changed. "
-                "Use a fresh index directory to rebuild."
+                "Embedding configuration changed. Use a fresh index directory to rebuild."
             )
 
         lexical_store = LexicalStore(storage_path / "lexical.db")
@@ -120,8 +108,12 @@ def main():
 
             if args.verify:
                 report, _files, _current = check_project(
-                    project_name, root, storage_path,
-                    vector_store, lexical_store, excluded_dirs,
+                    project_name,
+                    root,
+                    storage_path,
+                    vector_store,
+                    lexical_store,
+                    excluded_dirs,
                 )
                 print_report(project_name, report)
                 if not report.consistent:
@@ -144,11 +136,14 @@ def main():
                 timeout=indexing_config["timeout"],
             ) as embedder:
                 report = reconcile_project(
-                    project_name, root, storage_path,
-                    vector_store, lexical_store, embedder, dimensions,
-                    on_indexed=lambda path, count: print(
-                        f"Indexed {path}: {count} chunks"
-                    ),
+                    project_name,
+                    root,
+                    storage_path,
+                    vector_store,
+                    lexical_store,
+                    embedder,
+                    dimensions,
+                    on_indexed=lambda path, count: print(f"Indexed {path}: {count} chunks"),
                     excluded_dirs=excluded_dirs,
                 )
 
@@ -168,6 +163,7 @@ def print_report(project_name, report):
     print(f"Changed/new/interrupted files: {len(report.stale)}")
     print(f"Orphaned files: {len(report.orphaned)}")
     print(f"Files where Qdrant and SQLite differ: {len(report.diverged)}")
+
 
 if __name__ == "__main__":
     main()

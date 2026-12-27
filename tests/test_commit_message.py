@@ -134,9 +134,7 @@ def test_draft_valid_reply(repo):
         return httpx.Response(
             200,
             json={
-                "message": {
-                    "content": "feat(api): add second endpoint\n\nWired into the router."
-                }
+                "message": {"content": "feat(api): add second endpoint\n\nWired into the router."}
             },
         )
 
@@ -152,9 +150,7 @@ def test_draft_valid_reply(repo):
 
 def test_draft_unusable_reply_falls_back(repo):
     def handler(request):
-        return httpx.Response(
-            200, json={"message": {"content": "Sure, I can help with that."}}
-        )
+        return httpx.Response(200, json={"message": {"content": "Sure, I can help with that."}})
 
     result = commitmsg.draft(repo, model="qwen-coder", client=_client(handler))
     assert result["fallback_reason"] == "unusable reply from model"

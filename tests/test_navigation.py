@@ -6,7 +6,6 @@ from code_intelligence import navigation as nav
 from code_intelligence.chunking.ast import CodeChunk
 from code_intelligence.storage.lexical import LexicalStore
 
-
 PROJECT = "navigation-project"
 
 
@@ -81,10 +80,14 @@ def trace_store(tmp_path):
     db = LexicalStore(tmp_path / "lexical.db")
     # core.py: base (1-2); helper (4-8) calls base at line 5.
     db.replace_file_edges(PROJECT, "core.py", [EdgeStub("core.py", 5, "base", "call")], [])
-    db.replace_file(PROJECT, "core.py", [
-        _chunk("core.py", "base", "function", 1, 2),
-        _chunk("core.py", "helper", "function", 4, 8),
-    ])
+    db.replace_file(
+        PROJECT,
+        "core.py",
+        [
+            _chunk("core.py", "base", "function", 1, 2),
+            _chunk("core.py", "helper", "function", 4, 8),
+        ],
+    )
     # app.py: run (1-9) calls helper at line 3.
     db.replace_file_edges(PROJECT, "app.py", [EdgeStub("app.py", 3, "helper", "call")], [])
     db.replace_file(PROJECT, "app.py", [_chunk("app.py", "run", "function", 1, 9)])
@@ -144,18 +147,14 @@ def test_callees_lists_outgoing_calls(store):
 
 def test_references_out_lists_outgoing_references(store):
     rows = nav.references_out(store, PROJECT, "a.py")
-    assert rows == [
-        {"edge_type": "reference", "dst_name": "x", "src_line": 3}
-    ]
+    assert rows == [{"edge_type": "reference", "dst_name": "x", "src_line": 3}]
     # b.py has no reference edges.
     assert nav.references_out(store, PROJECT, "b.py") == []
 
 
 def test_importees_lists_a_files_imports(store):
     rows = nav.importees(store, PROJECT, "a.py")
-    assert rows == [
-        {"import_path": "pathlib", "import_name": "Path", "language": "python"}
-    ]
+    assert rows == [{"import_path": "pathlib", "import_name": "Path", "language": "python"}]
     assert nav.importees(store, PROJECT, "b.py") == [
         {"import_path": "a", "import_name": "main", "language": "python"}
     ]
@@ -203,10 +202,13 @@ def test_trace_symbol_collapses_repeated_call_sites(trace_store):
     # Several call sites of one caller produce a single entry listing every
     # distinct line, instead of flooding the hop with duplicate rows.
     trace_store.replace_file_edges(
-        PROJECT, "more.py", [
+        PROJECT,
+        "more.py",
+        [
             EdgeStub("more.py", 2, "helper", "call"),
             EdgeStub("more.py", 7, "helper", "call"),
-        ], [],
+        ],
+        [],
     )
     result = nav.trace_symbol(trace_store, PROJECT, "helper", max_depth=1)
     more = [c for c in result["hops"][0]["callers"] if c["src_file"] == "more.py"]
@@ -252,10 +254,14 @@ def test_trace_symbol_cycle_terminates(trace_store):
         [EdgeStub("cyc.py", 2, "q", "call"), EdgeStub("cyc.py", 6, "p", "call")],
         [],
     )
-    db.replace_file(PROJECT, "cyc.py", [
-        _chunk("cyc.py", "p", "function", 1, 3),
-        _chunk("cyc.py", "q", "function", 5, 7),
-    ])
+    db.replace_file(
+        PROJECT,
+        "cyc.py",
+        [
+            _chunk("cyc.py", "p", "function", 1, 3),
+            _chunk("cyc.py", "q", "function", 5, 7),
+        ],
+    )
     # p <- q would loop back to p; the seen set must stop it.
     result = nav.trace_symbol(db, PROJECT, "p", max_depth=10)
     assert len(result["hops"]) == 2
@@ -304,33 +310,55 @@ def graph_store(tmp_path):
     db.replace_file_edges(
         PROJECT, "util.py", [EdgeStub("util.py", 2, "base", "call", "helper")], []
     )
-    db.replace_file(PROJECT, "util.py", [
-        _chunk("util.py", "helper", "function", 1, 3),
-        _chunk("util.py", "base", "function", 5, 7),
-    ])
-    db.replace_file_edges(PROJECT, "app.py", [
-        EdgeStub("app.py", 2, "helper", "call", "run"),
-        EdgeStub("app.py", 3, "base", "call", "run"),
-        EdgeStub("app.py", 8, "run", "call", "worker"),
-    ], [])
-    db.replace_file(PROJECT, "app.py", [
-        _chunk("app.py", "run", "function", 1, 5),
-        _chunk("app.py", "worker", "function", 7, 9),
-    ])
+    db.replace_file(
+        PROJECT,
+        "util.py",
+        [
+            _chunk("util.py", "helper", "function", 1, 3),
+            _chunk("util.py", "base", "function", 5, 7),
+        ],
+    )
+    db.replace_file_edges(
+        PROJECT,
+        "app.py",
+        [
+            EdgeStub("app.py", 2, "helper", "call", "run"),
+            EdgeStub("app.py", 3, "base", "call", "run"),
+            EdgeStub("app.py", 8, "run", "call", "worker"),
+        ],
+        [],
+    )
+    db.replace_file(
+        PROJECT,
+        "app.py",
+        [
+            _chunk("app.py", "run", "function", 1, 5),
+            _chunk("app.py", "worker", "function", 7, 9),
+        ],
+    )
     db.replace_file_edges(
         PROJECT, "main.py", [EdgeStub("main.py", 1, "worker", "call", "main")], []
     )
     db.replace_file(PROJECT, "main.py", [_chunk("main.py", "main", "function", 1, 2)])
-    db.replace_file_edges(PROJECT, "cyc.py", [
-        EdgeStub("cyc.py", 2, "cyc2", "call", "cyc1"),
-        EdgeStub("cyc.py", 6, "cyc1", "call", "cyc2"),
-        EdgeStub("cyc.py", 9, "rec", "call", "rec"),
-    ], [])
-    db.replace_file(PROJECT, "cyc.py", [
-        _chunk("cyc.py", "cyc1", "function", 1, 3),
-        _chunk("cyc.py", "cyc2", "function", 5, 7),
-        _chunk("cyc.py", "rec", "function", 9, 11),
-    ])
+    db.replace_file_edges(
+        PROJECT,
+        "cyc.py",
+        [
+            EdgeStub("cyc.py", 2, "cyc2", "call", "cyc1"),
+            EdgeStub("cyc.py", 6, "cyc1", "call", "cyc2"),
+            EdgeStub("cyc.py", 9, "rec", "call", "rec"),
+        ],
+        [],
+    )
+    db.replace_file(
+        PROJECT,
+        "cyc.py",
+        [
+            _chunk("cyc.py", "cyc1", "function", 1, 3),
+            _chunk("cyc.py", "cyc2", "function", 5, 7),
+            _chunk("cyc.py", "rec", "function", 9, 11),
+        ],
+    )
     yield db
     db.close()
 
@@ -352,9 +380,7 @@ def test_impact_follows_dependents(graph_store):
 
 def test_impact_full_depth_and_unknown_symbol(graph_store):
     result = nav.impact(graph_store, PROJECT, "base", max_depth=10)
-    assert {n["symbol_name"] for n in result["nodes"]} == {
-        "helper", "run", "worker", "main"
-    }
+    assert {n["symbol_name"] for n in result["nodes"]} == {"helper", "run", "worker", "main"}
     assert result["nodes"][3]["symbol_name"] == "main"
     assert result["nodes"][3]["depth"] == 3
     assert result["nodes"][3]["files"] == ["main.py"]
@@ -372,11 +398,15 @@ def test_entry_points_excludes_closures_and_private_helpers(tmp_path):
     # their incoming edges are often invisible to name-based attribution.
     db = LexicalStore(tmp_path / "lexical.db")
     db.replace_file_edges(PROJECT, "cli.py", [EdgeStub("cli.py", 2, "worker", "call")], [])
-    db.replace_file(PROJECT, "cli.py", [
-        _chunk("cli.py", "main", "function", 1, 3),
-        _chunk("cli.py", "_helper", "function", 4, 6),
-        _chunk("cli.py", "<anonymous-closure>", "function", 7, 9),
-    ])
+    db.replace_file(
+        PROJECT,
+        "cli.py",
+        [
+            _chunk("cli.py", "main", "function", 1, 3),
+            _chunk("cli.py", "_helper", "function", 4, 6),
+            _chunk("cli.py", "<anonymous-closure>", "function", 7, 9),
+        ],
+    )
     result = nav.entry_points(db, PROJECT)
     assert result["granularity"] == "symbol"
     assert [e["symbol_name"] for e in result["entries"]] == ["main"]
@@ -411,8 +441,10 @@ def test_entry_points_excludes_documentation_chunks(tmp_path):
     result = nav.entry_points(db, PROJECT)
     assert result["granularity"] == "symbol"
     assert [e["symbol_name"] for e in result["entries"]] == ["main"]
-    assert all(e["symbol_kind"] not in {"note", "readme", "adr", "guide", "api-spec"}
-               for e in result["entries"])
+    assert all(
+        e["symbol_kind"] not in {"note", "readme", "adr", "guide", "api-spec"}
+        for e in result["entries"]
+    )
     db.close()
 
 
@@ -423,29 +455,39 @@ def test_dead_code_flags_unreferenced_definitions(tmp_path):
     # role; entry and used are called, so they are not candidates.
     db = LexicalStore(tmp_path / "lexical.db")
     db.replace_file_edges(
-        PROJECT, "runner.py",
+        PROJECT,
+        "runner.py",
         [EdgeStub("runner.py", 1, "entry", "call", "runner")],
         [],
     )
     db.replace_file(PROJECT, "runner.py", [_chunk("runner.py", "runner", "function", 1, 3)])
     db.replace_file_edges(
-        PROJECT, "entry.py",
+        PROJECT,
+        "entry.py",
         [
             EdgeStub("entry.py", 2, "used", "call", "entry"),
         ],
         [],
     )
-    db.replace_file(PROJECT, "entry.py", [
-        _chunk("entry.py", "entry", "function", 1, 3),
-        _chunk("entry.py", "main", "function", 4, 6),
-        _chunk("entry.py", "__init__", "function", 7, 9),
-    ])
+    db.replace_file(
+        PROJECT,
+        "entry.py",
+        [
+            _chunk("entry.py", "entry", "function", 1, 3),
+            _chunk("entry.py", "main", "function", 4, 6),
+            _chunk("entry.py", "__init__", "function", 7, 9),
+        ],
+    )
     db.replace_file_edges(PROJECT, "dead.py", [], [])
-    db.replace_file(PROJECT, "dead.py", [
-        _chunk("dead.py", "unused", "function", 1, 3),
-        _chunk("dead.py", "_priv", "function", 4, 6),
-        _chunk("dead.py", "used", "function", 7, 9),
-    ])
+    db.replace_file(
+        PROJECT,
+        "dead.py",
+        [
+            _chunk("dead.py", "unused", "function", 1, 3),
+            _chunk("dead.py", "_priv", "function", 4, 6),
+            _chunk("dead.py", "used", "function", 7, 9),
+        ],
+    )
     result = nav.dead_code(db, PROJECT)
     assert result["granularity"] == "symbol"
     assert [(d["file_path"], d["symbol_name"]) for d in result["dead_code"]] == [
@@ -462,7 +504,8 @@ def test_dead_code_counts_reference_edges_and_import_bindings(tmp_path):
     # from-import; both are used. orphan has nothing pointing at it.
     db = LexicalStore(tmp_path / "lexical.db")
     db.replace_file_edges(
-        PROJECT, "runner.py",
+        PROJECT,
+        "runner.py",
         [
             EdgeStub("runner.py", 1, "run", "call", "runner"),
             EdgeStub("runner.py", 2, "consume", "call", "runner"),
@@ -473,21 +516,30 @@ def test_dead_code_counts_reference_edges_and_import_bindings(tmp_path):
     db.replace_file_edges(
         PROJECT, "entry.py", [EdgeStub("entry.py", 2, "run", "call", "drive")], []
     )
-    db.replace_file(PROJECT, "entry.py", [
-        _chunk("entry.py", "drive", "function", 1, 3),
-        _chunk("entry.py", "run", "function", 4, 6),
-    ])
+    db.replace_file(
+        PROJECT,
+        "entry.py",
+        [
+            _chunk("entry.py", "drive", "function", 1, 3),
+            _chunk("entry.py", "run", "function", 4, 6),
+        ],
+    )
     db.replace_file_edges(
-        PROJECT, "consumer.py",
+        PROJECT,
+        "consumer.py",
         [EdgeStub("consumer.py", 2, "touched", "reference", "consume")],
         [ImportStub("consumer.py", "defs", "imported", "python")],
     )
     db.replace_file(PROJECT, "consumer.py", [_chunk("consumer.py", "consume", "function", 1, 3)])
-    db.replace_file(PROJECT, "defs.py", [
-        _chunk("defs.py", "touched", "function", 1, 3),
-        _chunk("defs.py", "imported", "function", 4, 6),
-        _chunk("defs.py", "orphan", "function", 7, 9),
-    ])
+    db.replace_file(
+        PROJECT,
+        "defs.py",
+        [
+            _chunk("defs.py", "touched", "function", 1, 3),
+            _chunk("defs.py", "imported", "function", 4, 6),
+            _chunk("defs.py", "orphan", "function", 7, 9),
+        ],
+    )
     result = nav.dead_code(db, PROJECT)
     names = {d["symbol_name"] for d in result["dead_code"]}
     assert "orphan" in names
@@ -503,16 +555,21 @@ def test_dead_code_excludes_test_files_and_doc_chunks(tmp_path):
     # never-called run (src/app.py) is flagged.
     db = LexicalStore(tmp_path / "lexical.db")
     db.replace_file_edges(
-        PROJECT, "src/app.py",
+        PROJECT,
+        "src/app.py",
         [EdgeStub("src/app.py", 1, "worker", "call", "run")],
         [],
     )
     db.replace_file(PROJECT, "src/app.py", [_chunk("src/app.py", "run", "function", 1, 3)])
     db.replace_file_edges(PROJECT, "tests/test_app.py", [], [])
-    db.replace_file(PROJECT, "tests/test_app.py", [
-        _chunk("tests/test_app.py", "test_worker", "function", 1, 3),
-        _chunk("tests/test_app.py", "helper", "function", 4, 6),
-    ])
+    db.replace_file(
+        PROJECT,
+        "tests/test_app.py",
+        [
+            _chunk("tests/test_app.py", "test_worker", "function", 1, 3),
+            _chunk("tests/test_app.py", "helper", "function", 4, 6),
+        ],
+    )
     docs = [
         CodeChunk(
             project=PROJECT,
@@ -576,23 +633,33 @@ def test_call_cycles_ignores_name_collisions(tmp_path):
     # between two distinct sets of definitions and must be dropped.
     db = LexicalStore(tmp_path / "lexical.db")
     db.replace_file_edges(
-        PROJECT, "a.py",
+        PROJECT,
+        "a.py",
         [EdgeStub("a.py", 2, "format", "call", symbol="validate")],
         [],
     )
-    db.replace_file(PROJECT, "a.py", [
-        _chunk("a.py", "validate", "function", 1, 3),
-        _chunk("a.py", "format", "function", 5, 7),
-    ])
+    db.replace_file(
+        PROJECT,
+        "a.py",
+        [
+            _chunk("a.py", "validate", "function", 1, 3),
+            _chunk("a.py", "format", "function", 5, 7),
+        ],
+    )
     db.replace_file_edges(
-        PROJECT, "b.py",
+        PROJECT,
+        "b.py",
         [EdgeStub("b.py", 2, "validate", "call", symbol="format")],
         [],
     )
-    db.replace_file(PROJECT, "b.py", [
-        _chunk("b.py", "validate", "function", 1, 3),
-        _chunk("b.py", "format", "function", 5, 7),
-    ])
+    db.replace_file(
+        PROJECT,
+        "b.py",
+        [
+            _chunk("b.py", "validate", "function", 1, 3),
+            _chunk("b.py", "format", "function", 5, 7),
+        ],
+    )
     result = nav.call_cycles(db, PROJECT)
     assert result["granularity"] == "symbol"
     assert result["cycles"] == []
@@ -605,20 +672,26 @@ def test_call_cycles_ignores_same_name_delegation(tmp_path):
     # cross-module delegation, not recursion (the MCP-tool false-cycle case).
     db = LexicalStore(tmp_path / "lexical.db")
     db.replace_file_edges(
-        PROJECT, "tools.py",
+        PROJECT,
+        "tools.py",
         [EdgeStub("tools.py", 2, "handler", "call", symbol="handler")],
         [],
     )
     db.replace_file(PROJECT, "tools.py", [_chunk("tools.py", "handler", "function", 1, 3)])
     db.replace_file_edges(
-        PROJECT, "core.py",
+        PROJECT,
+        "core.py",
         [EdgeStub("core.py", 2, "worker", "call", symbol="handler")],
         [],
     )
-    db.replace_file(PROJECT, "core.py", [
-        _chunk("core.py", "handler", "function", 1, 3),
-        _chunk("core.py", "worker", "function", 5, 7),
-    ])
+    db.replace_file(
+        PROJECT,
+        "core.py",
+        [
+            _chunk("core.py", "handler", "function", 1, 3),
+            _chunk("core.py", "worker", "function", 5, 7),
+        ],
+    )
     result = nav.call_cycles(db, PROJECT)
     assert result["granularity"] == "symbol"
     assert result["cycles"] == []
@@ -631,7 +704,8 @@ def test_call_cycles_drops_external_receiver_self_calls(tmp_path):
     # is dropped.
     db = LexicalStore(tmp_path / "lexical.db")
     db.replace_file_edges(
-        PROJECT, "m.py",
+        PROJECT,
+        "m.py",
         [EdgeStub("m.py", 2, "fetchall", "call", symbol="fetchall", receiver="cursor")],
         [],
     )
@@ -647,7 +721,8 @@ def test_call_cycles_keeps_self_and_bare_recursion(tmp_path):
     # self-named call in a second method of the same name is kept too.
     db = LexicalStore(tmp_path / "lexical.db")
     db.replace_file_edges(
-        PROJECT, "m.py",
+        PROJECT,
+        "m.py",
         [EdgeStub("m.py", 2, "recur", "call", symbol="recur", receiver="self")],
         [],
     )
@@ -663,7 +738,8 @@ def test_call_cycles_keeps_unresolved_receiver_recursion(tmp_path):
     # reconciliation backfill resolves it on the next run.
     db = LexicalStore(tmp_path / "lexical.db")
     db.replace_file_edges(
-        PROJECT, "m.py",
+        PROJECT,
+        "m.py",
         [EdgeStub("m.py", 2, "recur", "call", symbol="recur")],
         [],
     )
@@ -710,22 +786,32 @@ def test_graph_queries_empty_project(tmp_path):
 def subgraph_store(tmp_path):
     """Attributed call chain: main -> run -> helper -> base, worker -> helper."""
     db = LexicalStore(tmp_path / "lexical.db")
-    db.replace_file(PROJECT, "core.py", [
-        _chunk("core.py", "base", "function", 1, 2),
-        _chunk("core.py", "helper", "function", 3, 6),
-    ])
-    db.replace_file(PROJECT, "app.py", [
-        _chunk("app.py", "run", "function", 1, 3),
-        _chunk("app.py", "main", "function", 4, 6),
-    ])
+    db.replace_file(
+        PROJECT,
+        "core.py",
+        [
+            _chunk("core.py", "base", "function", 1, 2),
+            _chunk("core.py", "helper", "function", 3, 6),
+        ],
+    )
+    db.replace_file(
+        PROJECT,
+        "app.py",
+        [
+            _chunk("app.py", "run", "function", 1, 3),
+            _chunk("app.py", "main", "function", 4, 6),
+        ],
+    )
     db.replace_file(PROJECT, "worker.py", [_chunk("worker.py", "worker", "function", 1, 3)])
     db.replace_file_edges(
-        PROJECT, "core.py",
+        PROJECT,
+        "core.py",
         [EdgeStub("core.py", 5, "base", "call", symbol="helper")],
         [],
     )
     db.replace_file_edges(
-        PROJECT, "app.py",
+        PROJECT,
+        "app.py",
         [
             EdgeStub("app.py", 2, "helper", "call", symbol="run"),
             EdgeStub("app.py", 5, "run", "call", symbol="main"),
@@ -733,7 +819,8 @@ def subgraph_store(tmp_path):
         [],
     )
     db.replace_file_edges(
-        PROJECT, "worker.py",
+        PROJECT,
+        "worker.py",
         [EdgeStub("worker.py", 2, "helper", "call", symbol="worker")],
         [],
     )
@@ -822,9 +909,7 @@ def edge_type_store(tmp_path):
 
 
 def test_graph_summary_edge_type_call_filter(edge_type_store):
-    result = nav.graph_summary(
-        edge_type_store, PROJECT, "center", max_depth=3, edge_type="call"
-    )
+    result = nav.graph_summary(edge_type_store, PROJECT, "center", max_depth=3, edge_type="call")
     assert {e["edge_type"] for e in result["edges"]} == {"call"}
     assert {e["dst"] for e in result["edges"]} == {"center", "leaf"}
     assert result["edges_truncated"] is False
@@ -846,9 +931,7 @@ def test_graph_summary_invalid_edge_type(edge_type_store):
 
 
 def test_graph_summary_edge_limit_is_capped(edge_type_store):
-    result = nav.graph_summary(
-        edge_type_store, PROJECT, "center", max_depth=3, edge_limit=2
-    )
+    result = nav.graph_summary(edge_type_store, PROJECT, "center", max_depth=3, edge_limit=2)
     assert len(result["edges"]) == 2
     assert result["edge_count"] == 2
     assert result["truncated"] is True

@@ -17,6 +17,8 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
+from code_intelligence.paths import relative_posix_path
+
 DEFAULT_TIMEOUT = 30
 
 #: Default cap on the diff text returned by ``diff`` (character budget).
@@ -80,13 +82,10 @@ def _iso_timestamp(unix: int) -> str:
 
 
 def validate_relative_path(path: str) -> str:
-    relative = Path(str(path).replace("\\", "/"))
-    if relative.is_absolute() or ".." in relative.parts:
-        raise GitError("File path must be relative to the project root.")
-    posix = relative.as_posix()
-    if not posix or posix == ".":
-        raise GitError("File path must not be empty.")
-    return posix
+    try:
+        return relative_posix_path(path)
+    except ValueError as exc:
+        raise GitError(str(exc)) from None
 
 
 def validate_ref(root: Path, ref: str, *, timeout: int) -> str:
@@ -102,11 +101,7 @@ def validate_ref(root: Path, ref: str, *, timeout: int) -> str:
     return ref
 
 
-
-
-def _tracking_counts(
-    root: Path, ref: str, *, timeout: int
-) -> tuple[int | None, int | None]:
+def _tracking_counts(root: Path, ref: str, *, timeout: int) -> tuple[int | None, int | None]:
     """Ahead/behind counts of ``ref`` relative to its upstream.
 
     Returns ``(None, None)`` when the ref has no upstream; never raises
@@ -183,8 +178,12 @@ def status(
                     old_path, rest = rest.rsplit(" -> ", 1)
             if len(rest) >= 2 and rest.startswith('"') and rest.endswith('"'):
                 rest = rest[1:-1]
-            if old_path is not None and len(old_path) >= 2 \
-                    and old_path.startswith('"') and old_path.endswith('"'):
+            if (
+                old_path is not None
+                and len(old_path) >= 2
+                and old_path.startswith('"')
+                and old_path.endswith('"')
+            ):
                 old_path = old_path[1:-1]
             files.append({"status": code, "path": rest, "old_path": old_path})
     if upstream is not None:
@@ -201,9 +200,7 @@ def status(
     counts = {
         "staged": sum(1 for item in files if item["status"][0] not in " ?"),
         "unstaged": sum(
-            1
-            for item in files
-            if item["status"][1] != " " and not item["status"].startswith("?")
+            1 for item in files if item["status"][1] != " " and not item["status"].startswith("?")
         ),
         "untracked": sum(1 for item in files if item["status"].startswith("?")),
     }
@@ -625,9 +622,7 @@ def branch_context(
     ahead = None
     behind = None
     if current:
-        current_branch = next(
-            (branch for branch in branches if branch["name"] == current), None
-        )
+        current_branch = next((branch for branch in branches if branch["name"] == current), None)
         if current_branch is not None:
             upstream = current_branch["upstream"]
             ahead = current_branch["ahead"]
@@ -644,9 +639,7 @@ def branch_context(
     }
 
 
-def _recent_commits(
-    root: Path, *, limit: int, timeout: int
-) -> tuple[list[dict], int]:
+def _recent_commits(root: Path, *, limit: int, timeout: int) -> tuple[list[dict], int]:
     limit = _clamp(limit, 100)
     output = _git(
         root,
@@ -716,9 +709,7 @@ def commit(
     message = str(message)
     if not message.strip():
         raise GitError("Commit message must not be empty.")
-    returncode, _, _ = _run_git(
-        root, ["diff", "--cached", "--quiet"], timeout=timeout
-    )
+    returncode, _, _ = _run_git(root, ["diff", "--cached", "--quiet"], timeout=timeout)
     if returncode == 0:
         raise GitError("No staged changes; stage files first with git_stage.")
     _git(root, ["commit", "-m", message], timeout=timeout)

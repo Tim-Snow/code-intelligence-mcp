@@ -22,12 +22,9 @@ def _embedder(fail_times: int, max_attempts: int = 3):
         state["calls"] += 1
         if state["calls"] <= fail_times:
             raise httpx.ReadTimeout("timed out", request=request)
-        return httpx.Response(
-            200, json={"model": MODEL, "embeddings": VECTORS}
-        )
+        return httpx.Response(200, json={"model": MODEL, "embeddings": VECTORS})
 
-    embedder = OllamaEmbedder(model=MODEL, dimensions=DIMENSIONS,
-                              max_attempts=max_attempts)
+    embedder = OllamaEmbedder(model=MODEL, dimensions=DIMENSIONS, max_attempts=max_attempts)
     original = embedder.client
     original.close()
     embedder.client = httpx.Client(transport=httpx.MockTransport(handler))
@@ -56,9 +53,7 @@ def test_connect_error_is_retried(monkeypatch):
         state["calls"] += 1
         if state["calls"] == 1:
             raise httpx.ConnectError("connection refused", request=request)
-        return httpx.Response(
-            200, json={"model": MODEL, "embeddings": VECTORS}
-        )
+        return httpx.Response(200, json={"model": MODEL, "embeddings": VECTORS})
 
     embedder = OllamaEmbedder(model=MODEL, dimensions=DIMENSIONS)
     original = embedder.client
@@ -102,9 +97,7 @@ def test_http_error_is_not_retried_and_reports_body():
 
     def handler(request: httpx.Request) -> httpx.Response:
         state["calls"] += 1
-        return httpx.Response(
-            400, json={"error": "input is too long for the context window"}
-        )
+        return httpx.Response(400, json={"error": "input is too long for the context window"})
 
     embedder = OllamaEmbedder(model=MODEL, dimensions=DIMENSIONS)
     original = embedder.client

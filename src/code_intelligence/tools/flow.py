@@ -1,4 +1,5 @@
 """Data-flow MCP tool handlers (``data_flow``, ``dataflow_trace``)."""
+
 from __future__ import annotations
 
 import asyncio
@@ -72,27 +73,33 @@ async def data_flow(
         )
 
     if row is None:
-        return json_result({
-            "error": "Symbol not found.",
-            "symbol_id": symbol_id,
-            "project": runtime.name,
-        })
+        return json_result(
+            {
+                "error": "Symbol not found.",
+                "symbol_id": symbol_id,
+                "project": runtime.name,
+            }
+        )
 
     file_rel = Path(row["file_path"].replace("\\", "/"))
     if file_rel.is_absolute() or ".." in file_rel.parts:
-        return json_result({
-            "error": "Indexed file path is not relative to the project root.",
-            "symbol_id": symbol_id,
-            "file_path": row["file_path"],
-        })
+        return json_result(
+            {
+                "error": "Indexed file path is not relative to the project root.",
+                "symbol_id": symbol_id,
+                "file_path": row["file_path"],
+            }
+        )
 
     file_abs = runtime.root / file_rel
     if not file_abs.is_file():
-        return json_result({
-            "error": "Source file is missing; re-index to pick it up.",
-            "symbol_id": symbol_id,
-            "file_path": file_rel.as_posix(),
-        })
+        return json_result(
+            {
+                "error": "Source file is missing; re-index to pick it up.",
+                "symbol_id": symbol_id,
+                "file_path": file_rel.as_posix(),
+            }
+        )
 
     # The file read and tree-sitter parse run in a worker thread: they must
     # not stall the event loop or every other tool behind it.
@@ -101,21 +108,27 @@ async def data_flow(
             _analyze_flows, row, file_abs, variable, fetch_count
         )
     except OSError as exc:
-        return json_result({
-            "error": f"Cannot read source file: {exc}",
-            "symbol_id": symbol_id,
-            "file_path": file_rel.as_posix(),
-        })
+        return json_result(
+            {
+                "error": f"Cannot read source file: {exc}",
+                "symbol_id": symbol_id,
+                "file_path": file_rel.as_posix(),
+            }
+        )
     except KeyError:
-        return json_result({
-            "error": f"Data flow is not supported for language: {row['language']}",
-            "symbol_id": symbol_id,
-        })
+        return json_result(
+            {
+                "error": f"Data flow is not supported for language: {row['language']}",
+                "symbol_id": symbol_id,
+            }
+        )
     except Exception as exc:  # pragma: no cover - parser/grammar failures
-        return json_result({
-            "error": f"Failed to parse the function source: {exc}",
-            "symbol_id": symbol_id,
-        })
+        return json_result(
+            {
+                "error": f"Failed to parse the function source: {exc}",
+                "symbol_id": symbol_id,
+            }
+        )
 
     line_offset = int(row["start_line"]) - 1
     for flow in flows:
@@ -123,17 +136,19 @@ async def data_flow(
 
     page = paginate(flows, offset, limit)
     total_available = None if truncated else len(flows)
-    return json_result({
-        "project": runtime.name,
-        "symbol_id": symbol_id,
-        "symbol_name": row["symbol_name"],
-        "file_path": file_rel.as_posix(),
-        "start_line": int(row["start_line"]),
-        "end_line": int(row["end_line"]),
-        "language": row["language"],
-        "variable": variable,
-        **envelope(page, total_available, flows=list(page.items)),
-    })
+    return json_result(
+        {
+            "project": runtime.name,
+            "symbol_id": symbol_id,
+            "symbol_name": row["symbol_name"],
+            "file_path": file_rel.as_posix(),
+            "start_line": int(row["start_line"]),
+            "end_line": int(row["end_line"]),
+            "language": row["language"],
+            "variable": variable,
+            **envelope(page, total_available, flows=list(page.items)),
+        }
+    )
 
 
 @register
@@ -211,15 +226,17 @@ async def dataflow_trace(
     steps = result["steps"]
     page = paginate(steps, offset, limit)
     total_available = None if result["truncated"] else len(steps)
-    return json_result({
-        "project": runtime.name,
-        "symbol_id": result["symbol_id"],
-        "symbol_name": result["symbol_name"],
-        "file_path": result["file_path"],
-        "language": result["language"],
-        "start_line": result["start_line"],
-        "end_line": result["end_line"],
-        "variable": result["variable"],
-        "max_depth": result["max_depth"],
-        **envelope(page, total_available, steps=list(page.items)),
-    })
+    return json_result(
+        {
+            "project": runtime.name,
+            "symbol_id": result["symbol_id"],
+            "symbol_name": result["symbol_name"],
+            "file_path": result["file_path"],
+            "language": result["language"],
+            "start_line": result["start_line"],
+            "end_line": result["end_line"],
+            "variable": result["variable"],
+            "max_depth": result["max_depth"],
+            **envelope(page, total_available, steps=list(page.items)),
+        }
+    )
